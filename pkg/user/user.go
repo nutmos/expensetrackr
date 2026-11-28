@@ -94,11 +94,18 @@ func (u *User) SetDisplayName(displayName string, validators ...func(string) err
 // it passes validation and leaves u.Username as it was (nil for a new User).
 // It does not clear a username that is already set. On error u is not
 // modified.
-func (u *User) SetUsername(username *string) error {
+func (u *User) SetUsername(username *string, validators ...func(string) error) error {
 	if username != nil {
-		if v, msg := NormalizeUsername(*username); msg != "" {
-			return fmt.Errorf("%s", msg)
-		} else if v != "" {
+		v, errMsg := NormalizeUsername(*username)
+		if errMsg != "" {
+			return fmt.Errorf("%s", errMsg)
+		}
+		for _, fv := range validators {
+			if err := fv(v); err != nil {
+				return err
+			}
+		}
+		if v != "" {
 			u.Username = &v
 		}
 	}
@@ -110,11 +117,18 @@ func (u *User) SetUsername(username *string) error {
 // dot in the domain) and sets u.Email to the result. Like SetUsername, a nil
 // or blank email passes and leaves u.Email unchanged. On error u is not
 // modified.
-func (u *User) SetEmail(email *string) error {
+func (u *User) SetEmail(email *string, validators ...func(string) error) error {
 	if email != nil {
-		if v, msg := NormalizeEmail(*email); msg != "" {
-			return fmt.Errorf("%s", msg)
-		} else if v != "" {
+		v, errMsg := NormalizeEmail(*email)
+		if errMsg != "" {
+			return fmt.Errorf("%s", errMsg)
+		}
+		for _, fv := range validators {
+			if err := fv(v); err != nil {
+				return err
+			}
+		}
+		if v != "" {
 			u.Email = &v
 		}
 	}
