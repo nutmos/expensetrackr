@@ -398,7 +398,7 @@
   // "−1,234.50" for a negative decimal string, else fmtAmount.
   function fmtNeg(s) { return isNeg(s) ? "−" + fmtAmount(String(s).slice(1)) : fmtAmount(s); }
 
-  // "DD MMM YYYY HH:mm" in the device's time zone (the raw value if unparsable).
+  // "DD MMM YYYY HH:mm" (12-hour on a 12-hour device) in the device's time zone (the raw value if unparsable).
   const shownDate = (v) => App.fmtDateTime(v);
 
   $("#rb-filter-form").addEventListener("submit", (ev) => {
