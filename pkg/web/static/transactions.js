@@ -604,14 +604,54 @@
     form.hidden = on;
   }
 
+  // ?balance=<uid> on /transactions/new (issue #235: "+ Add transaction" on
+  // a balance's page): the balance to preselect, if it is a valid uid.
+  function presetBalanceUID(query) {
+    const v = ((query && query.get("balance")) || "").toLowerCase();
+    return App.isUUID(v) ? v : "";
+  }
+
+  // Where balance `b` fits for type `t`: "from" (source), "to" (destination)
+  // or "" (neither). The source wins when both fit (a transfer).
+  function presetSlot(t, b) {
+    if (!b) return "";
+    if ((SOURCE_TYPES[t] || []).includes(b.type)) return "from";
+    if ((DEST_TYPES[t] || []).includes(b.type)) return "to";
+    return "";
+  }
+
+  // The type picker carries ?balance= on to the form, and with a balance
+  // shows only the types that can use it.
+  async function preparePicker(presetUID, my) {
+    const choices = [...document.querySelectorAll("#tx-type-picker .type-choice")];
+    for (const a of choices) {
+      const u = new URL(a.getAttribute("href"), location.origin);
+      if (presetUID) u.searchParams.set("balance", presetUID); else u.searchParams.delete("balance");
+      a.setAttribute("href", u.pathname + u.search);
+      a.hidden = false;
+    }
+    if (!presetUID) return;
+    await loadBalancesList();
+    if (my !== gen) return;
+    const b = balanceByUID(presetUID);
+    if (!b) return; // unknown balance: offer every type, the form just won't preselect it
+    for (const a of choices) {
+      const t = new URL(a.href, location.origin).searchParams.get("type");
+      a.hidden = !presetSlot(t, b);
+    }
+  }
+
   async function enterForm(params, query) {
     const my = ++gen;
     editing = null;
     const newType = query ? query.get("type") : null;
+    const presetUID = params.uid ? "" : presetBalanceUID(query);
     if (!params.uid && !NEW_TYPES.has(newType)) {
       // Step 1 of adding: pick the type, then the form opens with it set.
       showPicker(true);
-      const first = $("#tx-type-picker .type-choice");
+      await preparePicker(presetUID, my);
+      if (my !== gen) return;
+      const first = [...document.querySelectorAll("#tx-type-picker .type-choice")].find((a) => !a.hidden);
       if (first) first.focus();
       return;
     }
@@ -648,9 +688,20 @@
       $("#submit-btn").textContent = "Save transaction";
       await Promise.all([loadBalancesList(), loadCategoriesList(), App.fillCurrencySelect($("#currency")), App.fillCurrencySelect($("#foreign_currency"))]);
       if (my !== gen) return;
-      applyType("", "");
-      restoreDefaults();
+      // Opened from a balance's page: preselect that balance where it fits
+      // this type (it can still be changed). Otherwise the remembered
+      // account and currency.
+      const pre = balanceByUID(presetUID);
+      const slot = presetSlot(currentType(), pre);
+      if (slot === "from") {
+        applyType(pre.uid, "");
+        currencyFromBalance();
+      } else {
+        applyType("", slot === "to" ? pre.uid : "");
+        restoreDefaults();
+      }
       setNow();
+      if (slot) $(slot === "from" ? "#balance_uid" : "#to_balance_uid").dispatchEvent(new Event("change"));
       // Account comes first (issue #137): its currency fills in the currency
       // field. With a remembered account already selected, start at amount.
       if ($("#balance_uid").value) $("#amount").focus();

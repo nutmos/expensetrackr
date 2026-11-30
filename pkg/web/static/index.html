@@ -321,7 +321,10 @@
       <p class="back"><a href="/balances" class="back-link">← Balances</a></p>
       <div class="list-header">
         <h2 id="bd-title">Balance</h2>
-        <a href="/balances" id="bd-edit" class="button edit" hidden>Edit balance</a>
+        <span class="bd-actions">
+          <a href="/balances" id="bd-edit" class="button edit" hidden>Edit balance</a>
+          <a href="/transactions/new" id="bd-add-tx" class="button add-btn" title="Add a transaction on this balance" hidden>+ Add transaction</a>
+        </span>
       </div>
       <p id="bd-meta" class="report-range muted"></p>
       <form id="bd-filter-form" class="filters">
