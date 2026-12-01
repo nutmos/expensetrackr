@@ -103,6 +103,8 @@ tr.row-adjustment td { background: #f5f3ff; }
 a.button { display: inline-block; text-decoration: none; line-height: inherit; }
 a.button:hover, button:hover:not(:disabled) { filter: brightness(1.05); }
 .list-header .add-btn { margin-left: auto; font-weight: 600; }
+.list-header .bd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.list-header .bd-actions .add-btn { margin-left: 0; }
 .list-header h2 { margin: 0; }
 .list-header { margin-bottom: 8px; }
 .flash { margin: 8px 0; padding: 8px 12px; border-radius: 6px; background: #ecfdf5; color: #15803d; border: 1px solid #bbf7d0; }

@@ -462,6 +462,7 @@
     $("#bd-title").textContent = "Balance";
     $("#bd-meta").textContent = "";
     $("#bd-edit").hidden = true;
+    $("#bd-add-tx").hidden = true;
     // Back from editing one of its transactions (or the balance itself).
     const highlight = App.takeFlash(["transactions", "balances"], "balance-detail");
     return loadDetail(highlight);
@@ -508,6 +509,10 @@
     const edit = $("#bd-edit");
     edit.href = `/balances/${encodeURIComponent(b.uid)}/edit`;
     edit.hidden = false;
+    // Add a transaction with this balance preselected (issue #235).
+    const add = $("#bd-add-tx");
+    add.href = `/transactions/new?balance=${encodeURIComponent(b.uid)}`;
+    add.hidden = false;
 
     const summary = document.createElement("dl");
     summary.className = "report-summary";
