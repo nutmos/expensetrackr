@@ -353,6 +353,7 @@
         actions.className = "actions-cell";
         actions.append(
           link("Edit", `/balances/${encodeURIComponent(b.uid)}/edit`, "button edit"),
+          App.shareButton(() => balanceShareInfo(b, b.kind === "liability" ? b.debt : b.balance)),
           // Delete (and Hide, offered from its dialog) is on the edit page
           // (issue #226); only a hidden balance (listed with "Show hidden")
           // gets a button here, to show it again.
@@ -513,6 +514,9 @@
     const add = $("#bd-add-tx");
     add.href = `/transactions/new?balance=${encodeURIComponent(b.uid)}`;
     add.hidden = false;
+    // Share this page (issue #247), with the date range in the link.
+    $("#bd-share").hidden = false;
+    $("#bd-share").onclick = (ev) => App.share(ev.currentTarget, balanceShareInfo(b, b.amount, location.href, rangeText(from, to)));
 
     const summary = document.createElement("dl");
     summary.className = "report-summary";
@@ -581,6 +585,7 @@
       const actions = document.createElement("td");
       actions.className = "actions-cell";
       actions.append(link("Edit", `/transactions/${encodeURIComponent(e.uid)}/edit`, "button edit"));
+      actions.append(App.shareButton(() => entryShareInfo(e, b)));
       // Delete here too (balance adjustments included, issue #194); a
       // beginning balance goes only together with its balance.
       if (e.type !== "beginning_balance") actions.append(button("Delete", "danger", () => deleteEntry(e, b)));
@@ -593,6 +598,36 @@
     wrap.className = "table-wrap";
     wrap.append(table);
     bdBody.append(wrap);
+  }
+
+  // What the Share buttons (issue #247) hand over for a balance (url: its
+  // transactions page, by default without a date range).
+  function balanceShareInfo(b, amount, url, period) {
+    const liability = b.kind === "liability";
+    const parts = [TYPE_NAME[b.type] || b.type, b.currency, `${liability ? "debt" : "balance"} ${negText(amount)}`];
+    if (period) parts.push(`period: ${period}`);
+    const uid = encodeURIComponent(b.uid);
+    return {
+      summary: `Balance “${b.name}” (${parts.join(" · ")})`,
+      kind: "Balance", uid: b.uid,
+      api: `/api/balances/${uid}`, mcp: "get_balance",
+      url: url || `${location.origin}/balances/${uid}`,
+    };
+  }
+
+  // A transaction on a balance's page, for its Share button.
+  function entryShareInfo(e, b) {
+    const parts = [`${e.amount} ${e.currency}`, App.fmtDateTime(e.spent_at), `on “${b.name}”`];
+    if (e.counterparty) parts.push((e.money_in ? "from " : "to ") + e.counterparty);
+    if (e.category_name) parts.push(e.category_name);
+    if (e.note) parts.push(`“${e.note}”`);
+    const uid = encodeURIComponent(e.uid);
+    return {
+      summary: `${TX_TYPE_LABEL[e.type] || e.type} transaction: ${parts.join(" · ")}`,
+      kind: "Transaction", uid: e.uid,
+      api: `/api/transactions/${uid}`, mcp: "get_transaction",
+      url: `${location.origin}/transactions/${uid}/edit`,
+    };
   }
 
   // Deletes one of the balance's transactions and reloads the page. The
