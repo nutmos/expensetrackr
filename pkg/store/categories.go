@@ -241,7 +241,8 @@ func (s *Store) GetCategoryByUID(ctx context.Context, userUID string, uid common
 
 func countCategoryRefs(ctx context.Context, tx *sql.Tx, userUID string, uid common_type.UID) (int, error) {
 	var n int
-	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM transactions WHERE user_uid = $1 AND category_uid = $2`, userUID, string(uid)).Scan(&n)
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM transactions WHERE user_uid = $1 AND `+categoryCond(`$2`, `$3`),
+		userUID, string(uid), splitCategoryJSON(uid)).Scan(&n)
 	return n, err
 }
 

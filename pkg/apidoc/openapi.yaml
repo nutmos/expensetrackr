@@ -190,7 +190,7 @@ paths:
           schema: { $ref: '#/components/schemas/TransactionType' }
         - name: category_uid
           in: query
-          description: Only transactions linked to this category.
+          description: Only transactions linked to this category, as `category_uid` or in one of their `splits`.
           schema: { $ref: '#/components/schemas/Uid' }
         - name: balance_uid
           in: query
@@ -202,8 +202,9 @@ paths:
             Search: words separated by spaces (at most 10). Every word must appear, case-insensitively,
             in at least one of: the note, the source or destination balance name (as stored on the
             transaction, or the balance's current name), the category name, `import_ref`, the type
-            (e.g. `asset sale`) or a currency code. A word that is a number (`120`, `120.50`,
-            `1,250.50`) also matches `amount`, `to_amount` or `foreign_amount` exactly. `%` and `_`
+            (e.g. `asset sale`), a currency code, or a split's note or category name. A word that is a
+            number (`120`, `120.50`, `1,250.50`) also matches `amount`, `to_amount`, `foreign_amount`
+            or a split's amount exactly. `%` and `_`
             are matched literally.
           schema: { type: string, maxLength: 200, example: lunch food }
         - name: limit
@@ -764,7 +765,7 @@ paths:
       tags: [categories]
       operationId: deleteCategory
       summary: Delete a category
-      description: 409 while any transaction references the category (reassign or clear `category_uid` first).
+      description: 409 while any transaction references the category, as `category_uid` or in a split (reassign or clear it first).
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '204': { description: Deleted. }
@@ -1005,7 +1006,8 @@ paths:
         fees of a `repay_debt` (`interest_amount` + `fee_amount`, under its category if any) count as
         expenses; its principal does not. The gain of an `asset_sale` (`gain_loss` > 0) counts as
         income and its loss (`gain_loss` < 0) as an expense, under its category if any; its
-        principal does not. Transfers, asset purchases and balance adjustments are not
+        principal does not. A split transaction counts each split under its own category
+        (in the category `count` once per split; in `income_count`/`expense_count` once). Transfers, asset purchases and balance adjustments are not
         counted (the same rule as the totals under the web page's transaction list). Each side is also broken down by category,
         largest first; transactions saved before categories were required are grouped under a
         `null` category. Sums are exact (arbitrary precision); no currency conversion.
@@ -1899,7 +1901,7 @@ components:
       description: Whether the adjustment raises or lowers the adjusted amount (balance of an asset, debt of a liability).
     Transaction:
       type: object
-      required: [uid, amount, amount_minor, currency, type, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, note, created_at, updated_at, version, adjusts_balances, adjustment_direction, to_amount, to_amount_minor, to_currency, exchange_rate, rate_source, rate_date, import_ref, foreign_amount, foreign_amount_minor, foreign_currency, interest_amount, interest_amount_minor, fee_amount, fee_amount_minor, gain_loss, gain_loss_minor, entire_asset_sale, conversion_rates]
+      required: [uid, amount, amount_minor, currency, type, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, note, created_at, updated_at, version, adjusts_balances, adjustment_direction, to_amount, to_amount_minor, to_currency, exchange_rate, rate_source, rate_date, import_ref, foreign_amount, foreign_amount_minor, foreign_currency, interest_amount, interest_amount_minor, fee_amount, fee_amount_minor, gain_loss, gain_loss_minor, entire_asset_sale, splits, conversion_rates]
       properties:
         uid: { $ref: '#/components/schemas/Uid' }
         amount:
@@ -2080,6 +2082,21 @@ components:
         entire_asset_sale:
           type: boolean
           description: '`asset_sale` only: the whole asset was sold, so the asset balance was hidden when the transaction was saved. Always `false` for other types.'
+        splits:
+          type: array
+          nullable: true
+          minItems: 2
+          maxItems: 50
+          items: { $ref: '#/components/schemas/Split' }
+          description: |
+            `expense` and `income` only: the parts of a split transaction, each with its own amount
+            (in `currency`) and category. `amount` is their sum and `category_uid` is `null`. Reports
+            count each split under its own category, the `category_uid` list filter matches any split's
+            category, and search matches split notes, categories and amounts. `null` when the
+            transaction is not split.
+          example:
+            - { amount: '120.50', amount_minor: 12050, category_uid: 32b0d51e-e81f-41f0-a77c-38e6ec384153, note: groceries }
+            - { amount: '30.00', amount_minor: 3000, category_uid: 7c1e2d3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f, note: '' }
         conversion_rates:
           type: array
           nullable: true
@@ -2100,6 +2117,35 @@ components:
           example:
             - { from: THB, to: SGD, rate: '0.0397' }
             - { from: SGD, to: THB, rate: '25.18891688' }
+    Split:
+      type: object
+      required: [amount, amount_minor, category_uid, note]
+      properties:
+        amount: { type: string, description: Decimal string in the transaction currency (> 0)., example: '120.50' }
+        amount_minor: { type: integer, format: int64, minimum: 1, description: '`amount` in minor units.', example: 12050 }
+        category_uid: { type: string, format: uuid, description: The split's category (an expense category on an expense, an income category on income). }
+        note: { type: string, maxLength: 200, description: Optional note of the split ("" when none). }
+    SplitInput:
+      type: object
+      required: [amount, category_uid]
+      properties:
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/DecimalInput'
+          description: Positive amount (> 0) in the transaction currency, at most its minor digits.
+        category_uid:
+          type: string
+          format: uuid
+          description: Required. An expense category for an expense, an income category for income.
+        note:
+          type: string
+          nullable: true
+          maxLength: 200
+          description: Optional, trimmed.
+        amount_minor:
+          type: integer
+          description: Accepted and ignored, so a response's splits can be sent back (`amount` is used).
+      additionalProperties: false
     ConversionRate:
       type: object
       required: [from, to, rate]
@@ -2132,12 +2178,14 @@ components:
     TransactionInput:
       type: object
       description: Body of POST and PUT. Unknown fields are a 400.
-      required: [amount, currency, balance_uid, spent_at]
+      required: [currency, balance_uid, spent_at]
       properties:
         amount:
           allOf:
             - $ref: '#/components/schemas/DecimalInput'
-          description: Positive amount (> 0) as a decimal string or number.
+          description: |
+            Positive amount (> 0) as a decimal string or number. Required, except with `splits`: then
+            it may be omitted (it is the sum of the splits) and, if sent, must equal that sum (422).
         currency: { $ref: '#/components/schemas/Currency' }
         type: { $ref: '#/components/schemas/TransactionWriteType' }
         balance_uid:
@@ -2226,6 +2274,24 @@ components:
             transfers. Optional for repay_debt, and only when it has `interest_amount` or `fee_amount`:
             the expense category those charges are reported under. Optional for asset_sale, and only
             when it has a `gain_loss`: an income category for a gain, an expense category for a loss. Transactions saved before this rule may still have `null` until edited.
+            Not allowed with `splits` (each split has its own category; 422).
+        splits:
+          type: array
+          nullable: true
+          minItems: 2
+          maxItems: 50
+          items: { $ref: '#/components/schemas/SplitInput' }
+          description: |
+            Optional, `expense` and `income` only (422 otherwise): split the transaction into 2 to 50
+            parts, each with its own amount and category (e.g. one receipt that is partly groceries,
+            partly household). The transaction `amount` is their sum; `category_uid` must be omitted.
+            Problems with one split are reported as `fields["splits[i].amount"]`,
+            `fields["splits[i].category_uid"]` or `fields["splits[i].note"]`. PUT is a full replace:
+            omitting `splits` makes the transaction a plain one again (then `amount` and
+            `category_uid` are required).
+          example:
+            - { amount: '120.50', category_uid: 32b0d51e-e81f-41f0-a77c-38e6ec384153, note: groceries }
+            - { amount: '30', category_uid: 7c1e2d3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f }
         spent_at:
           type: string
           format: date-time
@@ -2503,7 +2569,7 @@ components:
         category_name: { type: string, nullable: true, example: Food, description: null when there is no category. }
         amount: { type: string, example: '1250.50' }
         amount_minor: { type: string, description: Integer minor units as a string (sums may exceed 64 bits)., example: '125050' }
-        count: { type: integer, description: Number of transactions., example: 14 }
+        count: { type: integer, description: Number of transactions (a split transaction counts in each of its splits' categories)., example: 14 }
     ReportCurrencyFlow:
       type: object
       required: [currency, income, expense, net, income_count, expense_count, income_by_category, expense_by_category]
@@ -2615,7 +2681,7 @@ components:
         type: { $ref: '#/components/schemas/TransactionType' }
         spent_at: { type: string, format: date-time, example: '2026-11-03T12:30:00+07:00' }
         category_uid: { type: string, format: uuid, nullable: true }
-        category_name: { type: string, nullable: true, example: Food }
+        category_name: { type: string, nullable: true, description: 'The category name; for a split transaction (`category_uid` null) the names of its splits'' categories, comma-separated.', example: Food }
         counterparty: { type: string, nullable: true, description: The other balance of a transfer, asset purchase, return on investment or debt repayment., example: Visa }
         note: { type: string }
         amount: { type: string, description: The transaction amount as recorded., example: '250.00' }

@@ -71,6 +71,10 @@ package store
 //     signed gain or loss of an asset_sale, in the transaction currency at
 //     amount_scale (amount_minor is the principal), and whether the whole
 //     asset was sold.
+//   - splits (added in v11, migrate_v11.go): the parts of a split expense
+//     or income as a jsonb array of {amount_minor, category_uid, note}
+//     (amount_scale, transaction currency); amount_minor is their sum and
+//     category_uid is NULL. NULL when the transaction is not split.
 //   - import_ref: optional client reference for bulk-import idempotency,
 //     unique per balance (docs/bulk-import.md).
 //

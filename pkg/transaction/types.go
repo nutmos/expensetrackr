@@ -11,7 +11,33 @@ import (
 const (
 	MaxNoteLen      = 1000
 	MaxImportRefLen = 200 // characters
+	// MinSplits and MaxSplits bound the number of splits of a split
+	// transaction; MaxSplitNoteLen is the longest split note (characters).
+	MinSplits       = 2
+	MaxSplits       = 50
+	MaxSplitNoteLen = 200
 )
+
+// Split is one part of a split expense or income: an amount in the
+// transaction currency with its own category (and an optional note). The
+// transaction amount is the sum of its splits; reports count each split
+// under its own category. See docs/data-model.md.
+type Split struct {
+	Amount      string `json:"amount"`       // decimal string in the transaction currency
+	AmountMinor int64  `json:"amount_minor"` // amount in minor units
+	CategoryUID UID    `json:"category_uid"` // category of the split (same type rules as category_uid)
+	Note        string `json:"note"`         // optional, up to MaxSplitNoteLen characters
+}
+
+// SplitInput is one item of CreateInput.Splits.
+type SplitInput struct {
+	Amount      DecimalInput `json:"amount"`
+	CategoryUID string       `json:"category_uid"`
+	Note        string       `json:"note"`
+	// IgnoredAmountMinor accepts the amount_minor of a previous response so
+	// splits can be round-tripped; it is never used (amount is).
+	IgnoredAmountMinor any `json:"amount_minor,omitempty"`
+}
 
 // Transaction is a stored transaction record.
 type Transaction struct {
@@ -87,6 +113,11 @@ type Transaction struct {
 	GainLoss        *string `json:"gain_loss"`         // signed decimal string in currency
 	GainLossMinor   *int64  `json:"gain_loss_minor"`   // gain_loss in minor units (negative = loss)
 	EntireAssetSale bool    `json:"entire_asset_sale"` // asset_sale only: the whole asset was sold (it is hidden)
+	// Splits (expense and income only; null otherwise) divide the amount
+	// into parts with their own categories, e.g. one supermarket receipt
+	// that is partly groceries and partly household. amount is their sum and
+	// category_uid is null; reports count each split under its category.
+	Splits []Split `json:"splits"`
 	// ConversionRates is response-only and never stored: for a cross-currency
 	// transfer, both directions of the effective rate (to_amount / amount and
 	// amount / to_amount), computed by MarshalJSON on every encode; null
@@ -143,6 +174,12 @@ type CreateInput struct {
 	// PUT, omitted means false; un-setting it does not show the balance
 	// again (POST /api/balances/:uid/unhide does).
 	EntireAssetSale bool `json:"entire_asset_sale"`
+	// Splits (expense and income only) divide the transaction into
+	// MinSplits..MaxSplits parts, each with its own amount and category.
+	// With splits, amount may be omitted (it is their sum; if sent it must
+	// equal the sum) and category_uid must be omitted. On PUT, omitted
+	// means none (full replace).
+	Splits []SplitInput `json:"splits"`
 	// AdjustmentDirection ("increase" | "decrease") is required when editing
 	// a balance_adjustment or beginning_balance (PUT only; see
 	// ValidateAdjustment and ValidateBeginningBalance) and must be empty or
@@ -255,6 +292,10 @@ func (t Type) HasDestination() bool {
 func (t Type) AllowsForeignAmount() bool {
 	return t == Expense || t == Income || t == AssetPurchase || t == ReturnOnInvestment
 }
+
+// AllowsSplits reports whether a transaction of this type may be split
+// into parts with their own categories: expense and income only.
+func (t Type) AllowsSplits() bool { return t == Expense || t == Income }
 
 // AllowsCharges reports whether a transaction of this type may record debt
 // charges (interest_amount / fee_amount): repay_debt only.

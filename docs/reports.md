@@ -25,8 +25,8 @@ same rule as the totals under the transaction list:
 
 | Type | Counted as |
 |---|---|
-| `expense` | expense |
-| `income`, `return_on_investment` | income |
+| `expense` | expense (a split expense: each split under its own category) |
+| `income`, `return_on_investment` | income (a split income: each split under its own category) |
 | `repay_debt` | its `interest_amount` + `fee_amount` count as **expense**, under its category (or no category); the principal is not counted |
 | `asset_sale` | its `gain_loss` counts as **income** when positive (a gain) and as **expense** when negative (a loss), under its category (or no category); the principal is not counted |
 | `transfer`, `asset_purchase`, `balance_adjustment`, `beginning_balance` | not counted (they move value between your balances, correct them or start them) |
@@ -40,7 +40,9 @@ For each currency the response has `income`, `expense`, `net`
 broken down by category, largest first. A category used by both income and
 returns on investment is one entry. Transactions saved before categories
 were required are grouped under `category_uid: null` / `category_name: null`.
-`amount_minor` is a **string** here, since a sum may exceed 64 bits.
+`amount_minor` is a **string** here, since a sum may exceed 64 bits. A split
+transaction counts once in `income_count` / `expense_count`, but once in each
+of its splits' categories in the category `count`.
 
 ```bash
 curl -s -b jar 'http://127.0.0.1:8080/api/reports/income-expense?from=2026-11-01T00:00:00%2B07:00&to=2026-11-30T23:59:59%2B07:00'
@@ -111,7 +113,8 @@ it counts its `to_amount`). For each transaction:
   the principal into the liability.
 - `amount_after`: the balance (asset) or debt (liability) right after it.
 - `counterparty`: the other balance of a transfer, asset purchase, return on
-  investment or debt repayment; `category_name`, `note`, and the
+  investment or debt repayment; `category_name` (for a split transaction,
+  the names of its splits' categories, comma-separated), `note`, and the
   transaction's own `amount` / `currency` as recorded.
 
 The report also has `opening_amount` and `closing_amount`, the totals

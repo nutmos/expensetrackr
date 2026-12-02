@@ -37,7 +37,45 @@ Transactions are stored in the Postgres table **`transactions`**, with index
 | gain / loss   | `gain_loss`, `gain_loss_minor` | `gain_loss_minor bigint` (at `amount_scale`, in `currency`; positive = gain, negative = loss); optional, asset_sale only (else `NULL`/`null`). See "Asset sale gain or loss" |
 | entire sale   | `entire_asset_sale` | `boolean NOT NULL DEFAULT false`; asset_sale only: the whole asset was sold, so saving hid the asset balance |
 | conversion    | `conversion_rates` | **not stored**: computed on every response for cross-currency transfers (both directions, from `amount` and `to_amount`); `null` otherwise. Read-only. See [docs/exchange-rates.md](exchange-rates.md) |
+| splits        | `splits`       | `jsonb` array of `{amount_minor, category_uid, note}` (amounts at `amount_scale`), expense / income only, else `NULL`/`null`. In JSON each split is `{amount, amount_minor, category_uid, note}`. See "Split transactions" |
 | last edited   | `updated_at`   | `timestamptz`, `NULL` (JSON `null`) until the transaction is edited; JSON RFC 3339 in UTC |
+
+### Split transactions
+
+An expense or income can be **split** into parts with their own categories
+(issue #237), e.g. one supermarket receipt of 150.50 THB that is 120.50
+groceries and 30.00 household:
+
+```json
+{"type": "expense", "currency": "THB", "balance_uid": "…",
+ "spent_at": "2026-10-06T21:06:00+08:00",
+ "splits": [{"amount": "120.50", "category_uid": "<groceries>", "note": "veg"},
+            {"amount": "30", "category_uid": "<household>"}]}
+```
+
+- 2 to 50 splits, each with an `amount` (> 0, in the transaction currency,
+  at most its minor digits), a **required** `category_uid` (an expense
+  category on an expense, an income category on income) and an optional
+  `note` (≤ 200 characters). Errors are reported per split, e.g.
+  `fields["splits[1].category_uid"]`.
+- `amount` may be omitted: it is the **sum of the splits**. If sent it must
+  equal the sum (422). The balance moves by that sum, as usual.
+- `category_uid` must be omitted (422): the transaction has no category of
+  its own and responses show `category_uid: null` next to `splits`.
+- Only on `expense` and `income` (422 on other types).
+- Reports count each split under **its own category**: the income & expense
+  report adds each split to its category (in the category `count` once per
+  split; `income_count` / `expense_count` count the transaction once). The
+  balance statement shows the split categories' names, comma-separated, as
+  `category_name`.
+- `GET /api/transactions?category_uid=` finds a split transaction by any of
+  its splits' categories, and search (`q`) also matches split notes, split
+  category names and split amounts. A category used by a split cannot be
+  deleted (409), like one used as `category_uid`.
+- PUT is a full replace: sending new `splits` replaces them all; omitting
+  `splits` makes the transaction a plain one again (then `amount` and
+  `category_uid` are required). A split's `amount_minor` from a response is
+  accepted and ignored, so splits can be sent back as returned.
 
 ### Foreign currency amount
 
@@ -449,6 +487,7 @@ versioning lives in `pkg/store/migrate.go`.
 | 8       | transaction type `asset_sale`: widens `transactions_type_check`, adds `transactions.gain_loss_minor`, `entire_asset_sale`, `transactions_sale_result_check`, `transactions_sale_proceeds_check` and `transactions_sale_category_check` |
 | 9       | transaction type `beginning_balance`: widens `transactions_type_check`, lets `transactions_amount_minor_check` accept 0 on it, replaces the baseline direction check with `transactions_direction_check`, adds `transactions_beginning_balance_check` (no destination, category or import ref) and the unique index `transactions_beginning_balance_uq` (one per balance), and records one for every existing balance: its current amount minus what its transactions did, dated at its earliest transaction (or its creation) |
 | 10      | encryption at rest (since removed): adds the table `encryption_state` and lets `user_categories_categories_check` accept a jsonb string. Kept so databases already at v10 open; the table stays empty, and startup refuses a database where it has a row (data encrypted by the removed feature) |
+| 11      | split transactions: adds `transactions.splits jsonb` (an array of at least 2 splits, or `NULL`), `transactions_split_rules_check` (expense or income only, and no `category_uid` of its own) and the partial GIN index `transactions_splits_idx` (category lookups by containment) |
 
 **Coming from SQLite?** Earlier versions stored everything in
 `data/expenses.db`. That data is **not migrated**: the Postgres version starts

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -35,6 +36,9 @@ func (s *Store) Create(ctx context.Context, userUID string, e *transaction.Trans
 		return err
 	}
 	if err := checkSaleResult(*e); err != nil {
+		return err
+	}
+	if err := checkSplits(*e); err != nil {
 		return err
 	}
 	var next transaction.Transaction
@@ -71,11 +75,11 @@ func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Tra
 			`INSERT INTO transactions (uid, user_uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, spent_at_utc, note, created_at, version, balance_applied,
 			                           to_amount_minor, to_amount_scale, to_currency, exchange_rate, rate_source, rate_date, import_ref,
 			                           foreign_amount_minor, foreign_amount_scale, foreign_currency, interest_amount_minor, fee_amount_minor,
-			                           gain_loss_minor, entire_asset_sale)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, true, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
+			                           gain_loss_minor, entire_asset_sale, splits)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, true, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
 			 RETURNING id`,
 			append(append(append(append([]any{next.UID, userUID, string(next.Type), next.AmountMinor, scale, next.Currency, next.BalanceUID, next.Account, next.ToBalanceUID, next.ToAccount, next.CategoryUID, next.SpentAt, spentUTC(next), next.Note, next.CreatedAt},
-				fxArgs(next)...), next.ImportRef), foreignArgs(next)...), next.InterestAmountMinor, next.FeeAmountMinor, next.GainLossMinor, next.EntireAssetSale)...).Scan(&id)
+				fxArgs(next)...), next.ImportRef), foreignArgs(next)...), next.InterestAmountMinor, next.FeeAmountMinor, next.GainLossMinor, next.EntireAssetSale, splitsArg(next))...).Scan(&id)
 	})
 	if err != nil {
 		return e, err
@@ -157,7 +161,7 @@ func cursorOf(e transaction.Transaction) ListCursor {
 const selectCols = `id, uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, note, created_at, updated_at, version, balance_applied, adjustment_direction,
 	to_amount_minor, to_amount_scale, to_currency, exchange_rate, rate_source, rate_date, import_ref,
 	foreign_amount_minor, foreign_amount_scale, foreign_currency, interest_amount_minor, fee_amount_minor,
-	gain_loss_minor, entire_asset_sale`
+	gain_loss_minor, entire_asset_sale, splits`
 
 // List returns rows from transactions owned by userUID, newest first (by spend
 // time, then ID).
@@ -176,7 +180,7 @@ func (s *Store) List(ctx context.Context, userUID string, f ListFilter) ([]trans
 		query += ` AND spent_at_utc <= ` + arg(f.To.UTC())
 	}
 	if f.CategoryUID != "" {
-		query += ` AND category_uid = ` + arg(f.CategoryUID)
+		query += ` AND ` + categoryCond(arg(f.CategoryUID), arg(splitCategoryJSON(f.CategoryUID)))
 	}
 	if f.Type != "" {
 		query += ` AND type = ` + arg(string(f.Type))
@@ -252,7 +256,8 @@ func searchNumber(term string) (string, bool) {
 // the balance's current name, source or destination), the category name, the
 // import reference, the type (e.g. "asset sale") and the currency codes. A
 // word that is a number also matches the amount, the amount received and the
-// foreign currency amount exactly (120 finds 120.00). Placeholders are added
+// foreign currency amount exactly (120 finds 120.00). The notes, category
+// names and amounts of splits match too. Placeholders are added
 // with arg; $1 is the user uid.
 func searchCond(term string, arg func(any) string) string {
 	p := arg("%" + likeEscaper.Replace(term) + "%")
@@ -268,6 +273,9 @@ func searchCond(term string, arg func(any) string) string {
 		like(`foreign_currency`),
 		`EXISTS (SELECT 1 FROM balances b WHERE b.user_uid = $1 AND b.uid IN (transactions.balance_uid, transactions.to_balance_uid) AND ` + like(`b.name`) + `)`,
 		`category_uid::text IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `)`,
+		// Splits: their notes and the names of their categories.
+		`EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE ` + like(`sp->>'note'`) + `
+			OR sp->>'category_uid' IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `))`,
 	}
 	if n, ok := searchNumber(term); ok {
 		v := arg(n) + `::numeric`
@@ -275,6 +283,7 @@ func searchCond(term string, arg func(any) string) string {
 			`amount_minor::numeric / power(10::numeric, amount_scale) = `+v,
 			`to_amount_minor::numeric / power(10::numeric, to_amount_scale) = `+v,
 			`foreign_amount_minor::numeric / power(10::numeric, foreign_amount_scale) = `+v,
+			`EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE (sp->>'amount_minor')::numeric / power(10::numeric, amount_scale) = `+v+`)`,
 		)
 	}
 	return `(` + strings.Join(conds, ` OR `) + `)`
@@ -395,6 +404,9 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if err := checkSaleResult(next); err != nil {
 			return err
 		}
+		if err := checkSplits(next); err != nil {
+			return err
+		}
 		scale, ok := money.MinorUnits(next.Currency)
 		if !ok {
 			return fmt.Errorf("unknown currency %q", next.Currency)
@@ -411,11 +423,11 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 			        to_amount_minor = $15, to_amount_scale = $16, to_currency = $17, exchange_rate = $18, rate_source = $19, rate_date = $20, import_ref = $21,
 			        foreign_amount_minor = $22, foreign_amount_scale = $23, foreign_currency = $24,
 			        interest_amount_minor = $25, fee_amount_minor = $26, adjustment_direction = $27,
-			        gain_loss_minor = $28, entire_asset_sale = $29
-			 WHERE id = $30 AND version = $31`,
+			        gain_loss_minor = $28, entire_asset_sale = $29, splits = $30
+			 WHERE id = $31 AND version = $32`,
 				append(append(append(append([]any{string(next.Type), next.AmountMinor, scale, next.Currency, next.BalanceUID, next.Account, next.ToBalanceUID, next.ToAccount, next.CategoryUID,
 					next.SpentAt, spentUTC(next), next.Note, now, next.Version}, fxArgs(next)...), next.ImportRef), foreignArgs(next)...), next.InterestAmountMinor, next.FeeAmountMinor, directionArg(next),
-					next.GainLossMinor, next.EntireAssetSale, id, cur.Version)...)
+					next.GainLossMinor, next.EntireAssetSale, splitsArg(next), id, cur.Version)...)
 			if err != nil {
 				return err
 			}
@@ -609,9 +621,10 @@ func scan(r scanner) (transaction.Transaction, error) {
 	var fMinor, fScale sql.NullInt64
 	var fCur sql.NullString
 	var interest, fee, gainLoss sql.NullInt64
+	var splits []byte
 	if err := r.Scan(&e.ID, &e.UID, &typ, &e.AmountMinor, &scale, &e.Currency, &e.BalanceUID, &e.Account, &toUID, &toName, &catUID, &e.SpentAt, &e.Note, &created, &updated,
 		&e.Version, &e.AdjustsBalances, &dir, &toMinor, &toScale, &toCur, &rate, &rateSrc, &rateDate, &importRef,
-		&fMinor, &fScale, &fCur, &interest, &fee, &gainLoss, &e.EntireAssetSale); err != nil {
+		&fMinor, &fScale, &fCur, &interest, &fee, &gainLoss, &e.EntireAssetSale, &splits); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return e, err
 		}
@@ -669,8 +682,81 @@ func scan(r scanner) (transaction.Transaction, error) {
 		m, a := gainLoss.Int64, money.FormatAmount(gainLoss.Int64, scale)
 		e.GainLossMinor, e.GainLoss = &m, &a
 	}
+	if splits != nil {
+		var stored []storedSplit
+		if err := json.Unmarshal(splits, &stored); err != nil {
+			return e, fmt.Errorf("scan transaction splits: %w", err)
+		}
+		e.Splits = make([]transaction.Split, len(stored))
+		for i, sp := range stored {
+			e.Splits[i] = transaction.Split{
+				Amount: money.FormatAmount(sp.AmountMinor, scale), AmountMinor: sp.AmountMinor,
+				CategoryUID: sp.CategoryUID, Note: sp.Note,
+			}
+		}
+	}
 	if t, err := time.Parse(time.RFC3339, e.SpentAt); err == nil {
 		e.SpentTime = t
 	}
 	return e, nil
+}
+
+// storedSplit is one element of the transactions.splits jsonb array: a
+// split's amount in minor units at the row's amount_scale, its category and
+// note.
+type storedSplit struct {
+	AmountMinor int64           `json:"amount_minor"`
+	CategoryUID common_type.UID `json:"category_uid"`
+	Note        string          `json:"note"`
+}
+
+// splitsArg is the splits column value of e: NULL when it is not split,
+// else the JSON text of its splits.
+func splitsArg(e transaction.Transaction) any {
+	if len(e.Splits) == 0 {
+		return nil
+	}
+	stored := make([]storedSplit, len(e.Splits))
+	for i, sp := range e.Splits {
+		stored[i] = storedSplit{AmountMinor: sp.AmountMinor, CategoryUID: sp.CategoryUID, Note: sp.Note}
+	}
+	b, _ := json.Marshal(stored) // plain ints and strings: cannot fail
+	return string(b)
+}
+
+// splitCategoryJSON is the jsonb value that a splits column containing a
+// split of category uid contains (for the @> operator).
+func splitCategoryJSON(uid common_type.UID) string {
+	b, _ := json.Marshal([]map[string]string{{"category_uid": string(uid)}})
+	return string(b)
+}
+
+// categoryCond is the SQL condition "the transaction is in the category":
+// its category_uid is uidP, or one of its splits has that category
+// (splitsP is splitCategoryJSON of the uid). Both are placeholders.
+func categoryCond(uidP, splitsP string) string {
+	return `(category_uid = ` + uidP + ` OR splits @> ` + splitsP + `::jsonb)`
+}
+
+// checkSplits enforces the split invariants: only an expense or income may
+// be split, into MinSplits..MaxSplits positive amounts with a category each,
+// whose sum is the amount; a split transaction has no category of its own.
+func checkSplits(e transaction.Transaction) error {
+	if len(e.Splits) == 0 {
+		return nil
+	}
+	if !e.Type.AllowsSplits() || e.CategoryUID != nil || len(e.Splits) < transaction.MinSplits || len(e.Splits) > transaction.MaxSplits {
+		return fmt.Errorf("invalid splits on a %s transaction", e.Type)
+	}
+	var sum int64
+	for _, sp := range e.Splits {
+		if sp.AmountMinor <= 0 || sp.AmountMinor > e.AmountMinor-sum || !sp.CategoryUID.Valid() {
+			return errors.New("invalid split amount or category")
+		}
+		sum += sp.AmountMinor
+	}
+	if sum != e.AmountMinor {
+		return errors.New("split amounts do not add up to the amount")
+	}
+	return nil
 }
