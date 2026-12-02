@@ -1119,7 +1119,7 @@
       amountTd.append(gl);
     }
     if (isAdj) {
-      tr.classList.add("row-adjustment");
+      if (!isBegin) tr.classList.add("row-adjustment");
       amountTd.title = isBegin
         ? `Beginning balance: the balance started at ${e.adjustment_direction === "decrease" ? "−" : ""}${e.amount} ${e.currency}`
         : `Manual balance edit: ${e.adjustment_direction === "decrease" ? "decreased" : "increased"} by ${e.amount} ${e.currency}`;
