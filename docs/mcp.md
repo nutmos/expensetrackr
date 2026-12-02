@@ -99,7 +99,11 @@ The API's `PUT` is a full replace, which is easy for a model to get wrong
 3. Copy the editable fields (`type`, `amount`, `currency`, `balance_uid`,
    `to_balance_uid`, `category_uid`, `spent_at`, `note`, `foreign_amount`,
    `foreign_currency`, `interest_amount`, `fee_amount`, `gain_loss`,
-   `entire_asset_sale`) and apply the given changes. `""` clears `note` /
+   `entire_asset_sale`) and apply the given changes. `splits` given replace
+   all current splits (the stored `amount` and `category_uid` are then left
+   out unless sent, so the amount follows the splits); `splits: []` removes
+   them (send `category_uid` too). Left out, the current splits are kept,
+   unless `category_uid` is set or the type stops being expense or income. `""` clears `note` /
    `import_ref` / `interest_amount` / `fee_amount` / `gain_loss`, and `""` for either foreign field clears both; an omitted
    `import_ref` is kept.
 4. Clean up for the resulting type: `to_balance_uid` is dropped for types
@@ -163,7 +167,8 @@ write tool. The token never appears in results or logs.
 The `initialize` result carries short rules that clients add to the model's
 context: never invent amounts, accounts, categories or dates; resolve names
 with the list tools and talk in names; RFC 3339 with offset; which category
-type each transaction type needs; balance adjustments are created by the server only (but may be edited or deleted);
+type each transaction type needs; how to split an expense or income into
+parts with their own categories; balance adjustments are created by the server only (but may be edited or deleted);
 check for an existing balance before creating one, and prefer recording the
 missing transaction over overriding a balance's amount (confirm an override);
 confirm before deleting. They mirror the safety rules of the

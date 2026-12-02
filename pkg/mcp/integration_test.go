@@ -223,6 +223,38 @@ func TestEndToEndAssetSale(t *testing.T) {
 	}
 }
 
+// TestEndToEndSplits: a split expense goes through create (amount from the
+// splits), a note-only update keeps the splits, new splits replace them (the
+// amount follows) and an empty list with a category makes it plain again.
+func TestEndToEndSplits(t *testing.T) {
+	base, writeTok, _ := liveAPI(t)
+	wallet, _, food := setupRecords(t, base, writeTok)
+	home := postRecord(t, base, writeTok, "/api/categories", `{"name":"Household","type":"expense"}`)
+	s := &Server{Tools: Tools(&Client{BaseURL: base, Token: writeTok}, false)}
+
+	tx := mustCall(t, s, "create_transaction", map[string]any{
+		"type": "expense", "currency": "THB", "balance_uid": wallet, "spent_at": "2026-10-06T12:30:00+08:00",
+		"splits": []any{map[string]any{"amount": "80", "category_uid": food, "note": "veg"}, map[string]any{"amount": 20, "category_uid": home}},
+	})
+	if tx["amount"] != "100.00" || tx["category_uid"] != nil || len(tx["splits"].([]any)) != 2 || balanceOf(t, s, wallet) != "900.00" {
+		t.Fatalf("created: %v", tx)
+	}
+	upd := mustCall(t, s, "update_transaction", map[string]any{"uid": tx["uid"], "note": "receipt"})
+	if upd["note"] != "receipt" || upd["amount"] != "100.00" || len(upd["splits"].([]any)) != 2 {
+		t.Fatalf("note update: %v", upd)
+	}
+	upd = mustCall(t, s, "update_transaction", map[string]any{"uid": tx["uid"], "splits": []any{
+		map[string]any{"amount": "50", "category_uid": food}, map[string]any{"amount": "10", "category_uid": home}, map[string]any{"amount": "5", "category_uid": home},
+	}})
+	if upd["amount"] != "65.00" || len(upd["splits"].([]any)) != 3 || balanceOf(t, s, wallet) != "935.00" {
+		t.Fatalf("splits update: %v", upd)
+	}
+	upd = mustCall(t, s, "update_transaction", map[string]any{"uid": tx["uid"], "splits": []any{}, "category_uid": food})
+	if upd["amount"] != "65.00" || upd["splits"] != nil || upd["category_uid"] != food {
+		t.Fatalf("plain again: %v", upd)
+	}
+}
+
 // TestEndToEndBalances: create a balance, edit it partially (a manual
 // amount records a balance adjustment), hide it and show it again.
 func TestEndToEndBalances(t *testing.T) {
