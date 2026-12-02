@@ -5,13 +5,15 @@
 Read-only summaries of your transactions and balances (issues #136, #160), on the
 web page's **Reports** tab and in the API under `/api/reports`. Every amount
 is exact (integer minor units summed with arbitrary precision) and reported
-**per currency**: nothing is converted between currencies, so a user with THB
-and SGD accounts sees one section for each.
+**per currency**, so a user with THB and SGD accounts sees one section for
+each. The income & expense and assets & liabilities reports also have a
+**combined** section with every currency converted into one (see
+[All currencies combined](#all-currencies-combined)).
 
 | Report | Web page | API |
 |---|---|---|
-| Income & expenses | `/reports/income-expense?from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/income-expense?from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>]` |
-| Assets & liabilities | `/reports/assets-liabilities` | `GET /api/reports/assets-liabilities` |
+| Income & expenses | `/reports/income-expense?from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/income-expense?from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>][&currency=<code>]` |
+| Assets & liabilities | `/reports/assets-liabilities` | `GET /api/reports/assets-liabilities[?currency=<code>]` |
 | Balance transactions | `/reports/balance-transactions?balance=<uid>&from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/balance-transactions?balance_uid=<uid>&from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>]` |
 
 `GET /api/reports` lists the available reports (`id`, `name`, `description`,
@@ -94,6 +96,52 @@ is the server time of the report.
 The web page draws an Assets vs Liabilities bar chart with the net worth,
 then a "By account" chart (assets green, liabilities red). Negative amounts
 are drawn hatched and labelled "overdrawn" or "in credit".
+
+## All currencies combined
+
+Issue #245. The income & expense and assets & liabilities reports add up
+every currency in one target currency:
+
+- `currency` (query, optional): the target, an ISO 4217 code from
+  `/api/currencies` (case-insensitive; **400** otherwise). Default: your
+  **base currency** (`base_currency` in Settings / preferences, USD if never
+  set).
+- `combined`: the same shape as one entry of `currencies` (a
+  `ReportCurrencyFlow` or `ReportCurrencyPosition`), in the target currency.
+  In assets & liabilities, an account of another currency also has
+  `original_currency` and `original_amount` (its own, unconverted amount);
+  both are `null` everywhere else.
+- `conversion`: `currency` (the target), `rates` (one
+  [exchange rate](exchange-rates.md) per other currency, as
+  `GET /api/exchange-rates` returns it) and `error`.
+
+Rates come from Frankfurter (ECB reference rates) through the same cache as
+cross-currency transfers. Income & expenses uses the rate of the `to` date
+(the previous working day on a weekend or holiday), or the latest one when
+`to` is not set or not yet past; assets & liabilities always uses the latest.
+Each aggregated group (one currency and category, or one account) is
+converted and rounded half away from zero to the target's minor units once,
+then summed, so the combined categories and accounts add up to the combined
+totals; the per-currency sections stay exact.
+
+If any rate cannot be looked up (Frankfurter has no rate for the currency,
+or is unreachable and the rate is not cached), `combined` is `null` and
+`conversion.error` says which currencies are missing; the per-currency
+sections are unaffected. Both `combined` and `conversion` are `null` when the
+report has no data.
+
+```json
+"combined": { "currency": "THB", "income": "81807.50", "expense": "16242.25", "net": "65565.25", "…": "…" },
+"conversion": {
+  "currency": "THB",
+  "rates": [{ "from": "USD", "to": "THB", "rate": "33.615", "date": "2026-11-28", "source": "frankfurter" }],
+  "error": null
+}
+```
+
+On the web page the combined section, **All currencies · in <base
+currency>**, comes first, with the rates used under it; it is left out when
+the report has only one currency and it is the base currency.
 
 ## Balance transactions
 

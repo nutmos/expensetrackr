@@ -1010,11 +1010,18 @@ paths:
         (in the category `count` once per split; in `income_count`/`expense_count` once). Transfers, asset purchases and balance adjustments are not
         counted (the same rule as the totals under the web page's transaction list). Each side is also broken down by category,
         largest first; transactions saved before categories were required are grouped under a
-        `null` category. Sums are exact (arbitrary precision); no currency conversion.
+        `null` category. Sums are exact (arbitrary precision) per currency.
+
+        `combined` adds up every currency converted into `currency` (default: the user's
+        `base_currency`) at the Frankfurter rates of the `to` date (the latest when `to` is not set
+        or not past); `conversion` lists the rates used. Each group of amounts is rounded to the
+        target's minor units once, so the combined categories add up to the combined totals. If a
+        rate is unavailable, `combined` is null and `conversion.error` says why.
       parameters:
         - $ref: '#/components/parameters/FromFilter'
         - $ref: '#/components/parameters/ToFilter'
         - $ref: '#/components/parameters/TzFilter'
+        - $ref: '#/components/parameters/ReportCurrency'
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '200':
@@ -1023,7 +1030,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/IncomeExpenseReport' }
         '400':
-          description: Invalid `from` / `to`, or `to` earlier than `from`.
+          description: Invalid `from` / `to` / `currency`, or `to` earlier than `from`.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1042,7 +1049,11 @@ paths:
         `payment_account` and `other_asset`), total liabilities (debts of `credit_card` and
         `other_liability`) and net worth, then totals per balance type and every account
         (assets first, then liabilities, each largest first). An amount may be negative (an
-        overdrawn account, a card in credit). No currency conversion.
+        overdrawn account, a card in credit). `combined` adds up every balance converted into
+        `currency` (default: the user's `base_currency`) at the latest Frankfurter rates, listed in
+        `conversion`; null with `conversion.error` set when a rate is unavailable.
+      parameters:
+        - $ref: '#/components/parameters/ReportCurrency'
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '200':
@@ -1050,6 +1061,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AssetsLiabilitiesReport' }
+        '400':
+          description: Invalid `currency`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/reports/balance-transactions:
@@ -1500,6 +1516,14 @@ components:
         Time zone of date-only `from` / `to`: an IANA name (`Asia/Bangkok`) or a UTC offset
         (`+07:00`, `Z`). Default UTC. Has no effect on full date-times. 400 if not recognised.
       schema: { type: string, example: Asia/Bangkok }
+    ReportCurrency:
+      name: currency
+      in: query
+      required: false
+      description: |
+        Currency of the report's `combined` section (ISO 4217, case-insensitive). Default: the
+        user's `base_currency` preference. 400 if not a supported currency.
+      schema: { type: string, example: THB }
 
   headers:
     ETag:
@@ -2590,7 +2614,7 @@ components:
           items: { $ref: '#/components/schemas/ReportCategoryAmount' }
     IncomeExpenseReport:
       type: object
-      required: [report, from, to, currencies]
+      required: [report, from, to, currencies, combined, conversion]
       properties:
         report: { type: string, enum: [income-expense] }
         from: { type: string, nullable: true, description: The from filter as sent; null when not set., example: '2026-11-01T00:00:00+07:00' }
@@ -2599,9 +2623,33 @@ components:
           type: array
           description: One entry per currency with income or expenses in the range, alphabetical.
           items: { $ref: '#/components/schemas/ReportCurrencyFlow' }
+        combined:
+          description: |
+            Every currency converted into `conversion.currency` and added up (issue #245). null when
+            there is nothing to report or a rate could not be looked up (`conversion.error`).
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ReportCurrencyFlow' }]
+        conversion:
+          description: How `combined` was made; null when there is nothing to report.
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ReportConversion' }]
+    ReportConversion:
+      type: object
+      required: [currency, rates, error]
+      properties:
+        currency: { type: string, description: The currency of the combined section., example: THB }
+        rates:
+          type: array
+          description: The rate into `currency` of each other currency in the report, alphabetical by `from`.
+          items: { $ref: '#/components/schemas/ExchangeRate' }
+        error:
+          type: string
+          nullable: true
+          description: Why there is no combined section (a missing exchange rate); null when there is one.
+          example: no exchange rate to THB for VND; amounts are shown per currency only
     ReportAccountAmount:
       type: object
-      required: [uid, name, type, kind, amount, amount_minor]
+      required: [uid, name, type, kind, amount, amount_minor, original_currency, original_amount]
       properties:
         uid: { $ref: '#/components/schemas/Uid' }
         name: { type: string, example: Wallet }
@@ -2609,6 +2657,8 @@ components:
         kind: { type: string, enum: [asset, liability] }
         amount: { type: string, description: Balance of an asset or debt of a liability; may be negative., example: '4879.50' }
         amount_minor: { type: integer, format: int64, example: 487950 }
+        original_currency: { type: string, nullable: true, description: 'In `combined` only, for an account of another currency: its currency. null otherwise.', example: USD }
+        original_amount: { type: string, nullable: true, description: 'In `combined` only, for an account of another currency: its amount in that currency (`amount` is converted). null otherwise.', example: '150.00' }
     ReportTypeAmount:
       type: object
       required: [type, kind, amount, count]
@@ -2635,7 +2685,7 @@ components:
           items: { $ref: '#/components/schemas/ReportAccountAmount' }
     AssetsLiabilitiesReport:
       type: object
-      required: [report, as_of, currencies]
+      required: [report, as_of, currencies, combined, conversion]
       properties:
         report: { type: string, enum: [assets-liabilities] }
         as_of: { $ref: '#/components/schemas/Timestamp' }
@@ -2643,6 +2693,16 @@ components:
           type: array
           description: One entry per currency with at least one balance, alphabetical.
           items: { $ref: '#/components/schemas/ReportCurrencyPosition' }
+        combined:
+          description: |
+            Every balance converted into `conversion.currency` at the latest rates and added up (issue
+            #245). null when there is nothing to report or a rate could not be looked up.
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ReportCurrencyPosition' }]
+        conversion:
+          description: How `combined` was made; null when there is nothing to report.
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ReportConversion' }]
 
     BalanceTransactionsReport:
       type: object

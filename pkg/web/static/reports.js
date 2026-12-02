@@ -1,7 +1,8 @@
 // Reports page (issue #136): /reports/<id>, read-only summaries drawn as
 // horizontal bar charts (plain DOM; bar widths set through el.style, which
-// the Content Security Policy allows). Each currency is its own section:
-// amounts are never converted between currencies.
+// the Content Security Policy allows). Each currency is its own section;
+// income & expenses and assets & liabilities also start with an "All
+// currencies" section converted into the base currency (issue #245).
 //
 // To add a report: add it to REPORTS (id = the API's report id, the URL is
 // /reports/<id>), add its #report-<id> block to index.html and its id to
@@ -90,6 +91,27 @@
     return sec;
   }
 
+  // The "All currencies" section (issue #245): body.combined is every
+  // currency converted into body.conversion.currency. Shown only when the
+  // report has more than one currency, or one other than the target. When a
+  // rate is missing, a note says so instead.
+  function combinedSection(body, rateWhen) {
+    const conv = body.conversion, list = body.currencies || [];
+    if (!conv) return null;
+    if (list.length === 1 && list[0].currency === conv.currency) return null;
+    const sec = el("section", "report-currency report-combined");
+    sec.append(el("h3", "report-cur", `All currencies · in ${App.currencyText(conv.currency)}`));
+    if (!body.combined) {
+      sec.append(el("p", "muted", "Can't combine currencies: " + (conv.error || "exchange rates unavailable") + "."));
+      return { sec, data: null };
+    }
+    const rates = (conv.rates || []).map((r) => `1 ${r.from} = ${r.rate} ${r.to} (${r.date})`);
+    const note = el("p", "muted small report-rates",
+      (rates.length ? `Converted at ${rateWhen} (European Central Bank via Frankfurter): ${rates.join(" · ")}. ` : "") +
+      "The base currency can be changed in Settings.");
+    return { sec, data: body.combined, note };
+  }
+
   function netLine(label, amount) {
     const p = el("p", "report-net");
     p.append(el("span", "muted", label + " "));
@@ -173,38 +195,51 @@
     }
     const heading = el("p", "report-range muted", `Period: ${rangeText(from, to)}`);
     bodyEl.append(heading);
+    const comb = combinedSection(body, to && to < ymd(new Date()) ? `the exchange rates of ${to}` : "the latest exchange rates");
+    if (comb) {
+      if (comb.data) {
+        fillFlow(comb.sec, comb.data);
+        comb.sec.append(comb.note);
+      }
+      bodyEl.append(comb.sec);
+    }
     for (const c of list) {
       const sec = currencySection(c.currency);
-      const count = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
-      sec.append(barChart([
-        { label: "Income", amount: c.income, cls: "bar-income", note: count(c.income_count, "transaction") },
-        { label: "Expenses", amount: c.expense, cls: "bar-expense", note: count(c.expense_count, "transaction") },
-      ], { label: `Income and expenses in ${c.currency}` }));
-      sec.append(netLine("Net (income − expenses)", c.net));
-
-      const cols = el("div", "report-cols");
-      for (const [title, items, total, cls] of [
-        ["Expenses by category", c.expense_by_category, c.expense, "bar-expense"],
-        ["Income by category", c.income_by_category, c.income, "bar-income"],
-      ]) {
-        const col = el("div", "report-col");
-        col.append(el("h4", "", title));
-        if (!items || !items.length) {
-          col.append(el("p", "group-empty", "None in this period."));
-        } else {
-          const t = num(total);
-          col.append(barChart(items.map((it) => ({
-            label: it.category_name || (it.category_uid ? "(unknown category)" : "(no category)"),
-            amount: it.amount,
-            cls,
-            note: (t > 0 ? `${Math.round((num(it.amount) / t) * 1000) / 10}% · ` : "") + count(it.count, "transaction"),
-          })), { label: `${title} in ${c.currency}` }));
-        }
-        cols.append(col);
-      }
-      sec.append(cols);
+      fillFlow(sec, c);
       bodyEl.append(sec);
     }
+  }
+
+  // fillFlow draws one currency's income & expenses (or the combined one) into sec.
+  function fillFlow(sec, c) {
+    const count = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
+    sec.append(barChart([
+      { label: "Income", amount: c.income, cls: "bar-income", note: count(c.income_count, "transaction") },
+      { label: "Expenses", amount: c.expense, cls: "bar-expense", note: count(c.expense_count, "transaction") },
+    ], { label: `Income and expenses in ${c.currency}` }));
+    sec.append(netLine("Net (income − expenses)", c.net));
+
+    const cols = el("div", "report-cols");
+    for (const [title, items, total, cls] of [
+      ["Expenses by category", c.expense_by_category, c.expense, "bar-expense"],
+      ["Income by category", c.income_by_category, c.income, "bar-income"],
+    ]) {
+      const col = el("div", "report-col");
+      col.append(el("h4", "", title));
+      if (!items || !items.length) {
+        col.append(el("p", "group-empty", "None in this period."));
+      } else {
+        const t = num(total);
+        col.append(barChart(items.map((it) => ({
+          label: it.category_name || (it.category_uid ? "(unknown category)" : "(no category)"),
+          amount: it.amount,
+          cls,
+          note: (t > 0 ? `${Math.round((num(it.amount) / t) * 1000) / 10}% · ` : "") + count(it.count, "transaction"),
+        })), { label: `${title} in ${c.currency}` }));
+      }
+      cols.append(col);
+    }
+    sec.append(cols);
   }
 
   $("#r-filter-form").addEventListener("submit", (ev) => {
@@ -240,23 +275,39 @@
       statusEl.textContent = "No balances yet.";
       return;
     }
+    const comb = combinedSection(body, "the latest exchange rates");
+    if (comb) {
+      if (comb.data) {
+        fillPosition(comb.sec, comb.data);
+        comb.sec.append(comb.note);
+      }
+      bodyEl.append(comb.sec);
+    }
     for (const c of list) {
       const sec = currencySection(c.currency);
-      sec.append(barChart([
-        { label: "Assets", amount: c.assets, cls: "bar-asset" },
-        { label: "Liabilities", amount: c.liabilities, cls: "bar-liability" },
-      ], { label: `Assets and liabilities in ${c.currency}` }));
-      sec.append(netLine("Net worth (assets − liabilities)", c.net));
-      sec.append(el("h4", "", "By account"));
-      sec.append(barChart((c.accounts || []).map((a) => ({
-        label: a.name,
-        sub: TYPE_LABEL[a.type] || a.type,
-        amount: a.amount,
-        cls: a.kind === "liability" ? "bar-liability" : "bar-asset",
-        note: a.kind === "liability" ? (isNeg(a.amount) ? "in credit" : "debt") : (isNeg(a.amount) ? "overdrawn" : ""),
-      })), { label: `Balances by account in ${c.currency}` }));
+      fillPosition(sec, c);
       bodyEl.append(sec);
     }
+  }
+
+  // fillPosition draws one currency's assets & liabilities (or the combined one) into sec.
+  function fillPosition(sec, c) {
+    sec.append(barChart([
+      { label: "Assets", amount: c.assets, cls: "bar-asset" },
+      { label: "Liabilities", amount: c.liabilities, cls: "bar-liability" },
+    ], { label: `Assets and liabilities in ${c.currency}` }));
+    sec.append(netLine("Net worth (assets − liabilities)", c.net));
+    sec.append(el("h4", "", "By account"));
+    sec.append(barChart((c.accounts || []).map((a) => ({
+      label: a.name,
+      sub: TYPE_LABEL[a.type] || a.type,
+      amount: a.amount,
+      cls: a.kind === "liability" ? "bar-liability" : "bar-asset",
+      note: [
+        a.original_currency ? `${fmtNeg(a.original_amount)} ${a.original_currency}` : "",
+        a.kind === "liability" ? (isNeg(a.amount) ? "in credit" : "debt") : (isNeg(a.amount) ? "overdrawn" : ""),
+      ].filter(Boolean).join(" · "),
+    })), { label: `Balances by account in ${c.currency}` }));
   }
 
   // ---- Balance transactions (issue #160) ---------------------------------------

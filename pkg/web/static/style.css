@@ -271,6 +271,8 @@ td.acct, td.cat { min-width: 7em; }
 .report-currency { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .report-currency h3.report-cur { margin: 0 0 8px; }
 .report-currency h4 { margin: 14px 0 6px; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
+.report-combined { border-top-width: 2px; }
+.report-rates { margin: 10px 0 0; }
 .report-net { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
 .pos-text { color: var(--ok); }
 .neg-text { color: var(--err); }

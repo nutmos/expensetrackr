@@ -1,16 +1,22 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"log"
+	"math/big"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nutmos/expensetrackr/pkg/common_type"
+	"github.com/nutmos/expensetrackr/pkg/fx"
+	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/report"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
+	"github.com/nutmos/expensetrackr/pkg/user"
 
 	"github.com/gin-gonic/gin"
 )
@@ -30,12 +36,16 @@ func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 	api.GET("/reports/"+report.BalanceTransactionsID, s.balanceTransactionsReport)
 }
 
-// incomeExpenseReport answers GET /api/reports/income-expense?from=&to=&tz=
-// (all optional; dates or RFC 3339 date-times, inclusive, like the
-// transaction list filter: see parseTimeRange).
+// incomeExpenseReport answers
+// GET /api/reports/income-expense?from=&to=&tz=&currency= (all optional;
+// dates or RFC 3339 date-times, inclusive, like the transaction list filter:
+// see parseTimeRange). currency is the currency of the combined section (the
+// user's base currency by default); its rates are those of the to date (the
+// latest when to is not set or not yet past).
 func (s *Server) incomeExpenseReport(c *gin.Context) {
 	fields := map[string]string{}
 	from, to := parseTimeRange(c, fields)
+	target := s.reportCurrency(c, fields)
 	if len(fields) > 0 {
 		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
 		return
@@ -55,12 +65,86 @@ func (s *Server) incomeExpenseReport(c *gin.Context) {
 	for _, cat := range cats {
 		names[cat.UID] = cat.Name
 	}
-	c.JSON(http.StatusOK, report.IncomeExpense{
+	out := report.IncomeExpense{
 		Report:     report.IncomeExpenseID,
 		From:       echoTime(c, from, "from"),
 		To:         echoTime(c, to, "to"),
 		Currencies: report.BuildIncomeExpense(rows, names),
-	})
+	}
+	if len(out.Currencies) > 0 {
+		date, loc := "", time.UTC
+		if to != nil {
+			date, loc = to.Format(time.DateOnly), to.Location()
+		}
+		var rates map[string]*big.Rat
+		out.Conversion, rates = s.reportRates(c, report.FlowCurrencies(rows), target, date, loc)
+		if out.Conversion.Error == nil {
+			var err error
+			if out.Combined, err = report.CombineIncomeExpense(rows, names, target, rates); err != nil {
+				msg := err.Error()
+				out.Conversion.Error = &msg
+			}
+		}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// DefaultReportFXTimeout bounds the time one report request spends fetching
+// exchange rates for its combined section.
+const DefaultReportFXTimeout = 10 * time.Second
+
+// reportCurrency is the ?currency= of a report (upper-cased) or, when it is
+// not set, the user's base currency. A code that is not a supported
+// currency is a field error.
+func (s *Server) reportCurrency(c *gin.Context, fields map[string]string) string {
+	if raw := strings.ToUpper(strings.TrimSpace(c.Query("currency"))); raw != "" {
+		if _, ok := money.MinorUnits(raw); !ok {
+			fields["currency"] = "must be a supported ISO 4217 currency code (see /api/currencies)"
+		}
+		return raw
+	}
+	if u, ok := currentUser(c); ok {
+		return u.Preferences.WithDefaults().BaseCurrency
+	}
+	return (user.UserPreferences{}).WithDefaults().BaseCurrency
+}
+
+// reportRates looks up the rate into target of every currency in curs other
+// than target, for date (YYYY-MM-DD in loc; "" = latest). On a failed lookup
+// the returned Conversion has Error set and the rates are incomplete.
+// Lookups share one memo (see s.rate), so an unreachable Frankfurter costs
+// one attempt, and rates already cached keep working.
+func (s *Server) reportRates(c *gin.Context, curs []string, target, date string, loc *time.Location) (*report.Conversion, map[string]*big.Rat) {
+	conv := &report.Conversion{Currency: target, Rates: []fx.Quote{}}
+	if _, ok := c.Get(fxMemoKey); !ok {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), DefaultReportFXTimeout)
+		defer cancel()
+		c.Set(fxMemoKey, newFXMemo(ctx))
+	}
+	var missing []string
+	for _, cur := range curs {
+		if cur == target {
+			continue
+		}
+		q, err := s.rate(c, cur, target, date, loc)
+		if err != nil {
+			if !errors.Is(err, fx.ErrUnsupported) && !errors.Is(err, errNoFX) {
+				log.Printf("report exchange rate %s->%s: %v", cur, target, err)
+			}
+			missing = append(missing, cur)
+			continue
+		}
+		conv.Rates = append(conv.Rates, q)
+	}
+	rates, err := report.ParseRates(conv.Rates)
+	if len(missing) > 0 || err != nil {
+		msg := "no exchange rate to " + target + " for " + strings.Join(missing, ", ") + "; amounts are shown per currency only"
+		if len(missing) == 0 {
+			msg = err.Error()
+		}
+		conv.Error = &msg
+	}
+	return conv, rates
 }
 
 // echoTime is the ?name= filter as sent, or nil when t (its parsed value)
@@ -130,9 +214,16 @@ func (s *Server) balanceTransactionsReport(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
-// assetsLiabilitiesReport answers GET /api/reports/assets-liabilities: the
-// current balances, per currency, by type and by account.
+// assetsLiabilitiesReport answers GET /api/reports/assets-liabilities?currency=:
+// the current balances, per currency, by type and by account, and combined
+// into currency (the user's base currency by default) at the latest rates.
 func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
+	fields := map[string]string{}
+	target := s.reportCurrency(c, fields)
+	if len(fields) > 0 {
+		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
+		return
+	}
 	items, err := s.Store.ListBalances(c.Request.Context(), sessionUserUID(c), "")
 	if err != nil {
 		internalError(c, err)
@@ -142,9 +233,20 @@ func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 	if s.Now != nil {
 		now = s.Now
 	}
-	c.JSON(http.StatusOK, report.AssetsLiabilities{
+	out := report.AssetsLiabilities{
 		Report:     report.AssetsLiabilitiesID,
 		AsOf:       now().UTC().Format(time.RFC3339),
 		Currencies: report.BuildAssetsLiabilities(items),
-	})
+	}
+	if len(out.Currencies) > 0 {
+		var rates map[string]*big.Rat
+		out.Conversion, rates = s.reportRates(c, report.BalanceCurrencies(items), target, "", time.UTC)
+		if out.Conversion.Error == nil {
+			if out.Combined, err = report.CombineAssetsLiabilities(items, target, rates); err != nil {
+				msg := err.Error()
+				out.Conversion.Error = &msg
+			}
+		}
+	}
+	c.JSON(http.StatusOK, out)
 }

@@ -3,7 +3,9 @@
 // store supplies aggregated rows and balances, this package shapes them.
 //
 // Every amount is exact (integer minor units summed with math/big) and
-// reported per currency; nothing is converted between currencies.
+// reported per currency. The income & expense and assets & liabilities
+// reports also have a combined section with every currency converted into
+// one (combine.go); the per-currency sections are never converted.
 //
 // To add a report type: add an entry to Catalog, a Build function here, a
 // handler in pkg/api/reports.go, the path in pkg/apidoc/openapi.yaml and a
@@ -120,6 +122,10 @@ type IncomeExpense struct {
 	From       *string        `json:"from"`   // the from filter as sent (RFC 3339); null = no lower bound
 	To         *string        `json:"to"`     // the to filter as sent (RFC 3339); null = no upper bound
 	Currencies []CurrencyFlow `json:"currencies"`
+	// Combined is every currency converted into Conversion.Currency (issue
+	// #245); null when there is nothing to report or a rate is missing.
+	Combined   *CurrencyFlow `json:"combined"`
+	Conversion *Conversion   `json:"conversion"` // null when there is nothing to report
 }
 
 // BuildIncomeExpense groups rows per currency (alphabetical) and per
@@ -250,6 +256,10 @@ type AccountAmount struct {
 	Kind        balance.Kind    `json:"kind"`
 	Amount      string          `json:"amount"`
 	AmountMinor int64           `json:"amount_minor"`
+	// In the combined section (all currencies converted), an account of
+	// another currency has its own amount and currency here; null otherwise.
+	OriginalCurrency *string `json:"original_currency"`
+	OriginalAmount   *string `json:"original_amount"`
 }
 
 // TypeAmount is the total of one balance type within one currency.
@@ -275,6 +285,9 @@ type AssetsLiabilities struct {
 	Report     string             `json:"report"` // "assets-liabilities"
 	AsOf       string             `json:"as_of"`  // server time of the report (RFC 3339, UTC)
 	Currencies []CurrencyPosition `json:"currencies"`
+	// Combined and Conversion: as in IncomeExpense.
+	Combined   *CurrencyPosition `json:"combined"`
+	Conversion *Conversion       `json:"conversion"`
 }
 
 // BuildAssetsLiabilities groups balances per currency (alphabetical).
