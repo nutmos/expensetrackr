@@ -17,6 +17,7 @@ Makefile         build / run / test / vet / fmt / clean, up / down (Docker)
 Dockerfile       server image (multi-stage: Go build -> small Alpine, non-root)
 compose.yaml     local stack: Postgres ("db") + the server ("app")
 dev/             files for the local stack (Postgres init script)
+e2e/             end-to-end tests: Playwright (Node) drives the web page against the real server
 cmd/server/      the expense-server binary (main package)
 cmd/mcp/         the expense-mcp binary: MCP server (stdio) for LLM clients
 pkg/             library packages (api, store, transaction, balance, category, user,
@@ -49,6 +50,7 @@ make test         # go test ./...
 | `run`       | `build`, then `./bin/expense-server -addr $(ADDR)` against `EXPENSE_DATABASE_URL` (default: the local Postgres) |
 | `test`      | `go test ./...`                                             |
 | `test-race` | `go test -race ./...` with `CGO_ENABLED=1` (needs a C compiler) |
+| `e2e`       | `build`, then the end-to-end tests in `e2e/` (needs Node and Postgres; see below). `E2E_ARGS` passes Playwright options |
 | `vulncheck` | `govulncheck ./...`: known vulnerabilities your code can reach |
 | `vet`       | `go vet ./...`                                              |
 | `fmt`       | `gofmt -s -w cmd pkg`                                       |
@@ -73,11 +75,73 @@ and never touch the development data. Without `EXPENSE_TEST_DATABASE_URL`
 (e.g. plain `go test` without the Makefile) those tests are **skipped** with a
 message; in CI (`CI=true`) a missing URL is a failure instead.
 
+## End-to-end tests
+
+`e2e/` holds browser tests (issue #230) written with
+[Playwright](https://playwright.dev): they start the **real server binary**
+against a **fresh Postgres schema** and use the web page the way a person
+would, in Chromium. They catch what the Go handler tests cannot: the
+JavaScript of the page, the routing, the CSP, and the page and the API
+working together.
+
+```bash
+make db-up                                  # Postgres (once)
+(cd e2e && npm ci && npx playwright install chromium)   # once; needs Node 22+
+make e2e                                    # build, then run every test
+make e2e E2E_ARGS="tests/balances.spec.ts --headed"     # one file, with a visible browser
+make e2e E2E_ARGS="--ui"                    # Playwright's UI mode
+```
+
+How a run works:
+
+1. **`global-setup.ts`** creates a schema named `e2e_<random>` in the test
+   database (`EXPENSE_TEST_DATABASE_URL`, which the Makefile sets, or
+   `E2E_DATABASE_URL`), starts the server on it at `127.0.0.1:18080`
+   (`E2E_PORT` to change), waits for `/api/healthz`, and when the run ends
+   stops the server and drops the schema (`E2E_KEEP_SCHEMA=1` keeps it for
+   a look). Exchange-rate lookups go to a closed local port, so no test
+   needs the internet. `make e2e` runs the binary it just built
+   (`E2E_SERVER_BIN`); `npx playwright test` on its own builds
+   `bin/expense-server-e2e` first.
+2. **`tests/first-run.setup.ts`** (project `first-run`) creates the first
+   account through the **Create account** page, as on a new install, and
+   saves its session.
+3. Every other test gets **its own new account**, registered with that
+   session (fixture `account` in `tests/fixtures.ts`), with `page` already
+   logged in. Tests never see each other's data, so they run in parallel.
+   Preconditions (balances, categories, transactions) are created through
+   the API (fixture `api`); the thing under test goes through the page.
+4. A test **fails if the page throws** or reports a **Content Security
+   Policy** violation.
+
+| Spec | Covers |
+|---|---|
+| `first-run.setup.ts` | First-run Create account, login, registration closed afterwards |
+| `auth.spec.ts` | Log in, reload, log out, wrong password, one account cannot see another's data |
+| `balances.spec.ts` | Add (asset and credit card), totals, validation, edit (balance adjustment), balance page, hide/show, delete with transactions |
+| `categories.spec.ts` | Add, rename, delete, duplicate name |
+| `transactions.spec.ts` | Expense, income and transfer through the form and their effect on balances, edit, delete, validation, search and type filters in the URL, back/forward |
+| `reports.spec.ts` | Income & expenses, assets & liabilities, balance transactions |
+| `settings.spec.ts` | Base currency, password change, API token create/use/revoke |
+| `mobile.spec.ts` | `@mobile`: phone layout (no sideways scrolling) and adding an expense; also run on a Pixel 7 (project `mobile`) |
+
+On a failure Playwright keeps a trace, a screenshot and the page's state
+under `e2e/test-results/` (open a trace with
+`npx playwright show-trace <file>`); the server's log is
+`e2e/test-results/server.log`. In CI these, and the HTML report, are
+uploaded as the `e2e-report` artifact. `npm run typecheck` (in `e2e/`)
+type-checks the tests.
+
+Writing tests: prefer roles and labels (`getByRole`, `getByLabel`) and the
+page's ids over CSS details; use `choose()` from `fixtures.ts` for the
+searchable dropdowns; and assert on what a person sees (text in a row, a
+confirmation) plus, where it matters, the resulting API state.
+
 ## Merging requires a passing CI
 
 The **CI** workflow ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
 ends with a **CI passed** job that depends on every other job (build, Docker
-image, format check, vet, tests, race tests, lint). It runs even when one of
+image, format check, vet, tests, race tests, end-to-end tests, lint). It runs even when one of
 them fails and fails itself unless all of them succeeded (a failed, cancelled
 or skipped job counts as a failure).
 

@@ -91,6 +91,28 @@ scenes: in row `data-uid` attributes, dropdown option values, edit URLs
 confirmations use human labels instead. For example, an edit page is titled
 "Edit transaction: 120.50 THB, 2026-10-08 12:30:00" or "Edit balance “Wallet”".
 
+**Share** (issue #247). Transaction rows (on the transactions list and on a
+balance's page) and balance rows have a **Share** icon button (a tray with an
+arrow), and a balance's page has a **Share** button next to **Edit balance**,
+for pointing an AI agent (or a person) at that record. It shares a short text:
+a human summary, the record's uid, how to fetch it (`GET /api/transactions/<uid>`
+or MCP `get_transaction`; `GET /api/balances/<uid>` or MCP `get_balance`) and a
+link to its page (a balance's page link keeps the current date range):
+
+```text
+Expense transaction: 120.50 THB · 08 Oct 2026 12:30 · Wallet · Food · “lunch”
+Transaction uid: 0f8c…
+API: GET /api/transactions/0f8c… · MCP: get_transaction
+Link: https://expenses.example.com/transactions/0f8c…/edit
+```
+
+On phones and tablets (coarse pointer) it opens the system share sheet; elsewhere
+it copies the text to the clipboard and the button briefly shows a check mark
+("Copied ✓" on the balance page).
+Without clipboard access (e.g. plain http on another host) the text is shown in
+a prompt to copy by hand. This shared text is the only place a uid is given
+to the user; it is still never rendered on the page.
+
 **Navigation**
 
 - List pages are browse-only: list, filters, totals, and per-row **Edit** /

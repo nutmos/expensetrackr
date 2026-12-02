@@ -1,0 +1,61 @@
+import { test, expect } from "./fixtures";
+
+test.describe("reports", () => {
+  test("income & expenses shows the totals by category", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "100.00" });
+    const food = await api.createCategory({ name: "Food", type: "expense" });
+    const fun = await api.createCategory({ name: "Fun", type: "expense" });
+    const salary = await api.createCategory({ name: "Salary", type: "income" });
+    const now = new Date().toISOString();
+    for (const [cat, amount] of [[food, "20.00"], [food, "5.00"], [fun, "15.00"]] as const) {
+      await api.createTransaction({ type: "expense", balance_uid: wallet.uid, category_uid: cat.uid, amount, currency: "USD", spent_at: now });
+    }
+    await api.createTransaction({ type: "income", balance_uid: wallet.uid, category_uid: salary.uid, amount: "300.00", currency: "USD", spent_at: now });
+
+    await page.goto("/reports");
+    await expect(page).toHaveURL(/\/reports\/income-expense/);
+    await page.getByRole("button", { name: "This month" }).click();
+
+    const body = page.locator("#report-body");
+    await expect(body).toContainText("USD");
+    await expect(body).toContainText("Food");
+    await expect(body).toContainText("25.00");
+    await expect(body).toContainText("Fun");
+    await expect(body).toContainText("15.00");
+    await expect(body).toContainText("Salary");
+    await expect(body).toContainText("300.00");
+    // Total expenses 40.00, net 260.00.
+    await expect(body).toContainText("40.00");
+    await expect(body).toContainText("260.00");
+  });
+
+  test("assets & liabilities lists each account", async ({ page, api }) => {
+    await api.createBalance({ name: "Checking", currency: "EUR", balance: "1200.00" });
+    await api.createBalance({ name: "Car loan", type: "other_liability", currency: "EUR", debt: "700.00" });
+
+    await page.goto("/reports/assets-liabilities");
+    const body = page.locator("#report-body");
+    await expect(body).toContainText("EUR");
+    await expect(body).toContainText("Checking");
+    await expect(body).toContainText("1,200.00");
+    await expect(body).toContainText("Car loan");
+    await expect(body).toContainText("700.00");
+    await expect(body).toContainText("500.00"); // net
+  });
+
+  test("balance transactions report shows the opening and closing amounts", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const food = await api.createCategory({ name: "Food" });
+    await api.createTransaction({
+      type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "8.00", currency: "USD",
+      spent_at: new Date().toISOString(), note: "Snacks",
+    });
+
+    await page.goto(`/reports/balance-transactions?balance=${wallet.uid}`);
+    await page.getByRole("button", { name: "All time" }).click();
+    const body = page.locator("#report-body");
+    await expect(body).toContainText("Snacks");
+    await expect(body).toContainText("42.00");
+    await expect(page.locator("#rb-export")).toBeEnabled();
+  });
+});

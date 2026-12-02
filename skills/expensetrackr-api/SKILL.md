@@ -279,8 +279,11 @@ copy only the editable fields → change → PUT.
 ```bash
 TX=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/api/transactions/$TX_UID")
 echo "$TX" \
-  | jq '{amount, currency, type, balance_uid, to_balance_uid, category_uid, spent_at, note}
+  | jq '{amount, currency, type, balance_uid, to_balance_uid, category_uid, spent_at, note,
+         foreign_amount, foreign_currency, interest_amount, fee_amount, gain_loss,
+         adjustment_direction}
         + (if .rate_source == "manual" then {to_amount} else {} end)
+        + (if .entire_asset_sale == true then {entire_asset_sale} else {} end)
         | with_entries(select(.value != null))
         | .note = "Lunch with team"' \
   | curl -sS -b "$JAR" -c "$JAR" -X PUT "$BASE/api/transactions/$TX_UID" \
