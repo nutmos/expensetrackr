@@ -69,6 +69,21 @@ func TestEmbeddedAssets(t *testing.T) {
 	if !regexp.MustCompile(`<input id="amount" data-calc="keypad"`).MatchString(html) {
 		t.Error("#amount is not a calculator field (data-calc=\"keypad\")")
 	}
+	// Share buttons (issue #247): transaction rows, balance rows, a balance's
+	// page and its transaction rows.
+	if !strings.Contains(html, `id="bd-share"`) {
+		t.Error("index.html has no #bd-share (Share on a balance's page)")
+	}
+	bal, err := fs.ReadFile(st, "balances.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(bal), "App.shareButton("); n < 2 {
+		t.Errorf("balances.js has %d Share buttons, want balance rows and statement rows", n)
+	}
+	if !strings.Contains(string(tx), "App.shareButton(") {
+		t.Error("transactions.js has no Share button on transaction rows")
+	}
 	// Absolute asset paths, so nested page URLs (/x/<uid>/edit) load them.
 	if strings.Contains(html, `src="static/`) || strings.Contains(html, `href="static/`) {
 		t.Error("relative static path in index.html")

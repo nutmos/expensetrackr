@@ -43,6 +43,73 @@
     return a;
   }
 
+  // ---- Share (issue #247) ----------------------------------------------------
+  // A Share button hands a record to someone else, typically an AI agent: a
+  // short human summary, the record's uid and how to fetch it (REST API or
+  // MCP tool), and a link to its page. Phones and tablets use the system
+  // share sheet; elsewhere the text is copied to the clipboard. The uid is
+  // only put in the shared text, never rendered on the page.
+  function shareText({ summary, kind, uid, api, mcp, url }) {
+    return [
+      summary,
+      `${kind} uid: ${uid}`,
+      `API: GET ${api}` + (mcp ? ` · MCP: ${mcp}` : ""),
+      `Link: ${url}`,
+    ].join("\n");
+  }
+
+  // Share icon (a tray with an arrow out), built with DOM calls: no innerHTML.
+  function shareIcon() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "share-icon");
+    for (const d of ["M12 15V3", "M7 8l5-5 5 5", "M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"]) {
+      const path = document.createElementNS(NS, "path");
+      path.setAttribute("d", d);
+      svg.append(path);
+    }
+    return svg;
+  }
+
+  async function share(btn, info) {
+    const text = shareText(info);
+    if (!btn._shareContent) btn._shareContent = [...btn.childNodes];
+    const done = (msg) => {
+      // Icon buttons show a check mark; text buttons say "Copied ✓".
+      btn.replaceChildren(btn.classList.contains("share-icon-btn") ? "✓" : msg);
+      clearTimeout(btn._shareTimer);
+      btn._shareTimer = setTimeout(() => btn.replaceChildren(...btn._shareContent), 2000);
+    };
+    const touch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (touch && navigator.share) {
+      try {
+        await navigator.share({ title: info.summary, text });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return; // the user closed the sheet
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      done("Copied ✓");
+    } catch {
+      // No clipboard access (e.g. plain http on another host): let the user copy it.
+      window.prompt("Copy this and paste it to your AI agent:", text);
+    }
+  }
+
+  // A compact Share icon button for a table row; info() is called on click,
+  // so it reflects the current URL and data.
+  function shareButton(info) {
+    const b = button("", "edit share-btn share-icon-btn", (ev) => share(ev.currentTarget, info()));
+    b.append(shareIcon());
+    b.title = "Share: copy a link and reference to this record, e.g. for an AI agent";
+    b.setAttribute("aria-label", "Share");
+    return b;
+  }
+
   function clearErrors(form) {
     form.querySelectorAll(".err").forEach((el) => (el.textContent = ""));
     form.querySelectorAll("input, select").forEach((el) => el.classList.remove("invalid"));
@@ -431,7 +498,7 @@
   window.App = {
     dateFilter, rememberDateFilter, currentMonthRange,
     setDateRange, labelCells, loadCurrencies, currencyText, setCurrency, fillCurrencySelect, fmtAmount, fmtBalance, fmtDateTime, fmtDate, fmtTime, uses12Hour,
-    $, cell, button, link, clearErrors, showFieldErrors, setStatus,
+    $, cell, button, link, share, shareText, shareButton, clearErrors, showFieldErrors, setStatus,
     setFlash, takeFlash, route, navigate, returnToList, replaceQuery, ifMatch, showConflict, hideConflict,
     isUUID: (s) => UUID_RE.test(s),
     // Paths of a balance's transactions page (/balances/<uid>).

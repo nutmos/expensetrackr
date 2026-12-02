@@ -1119,7 +1119,7 @@
       amountTd.append(gl);
     }
     if (isAdj) {
-      tr.classList.add("row-adjustment");
+      if (!isBegin) tr.classList.add("row-adjustment");
       amountTd.title = isBegin
         ? `Beginning balance: the balance started at ${e.adjustment_direction === "decrease" ? "−" : ""}${e.amount} ${e.currency}`
         : `Manual balance edit: ${e.adjustment_direction === "decrease" ? "decreased" : "increased"} by ${e.amount} ${e.currency}`;
@@ -1130,10 +1130,30 @@
     const actions = document.createElement("td");
     actions.className = "actions-cell";
     actions.append(link("Edit", `/transactions/${encodeURIComponent(e.uid)}/edit`, "button edit"));
+    actions.append(App.shareButton(() => shareInfo(e)));
     // A beginning balance goes only together with its balance.
     if (!isBegin) actions.append(button("Delete", "danger", () => deleteTransaction(e)));
     tr.append(actions);
     return tr;
+  }
+
+  // What the Share button (issue #247) hands over for a transaction.
+  function shareInfo(e) {
+    const sign = e.type === "balance_adjustment" || e.type === "beginning_balance"
+      ? (e.adjustment_direction === "decrease" ? "−" : "+") : "";
+    const parts = [`${sign}${e.amount} ${e.currency}`, shownTime(e.spent_at)];
+    const acct = accountText(e);
+    if (acct) parts.push(acct);
+    const cat = categoryName(e.category_uid);
+    if (cat) parts.push(cat);
+    if (e.note) parts.push(`“${e.note}”`);
+    const uid = encodeURIComponent(e.uid);
+    return {
+      summary: `${TYPE_LABEL[e.type] || e.type} transaction: ${parts.join(" · ")}`,
+      kind: "Transaction", uid: e.uid,
+      api: `/api/transactions/${uid}`, mcp: "get_transaction",
+      url: `${location.origin}/transactions/${uid}/edit`,
+    };
   }
 
   // GET one page of the list with the current filters; cursor = null for

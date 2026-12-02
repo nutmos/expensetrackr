@@ -69,6 +69,11 @@ func readUserCategories(ctx context.Context, q rowQueryer, userUID string) ([]ca
 // version (0: the row must not exist yet). Returns errCategoryRowConflict
 // otherwise.
 func writeUserCategories(ctx context.Context, tx *sql.Tx, userUID string, cats []category.Category, version int64) error {
+	if cats == nil {
+		// Deleting the last category leaves a nil slice, which marshals to
+		// JSON null; the column must stay an array (CHECK jsonb_typeof).
+		cats = []category.Category{}
+	}
 	b, err := json.Marshal(cats)
 	if err != nil {
 		return err

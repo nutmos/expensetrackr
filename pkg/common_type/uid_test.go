@@ -19,6 +19,24 @@ func TestUIDValid(t *testing.T) {
 			t.Errorf("%q: want invalid", s)
 		}
 	}
+	// Non-canonical forms that uuid.Validate accepts must still be rejected.
+	for _, s := range []UID{
+		"urn:uuid:a1b2c3d4-e5f6-4789-a012-3456789abcde",
+		"{a1b2c3d4-e5f6-4789-a012-3456789abcde}",
+		"a1b2c3d4e5f64789a0123456789abcde",
+		" a1b2c3d4-e5f6-4789-a012-3456789abcde",
+	} {
+		if s.Valid() {
+			t.Errorf("%q: non-canonical form, want invalid", s)
+		}
+	}
+}
+
+func TestUIDString(t *testing.T) {
+	const s = "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+	if got := UID(s).String(); got != s {
+		t.Errorf("String() = %q", got)
+	}
 }
 
 func TestUIDMatches(t *testing.T) {

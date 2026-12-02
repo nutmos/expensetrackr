@@ -10,3 +10,5 @@ skills
 *.db-wal
 *.db-shm
 server.log
+# End-to-end tests (Node + Playwright) are not part of the image.
+e2e/

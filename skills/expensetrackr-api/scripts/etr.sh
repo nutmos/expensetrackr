@@ -112,8 +112,14 @@ body_file() {
 project() {
 	case $1 in
 		/api/transactions/*)
-			echo '{amount, currency, type, balance_uid, to_balance_uid, category_uid, spent_at, note}
+			# PUT is a full replace: every optional input left out here is
+			# cleared. import_ref is kept when omitted; to_amount is only
+			# sent back when it was set manually (else the rate is refetched).
+			echo '{amount, currency, type, balance_uid, to_balance_uid, category_uid, spent_at, note,
+			       foreign_amount, foreign_currency, interest_amount, fee_amount, gain_loss,
+			       adjustment_direction}
 			      + (if .rate_source == "manual" then {to_amount} else {} end)
+			      + (if .entire_asset_sale == true then {entire_asset_sale} else {} end)
 			      | with_entries(select(.value != null))' ;;
 		/api/balances/*)
 			echo '{name, type, currency, description, balance, debt, limit} | with_entries(select(.value != null))' ;;

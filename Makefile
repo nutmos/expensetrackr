@@ -44,6 +44,11 @@ test: ## Run all tests.
 test-race: ## Run all tests with the race detector (needs cgo and a C compiler).
 	CGO_ENABLED=1 $(GO) test -race ./...
 
+.PHONY: e2e
+e2e: build ## Run the end-to-end tests (Playwright, e2e/) on $(BIN) against EXPENSE_TEST_DATABASE_URL; needs Node (docs/development.md).
+	@test -d e2e/node_modules || (cd e2e && npm ci --no-audit --no-fund)
+	cd e2e && E2E_SERVER_BIN=$(CURDIR)/$(BIN) npx playwright test $(E2E_ARGS)
+
 .PHONY: vulncheck
 vulncheck: ## Report known vulnerabilities reachable from the code (govulncheck).
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...

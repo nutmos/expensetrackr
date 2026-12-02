@@ -16,6 +16,14 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+  # The end-to-end tests' Playwright and Postgres client (e2e/).
+  - package-ecosystem: npm
+    directory: /e2e
+    schedule:
+      interval: weekly
+    groups:
+      e2e:
+        patterns: ["*"]
   # Base images in the Dockerfile (golang, alpine) and compose.yaml (postgres).
   - package-ecosystem: docker
     directory: /
