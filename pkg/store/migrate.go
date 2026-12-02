@@ -24,6 +24,7 @@ import (
 //	v8  transaction type asset_sale with gain/loss (migrate_v8.go)
 //	v9  transaction type beginning_balance, one per balance (migrate_v9.go)
 //	v10 encryption_state (encryption at rest, since removed; migrate_v10.go)
+//	v11 split transactions: transactions.splits (migrate_v11.go)
 //
 // All pending steps run in one SQL transaction (Postgres DDL is
 // transactional), so a failed upgrade leaves the database as it was. The
@@ -72,6 +73,8 @@ var migrations = []migration{
 	// 9 -> 10: encryption_state (kept: encryption at rest was removed, but
 	// databases already at v10 must still open; see checkNotEncrypted).
 	addEncryptionState,
+	// 10 -> 11: transactions.splits (split expenses and income).
+	addSplits,
 }
 
 // SchemaVersion is the version a fully migrated database has.

@@ -86,7 +86,7 @@ func defaultCategoryUID(t *testing.T, h http.Handler, typ string) string {
 // withDefaultCategory adds "category_uid" (a default category of the
 // matching type) to a transaction body that has no such key and whose type
 // requires a category. Anything else (invalid JSON, not an object, an empty
-// object, a transfer, an explicit "category_uid" even if null or "") is
+// object, a transfer, an explicit "category_uid" even if null or "", or "splits") is
 // returned unchanged.
 func withDefaultCategory(t *testing.T, h http.Handler, body string) string {
 	t.Helper()
@@ -95,6 +95,9 @@ func withDefaultCategory(t *testing.T, h http.Handler, body string) string {
 		return body
 	}
 	if _, ok := m["category_uid"]; ok {
+		return body
+	}
+	if _, ok := m["splits"]; ok { // each split has its own category
 		return body
 	}
 	var txType string

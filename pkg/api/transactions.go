@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
+	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
@@ -24,8 +25,22 @@ const (
 )
 
 // attachCategory resolves e.CategoryUID (if any) among the logged-in user's
-// categories and checks it matches the transaction type. Only the uid is stored.
+// categories and checks it matches the transaction type, and does the same
+// for the category of every split. Only the uids are stored.
 func (s *Server) attachCategory(c *gin.Context, e *transaction.Transaction) error {
+	if len(e.Splits) > 0 {
+		cats, err := s.Store.ListCategories(c.Request.Context(), sessionUserUID(c), "")
+		if err != nil {
+			return err
+		}
+		byUID := make(map[common_type.UID]category.Category, len(cats))
+		for _, cat := range cats {
+			byUID[cat.UID] = cat
+		}
+		if err := e.AttachSplitCategories(byUID); err != nil {
+			return err
+		}
+	}
 	if e.CategoryUID == nil {
 		return nil
 	}

@@ -19,7 +19,8 @@ import (
 // interest and fees of debt repayments are included as expense rows (under
 // the repayment's category, if any); their principal is not. The gain of an
 // asset sale is included as an income row and its loss as an expense row
-// (under the sale's category, if any); its principal is not.
+// (under the sale's category, if any); its principal is not. A split
+// transaction is counted once per split, under the split's category.
 // Sums are computed by Postgres as numeric, so they never overflow.
 func (s *Store) SumFlows(ctx context.Context, userUID string, from, to *time.Time) ([]report.FlowRow, error) {
 	args := []any{userUID}
@@ -31,13 +32,19 @@ func (s *Store) SumFlows(ctx context.Context, userUID string, from, to *time.Tim
 	for i, t := range report.FlowTypes {
 		types[i] = string(t)
 	}
+	// A split transaction contributes one row per split (sp), under the
+	// split's category; any other transaction one row (sp is NULL). The
+	// last column counts each transaction once (at its first split).
 	query := `SELECT CASE WHEN type = 'repay_debt' THEN 'expense'
 			WHEN type = 'asset_sale' THEN CASE WHEN gain_loss_minor > 0 THEN 'income' ELSE 'expense' END
-			ELSE type END AS flow_type, currency, category_uid, amount_scale,
+			ELSE type END AS flow_type, currency,
+		coalesce((sp.value->>'category_uid')::uuid, category_uid) AS flow_category, amount_scale,
 		SUM(CASE WHEN type = 'repay_debt' THEN coalesce(interest_amount_minor, 0) + coalesce(fee_amount_minor, 0)
 			WHEN type = 'asset_sale' THEN abs(gain_loss_minor)
-			ELSE amount_minor END)::text, COUNT(*)
-		FROM transactions WHERE user_uid = $1
+			WHEN sp.value IS NOT NULL THEN (sp.value->>'amount_minor')::numeric
+			ELSE amount_minor END)::text, COUNT(*), COUNT(*) FILTER (WHERE sp.n IS NULL OR sp.n = 1)
+		FROM transactions LEFT JOIN LATERAL jsonb_array_elements(splits) WITH ORDINALITY sp(value, n) ON true
+		WHERE user_uid = $1
 		AND (type = ANY(` + arg(types) + `) OR (type = 'repay_debt' AND (interest_amount_minor IS NOT NULL OR fee_amount_minor IS NOT NULL))
 			OR (type = 'asset_sale' AND gain_loss_minor IS NOT NULL))`
 	if from != nil {
@@ -46,7 +53,7 @@ func (s *Store) SumFlows(ctx context.Context, userUID string, from, to *time.Tim
 	if to != nil {
 		query += ` AND spent_at_utc <= ` + arg(to.UTC())
 	}
-	query += ` GROUP BY flow_type, currency, category_uid, amount_scale`
+	query += ` GROUP BY flow_type, currency, flow_category, amount_scale`
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -60,7 +67,7 @@ func (s *Store) SumFlows(ctx context.Context, userUID string, from, to *time.Tim
 			typ, sum string
 			cat      sql.NullString
 		)
-		if err := rows.Scan(&typ, &r.Currency, &cat, &r.Scale, &sum, &r.Count); err != nil {
+		if err := rows.Scan(&typ, &r.Currency, &cat, &r.Scale, &sum, &r.Count, &r.TxCount); err != nil {
 			return nil, fmt.Errorf("scan flow: %w", err)
 		}
 		r.Type = transaction.Type(typ)

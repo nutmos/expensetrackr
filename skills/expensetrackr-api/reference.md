@@ -160,7 +160,14 @@ account (source name snapshot), to_balance_uid, to_account, category_uid,
 spent_at, note, created_at, updated_at, version, adjusts_balances,
 adjustment_direction, to_amount, to_amount_minor, to_currency,
 exchange_rate, rate_source, rate_date, import_ref, foreign_amount,
-foreign_amount_minor, foreign_currency, conversion_rates`.
+foreign_amount_minor, foreign_currency, interest_amount, interest_amount_minor,
+fee_amount, fee_amount_minor, gain_loss, gain_loss_minor, entire_asset_sale,
+splits, conversion_rates`.
+
+`splits` (expense and income only; `null` otherwise) are the parts of a split
+transaction: `[{amount, amount_minor, category_uid, note}, …]`, 2 to 50.
+`amount` is their sum and `category_uid` is `null`; reports count each split
+under its category, and `?category_uid=` matches any split's category.
 
 `foreign_amount` / `foreign_currency` (optional; expense, income,
 asset_purchase, return_on_investment) record the amount in another currency
@@ -177,7 +184,8 @@ types. It is read-only: never send it back (400 unknown field).
 
 **Input fields** (POST and PUT): `type, amount, currency, balance_uid,
 to_balance_uid, category_uid, spent_at, note, to_amount, to_currency, import_ref,
-foreign_amount, foreign_currency` (+ optional `version` instead of `If-Match` on PUT). `import_ref` (≤ 200 chars) is
+foreign_amount, foreign_currency, interest_amount, fee_amount, gain_loss,
+entire_asset_sale, splits` (+ optional `version` instead of `If-Match` on PUT). `import_ref` (≤ 200 chars) is
 unique per balance: 409 `duplicate_import_ref` on POST/PUT. On PUT, omitting it keeps it
 and `""` clears it.
 

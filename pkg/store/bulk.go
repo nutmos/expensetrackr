@@ -180,6 +180,9 @@ func (s *Store) CreateBulk(ctx context.Context, userUID string, items []BulkItem
 			if err == nil {
 				err = checkSaleResult(e)
 			}
+			if err == nil {
+				err = checkSplits(e)
+			}
 			if err != nil {
 				// The API validates items before they get here, so a failed
 				// invariant check is a bug, not bad input: abort the batch.

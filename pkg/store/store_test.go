@@ -108,8 +108,8 @@ func TestFreshDatabaseGetsBaseline(t *testing.T) {
 	}
 	st.Close()
 
-	if SchemaVersion != 10 {
-		t.Errorf("SchemaVersion = %d, want 10", SchemaVersion)
+	if SchemaVersion != 11 {
+		t.Errorf("SchemaVersion = %d, want 11", SchemaVersion)
 	}
 	if v := schemaVersion(t, url); v != SchemaVersion {
 		t.Errorf("schema version = %d, want %d", v, SchemaVersion)
@@ -326,8 +326,8 @@ func TestOpenRefusesEncryptedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if SchemaVersion != 10 {
-		t.Errorf("SchemaVersion %d, want 10 (v10 must stay so existing databases open)", SchemaVersion)
+	if SchemaVersion < 10 {
+		t.Errorf("SchemaVersion %d, want at least 10 (v10 must stay so existing databases open)", SchemaVersion)
 	}
 	if _, err := st.db.Exec(`INSERT INTO encryption_state (id, key_id, check_value, updated_at) VALUES (1, 'abcd1234', 'enc1:x', now())`); err != nil {
 		t.Fatal(err)

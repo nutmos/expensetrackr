@@ -15,18 +15,18 @@ func uid(s string) *common_type.UID { u := common_type.UID(s); return &u }
 func TestBuildIncomeExpense(t *testing.T) {
 	big1, _ := new(big.Int).SetString("9223372036854775807", 10) // max int64
 	rows := []FlowRow{
-		{Type: transaction.Expense, Currency: "THB", CategoryUID: uid("a"), Scale: 2, SumMinor: big.NewInt(1050), Count: 2},
-		{Type: transaction.Expense, Currency: "THB", CategoryUID: nil, Scale: 2, SumMinor: big.NewInt(1050), Count: 1},
-		{Type: transaction.Expense, Currency: "THB", CategoryUID: uid("b"), Scale: 2, SumMinor: big.NewInt(5000), Count: 1},
-		{Type: transaction.Income, Currency: "THB", CategoryUID: uid("s"), Scale: 2, SumMinor: big.NewInt(100000), Count: 1},
+		{Type: transaction.Expense, Currency: "THB", CategoryUID: uid("a"), Scale: 2, SumMinor: big.NewInt(1050), Count: 2, TxCount: 2},
+		{Type: transaction.Expense, Currency: "THB", CategoryUID: nil, Scale: 2, SumMinor: big.NewInt(1050), Count: 1, TxCount: 1},
+		{Type: transaction.Expense, Currency: "THB", CategoryUID: uid("b"), Scale: 2, SumMinor: big.NewInt(5000), Count: 1, TxCount: 1},
+		{Type: transaction.Income, Currency: "THB", CategoryUID: uid("s"), Scale: 2, SumMinor: big.NewInt(100000), Count: 1, TxCount: 1},
 		// A return on investment in the same income category merges with income.
-		{Type: transaction.ReturnOnInvestment, Currency: "THB", CategoryUID: uid("s"), Scale: 2, SumMinor: big.NewInt(500), Count: 1},
+		{Type: transaction.ReturnOnInvestment, Currency: "THB", CategoryUID: uid("s"), Scale: 2, SumMinor: big.NewInt(500), Count: 1, TxCount: 1},
 		// Stored with an older, smaller scale: rescaled to KWD's 3 digits.
-		{Type: transaction.Income, Currency: "KWD", CategoryUID: uid("gone"), Scale: 2, SumMinor: big.NewInt(150), Count: 1},
+		{Type: transaction.Income, Currency: "KWD", CategoryUID: uid("gone"), Scale: 2, SumMinor: big.NewInt(150), Count: 1, TxCount: 1},
 		// Sums beyond int64 stay exact.
-		{Type: transaction.Expense, Currency: "USD", Scale: 2, SumMinor: big1, Count: 1},
-		{Type: transaction.Expense, Currency: "USD", Scale: 2, SumMinor: big1, Count: 1},
-		{Type: transaction.Transfer, Currency: "THB", Scale: 2, SumMinor: big.NewInt(999), Count: 1}, // ignored
+		{Type: transaction.Expense, Currency: "USD", Scale: 2, SumMinor: big1, Count: 1, TxCount: 1},
+		{Type: transaction.Expense, Currency: "USD", Scale: 2, SumMinor: big1, Count: 1, TxCount: 1},
+		{Type: transaction.Transfer, Currency: "THB", Scale: 2, SumMinor: big.NewInt(999), Count: 1, TxCount: 1}, // ignored
 	}
 	names := map[common_type.UID]string{"a": "Food", "b": "Travel", "s": "Salary"}
 	got := BuildIncomeExpense(rows, names)
