@@ -182,6 +182,7 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 	check("ReportCurrencyPosition", report.CurrencyPosition{})
 	check("ReportTypeAmount", report.TypeAmount{})
 	check("ReportAccountAmount", report.AccountAmount{})
+	check("ReportConversion", report.Conversion{})
 	check("BalanceTransactionsReport", report.BalanceTransactions{})
 	check("ReportBalanceRef", report.BalanceRef{})
 	check("ReportBalanceEntry", report.BalanceEntry{})
