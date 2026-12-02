@@ -3,6 +3,7 @@ package report
 import (
 	"math/big"
 	"sort"
+	"strings"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
@@ -37,7 +38,7 @@ type BalanceEntry struct {
 	Type         transaction.Type `json:"type"`
 	SpentAt      string           `json:"spent_at"`
 	CategoryUID  *common_type.UID `json:"category_uid"`
-	CategoryName *string          `json:"category_name"` // null without a category (or when it no longer exists)
+	CategoryName *string          `json:"category_name"` // null without a category (or when it no longer exists); for a split transaction (category_uid null) the names of its splits' categories, comma-separated
 	Counterparty *string          `json:"counterparty"`  // the other balance of a transfer, asset purchase, return on investment or debt repayment
 	Note         string           `json:"note"`
 	Amount       string           `json:"amount"`   // the transaction's amount as recorded
@@ -145,6 +146,8 @@ func BuildBalanceTransactions(b balance.Balance, inRange, after []transaction.Tr
 			if n, ok := names[uid]; ok {
 				e.CategoryName = &n
 			}
+		} else if len(tx.Splits) > 0 {
+			e.CategoryName = splitCategoryNames(tx.Splits, names)
 		}
 		if tx.BalanceUID == b.UID && tx.ToAccount != nil {
 			n := *tx.ToAccount
@@ -177,4 +180,25 @@ func BuildBalanceTransactions(b balance.Balance, inRange, after []transaction.Tr
 		Count:         len(entries),
 		Transactions:  entries,
 	}
+}
+
+// splitCategoryNames is the comma-separated names of the categories of
+// splits, each once, in split order (categories that no longer exist are
+// left out); nil when none is known.
+func splitCategoryNames(splits []transaction.Split, names map[common_type.UID]string) *string {
+	var out []string
+	seen := map[common_type.UID]bool{}
+	for _, sp := range splits {
+		n, ok := names[sp.CategoryUID]
+		if !ok || seen[sp.CategoryUID] {
+			continue
+		}
+		seen[sp.CategoryUID] = true
+		out = append(out, n)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	s := strings.Join(out, ", ")
+	return &s
 }

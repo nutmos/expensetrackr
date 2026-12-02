@@ -196,7 +196,10 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	}
 	exp.Currency = cur
 
-	if known {
+	// With splits, amount may be omitted: it is their sum (validateSplits).
+	splitAmount := len(in.Splits) > 0 && strings.TrimSpace(string(in.Amount)) == ""
+	if splitAmount { // Do Nothing
+	} else if known {
 		parse := money.ParseAmount
 		if fixed == BeginningBalance {
 			parse = money.ParseNonNegative // a balance may start at 0
@@ -250,6 +253,12 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		exp.ToBalanceUID = &to
 	}
 
+	// Splits; checked before the category, which a split transaction may
+	// not have (each split has its own).
+	if okType || len(in.Splits) > 0 {
+		validateSplits(in, tt, okType, exponent, known, splitAmount, fields, &exp)
+	}
+
 	// Interest and fees of a debt repayment; checked before the category,
 	// which a repayment may only have when it has charges.
 	if okType {
@@ -263,7 +272,11 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	// asset_sale may have one for its gain or loss only when it has one. A
 	// balance_adjustment or beginning_balance may not have one.
 	cat := common_type.NormalizeUID(in.CategoryUID)
-	if cat == "" {
+	if len(in.Splits) > 0 {
+		if cat != "" {
+			fields["category_uid"] = errSplitCategory
+		}
+	} else if cat == "" {
 		if okType && tt.NeedsCategory() {
 			fields["category_uid"] = "is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
 		}
@@ -399,6 +412,86 @@ func validateForeign(in CreateInput, tt Type, cur string, fields map[string]stri
 	}
 	amt := money.FormatAmount(minor, exponent)
 	exp.ForeignAmountMinor, exp.ForeignAmount, exp.ForeignCurrency = &minor, &amt, &fc
+}
+
+// errSplitCategory is the category_uid message for a split transaction.
+const errSplitCategory = "is not allowed with splits (each split has its own category_uid)"
+
+// errSplitTypes is the splits message for a type that cannot be split.
+const errSplitTypes = "are only allowed when type is expense or income"
+
+// validateSplits checks the optional splits of an expense or income:
+// MinSplits..MaxSplits items, each with an amount > 0 in the transaction
+// currency (exponent; known is false for an unknown currency, already
+// reported), a category_uid and an optional note. The transaction amount is
+// their sum: when it was omitted (splitAmount) it is set from them, else it
+// must equal it. Problems are added to fields under "splits" or
+// "splits[i].<field>"; valid splits are set on exp.
+func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, splitAmount bool, fields map[string]string, exp *Transaction) {
+	if len(in.Splits) == 0 {
+		return
+	}
+	if okType && !tt.AllowsSplits() {
+		fields["splits"] = errSplitTypes
+		return
+	}
+	if len(in.Splits) < MinSplits {
+		fields["splits"] = fmt.Sprintf("must have at least %d items (for a single amount, send amount and category_uid instead)", MinSplits)
+		return
+	}
+	if len(in.Splits) > MaxSplits {
+		fields["splits"] = fmt.Sprintf("must have at most %d items", MaxSplits)
+		return
+	}
+	splits := make([]Split, len(in.Splits))
+	var sum int64
+	ok := true
+	for i, sp := range in.Splits {
+		key := func(f string) string { return fmt.Sprintf("splits[%d].%s", i, f) }
+		if known {
+			minor, err := money.ParseAmount(string(sp.Amount), exponent)
+			if err != nil {
+				fields[key("amount")] = err.Error()
+				ok = false
+			} else if sum > math.MaxInt64-minor {
+				fields["splits"] = "the sum of the split amounts is out of range"
+				ok = false
+			} else {
+				sum += minor
+				splits[i].AmountMinor = minor
+				splits[i].Amount = money.FormatAmount(minor, exponent)
+			}
+		} else if strings.TrimSpace(string(sp.Amount)) == "" {
+			fields[key("amount")] = "is required"
+			ok = false
+		}
+		cat := common_type.NormalizeUID(sp.CategoryUID)
+		if cat == "" {
+			fields[key("category_uid")] = "is required"
+			ok = false
+		} else if !cat.Valid() {
+			fields[key("category_uid")] = "must be a UUID (the uid of a category)"
+			ok = false
+		}
+		splits[i].CategoryUID = cat
+		note := strings.TrimSpace(sp.Note)
+		if utf8.RuneCountInString(note) > MaxSplitNoteLen {
+			fields[key("note")] = fmt.Sprintf("must be at most %d characters", MaxSplitNoteLen)
+			ok = false
+		}
+		splits[i].Note = note
+	}
+	if !ok || !known {
+		return
+	}
+	if splitAmount {
+		exp.AmountMinor = sum
+		exp.Amount = money.FormatAmount(sum, exponent)
+	} else if _, bad := fields["amount"]; !bad && exp.AmountMinor != sum {
+		fields["amount"] = fmt.Sprintf("must equal the sum of the split amounts (%s), or be omitted", money.FormatAmount(sum, exponent))
+		return
+	}
+	exp.Splits = splits
 }
 
 // errRepayCategory is the category_uid message for a repay_debt without
@@ -595,6 +688,30 @@ func (e Transaction) categoryType() string {
 		return string(Income)
 	}
 	return string(e.Type)
+}
+
+// AttachSplitCategories checks that every split's category_uid is one of
+// cats (the user's categories, by uid) and matches the transaction type
+// (expense categories for an expense, income categories for income).
+// Problems are reported as "splits[i].category_uid".
+func (e *Transaction) AttachSplitCategories(cats map[UID]category.Category) error {
+	fields := map[string]string{}
+	want := e.categoryType()
+	for i, sp := range e.Splits {
+		key := fmt.Sprintf("splits[%d].category_uid", i)
+		c, ok := cats[sp.CategoryUID]
+		if !ok {
+			fields[key] = "does not match any category"
+		} else if string(c.Type) != want {
+			fields[key] = fmt.Sprintf("must be an %s category (this one is %s)", want, c.Type)
+		} else {
+			e.Splits[i].CategoryUID = c.UID
+		}
+	}
+	if len(fields) > 0 {
+		return &ValidationError{Fields: fields}
+	}
+	return nil
 }
 
 // AttachCategory checks that c is the referenced category and matches the

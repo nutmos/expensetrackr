@@ -203,6 +203,7 @@
   }
 
   function setup(input) {
+    if (input._calcPreview) return; // already set up
     const preview = document.createElement("small");
     preview.className = "calc-preview muted";
     preview.setAttribute("aria-live", "polite");
@@ -211,7 +212,7 @@
 
     // Inputs that share a row (± toggle, interest + fees, amount + currency)
     // get their preview under the row.
-    let anchor = input.closest(".signed-row, .charges-row, .foreign-row") || input;
+    let anchor = input.closest(".signed-row, .charges-row, .foreign-row, .split-row") || input;
     if (input.dataset.calc === "keypad") {
       const row = document.createElement("span");
       row.className = "calc-row";
@@ -281,5 +282,6 @@
     document.querySelectorAll("input[data-calc]").forEach(setup);
   });
 
-  window.Calc = { evaluate, format, isExpression, commit, reset };
+  // setup is exported for inputs added later (e.g. split rows).
+  window.Calc = { evaluate, format, isExpression, commit, reset, setup };
 })();

@@ -180,9 +180,19 @@
             <select id="category_uid" name="category_uid" required>
               <option value="">Select a category…</option>
             </select>
-            <small class="muted"><span id="category-hint"></span> <a href="/categories">Manage categories</a></small>
+            <small class="muted"><span id="category-hint"></span> <a href="/categories">Manage categories</a> <button type="button" class="linklike" id="split-on" hidden>Split into several categories</button></small>
             <small class="err" data-for="category_uid"></small>
           </label>
+          <div class="field" id="splits-field" hidden>
+            <span class="field-label">Split into categories</span>
+            <div id="splits-list"></div>
+            <div class="split-actions">
+              <button type="button" class="secondary" id="split-add">Add split</button>
+              <button type="button" class="linklike" id="split-off">Don’t split (one category)</button>
+            </div>
+            <small class="muted">Each part has its own amount and category, e.g. one receipt that is partly groceries and partly household. The amount is their total; reports count each part under its category.</small>
+            <small class="err" data-for="splits"></small>
+          </div>
           <div class="field" id="entire-field" hidden>
             <span class="field-label">Entire asset sale</span>
             <label class="inline-check"><input type="checkbox" id="entire_asset_sale" name="entire_asset_sale"> Sold the whole asset</label>

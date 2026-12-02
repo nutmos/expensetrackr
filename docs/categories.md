@@ -56,7 +56,8 @@ the **logged-in user's** categories:
 - `GET/PUT/DELETE /api/categories/{uid}` returns **404** for a uid that belongs
   to another user (the same as for an unknown uid).
 - Deleting a category returns **409** while any transaction references its
-  uid (`transactions.category_uid` is scanned).
+  uid (`transactions.category_uid` and the categories of split transactions'
+  `splits` are scanned).
 - A category's type cannot be changed (issue #185), whether or not
   transactions use it: a `PUT` with a different `type` returns **422** with
   code `category_type_immutable` and a `type` field error. To fix a category

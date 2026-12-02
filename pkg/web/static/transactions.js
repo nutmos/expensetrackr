@@ -256,6 +256,122 @@
     }, 0n);
     out.textContent = `Total paid: ${fmtAmount(formatMinor(total, scale))}${cur ? " " + cur : ""}.`;
   }
+  // ---- Splits (issue #237) ---------------------------------------------------
+  // An expense or income can be split into parts, each with its own amount,
+  // category and note. While split, the single category field is hidden and
+  // the amount is the total of the parts (read-only; the server computes it,
+  // so it is not sent).
+  const SPLIT_TYPES = new Set(["expense", "income"]);
+  const MAX_SPLITS = 50;
+  let splitting = false;
+  const splitRows = () => [...$("#splits-list").querySelectorAll(".split-row")];
+  // Options of a split's category select: the categories of the type's kind.
+  function fillSplitCategory(sel, t, keep) {
+    const want = keep ?? sel.value;
+    const ct = categoryType(t);
+    sel.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Category…" }));
+    for (const c of allCategories) {
+      if (c.type === ct) sel.append(Object.assign(document.createElement("option"), { value: c.uid, textContent: c.name }));
+    }
+    sel.value = want && [...sel.options].some((o) => o.value === want) ? want : "";
+  }
+  // Field names follow the API's error keys (splits[i].amount, ...), so
+  // App.showFieldErrors puts each message under its row.
+  function renumberSplits() {
+    splitRows().forEach((row, i) => {
+      for (const f of ["amount", "category_uid", "note"]) {
+        const name = `splits[${i}].${f}`;
+        const input = row.querySelector(`[data-split="${f}"]`);
+        input.name = name;
+        input.setAttribute("aria-label", `Split ${i + 1} ${f === "category_uid" ? "category" : f}`);
+        row.querySelector(`.err[data-split="${f}"]`).dataset.for = name;
+      }
+      const rm = row.querySelector(".split-remove");
+      rm.setAttribute("aria-label", `Remove split ${i + 1}`);
+    });
+    const n = splitRows().length;
+    for (const rm of $("#splits-list").querySelectorAll(".split-remove")) rm.disabled = n <= 2;
+    $("#split-add").disabled = n >= MAX_SPLITS;
+  }
+  function addSplitRow(sp = {}) {
+    const row = document.createElement("div");
+    row.className = "split-row";
+    const amount = Object.assign(document.createElement("input"), { type: "text", inputMode: "decimal", autocomplete: "off", placeholder: "Amount", className: "split-amount", value: sp.amount || "" });
+    amount.dataset.calc = "";
+    amount.dataset.split = "amount";
+    const cat = Object.assign(document.createElement("select"), { className: "split-category" });
+    cat.dataset.split = "category_uid";
+    const note = Object.assign(document.createElement("input"), { type: "text", maxLength: 200, placeholder: "Note (optional)", className: "split-note", value: sp.note || "" });
+    note.dataset.split = "note";
+    const rm = Object.assign(document.createElement("button"), { type: "button", className: "secondary split-remove", textContent: "×" });
+    rm.addEventListener("click", () => { row.remove(); renumberSplits(); updateSplitTotal(); });
+    const errs = document.createElement("div");
+    errs.className = "split-errs";
+    for (const f of ["amount", "category_uid", "note"]) {
+      const e = Object.assign(document.createElement("small"), { className: "err" });
+      e.dataset.split = f;
+      errs.append(e);
+    }
+    row.append(amount, cat, note, rm, errs);
+    $("#splits-list").append(row);
+    fillSplitCategory(cat, currentType(), sp.category_uid || "");
+    Combobox.enhance(cat);
+    Calc.setup(amount);
+    amount.addEventListener("input", updateSplitTotal);
+    renumberSplits();
+    return row;
+  }
+  // The amount field shows the total of the split amounts (exact, BigInt).
+  function updateSplitTotal() {
+    if (!splitting) return;
+    const parts = splitRows().map((r) => r.querySelector(".split-amount").value.trim().replace(/[,\s]/g, "")).filter(Boolean);
+    if (!parts.every((v) => /^\d+(\.\d+)?$/.test(v))) return; // an expression or a typo: keep the last total
+    const scale = Math.max(currencyScale.get($("#currency").value.toUpperCase()) ?? 0, ...parts.map((v) => (v.split(".")[1] || "").length));
+    const total = parts.reduce((sum, v) => {
+      const [i, f = ""] = v.split(".");
+      return sum + BigInt(i + f.padEnd(scale, "0"));
+    }, 0n);
+    const next = parts.length ? formatMinor(total, scale) : "";
+    if ($("#amount").value !== next) {
+      $("#amount").value = next;
+      $("#amount").dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+  // Turn split mode on (with the given splits, or the current amount and
+  // category plus an empty row) or off (the first split's category becomes
+  // the category; the total stays as the amount).
+  function setSplitting(on, splits) {
+    const amount = $("#amount");
+    if (on && !splitting) {
+      $("#splits-list").replaceChildren();
+      const init = splits && splits.length ? splits : [{ amount: amount.value.trim(), category_uid: $("#category_uid").value }, {}];
+      splitting = true;
+      init.forEach((sp) => addSplitRow(sp));
+    } else if (!on && splitting) {
+      const first = splitRows()[0];
+      const cat = first ? first.querySelector(".split-category").value : "";
+      splitting = false;
+      $("#splits-list").replaceChildren();
+      if (cat) $("#category_uid").value = cat;
+    }
+    $("#splits-field").hidden = !splitting;
+    amount.readOnly = splitting;
+    if (amount._calcToggle) amount._calcToggle.hidden = splitting;
+    if (splitting && amount._calcPad) amount._calcPad.hidden = true;
+    if (SPLIT_TYPES.has(currentType())) $("#amount-label").textContent = splitting ? "Amount (total of the splits)" : "Amount";
+    fillCategories(currentType());
+    updateSplitTotal();
+  }
+  // Payload splits as the API takes them.
+  function splitPayload() {
+    return splitRows().map((r) => {
+      const sp = { amount: r.querySelector(".split-amount").value.trim(), category_uid: r.querySelector(".split-category").value };
+      const note = r.querySelector(".split-note").value.trim();
+      if (note) sp.note = note;
+      return sp;
+    });
+  }
+
   // Types that may record a foreign-currency amount (reference only; never
   // moves a balance). Transfers use to_amount instead.
   const FOREIGN_TYPES = new Set(["expense", "income", "asset_purchase", "return_on_investment"]);
@@ -544,7 +660,9 @@
     if (t === "repay_debt") $("#charges-field").after($("#category-field"));
     else if (t === "asset_sale") $("#sale-field").after($("#category-field"));
     else $("#to-field").before($("#category-field"));
-    $("#amount-label").textContent = t === "repay_debt" || t === "asset_sale" ? "Principal" : "Amount";
+    $("#category-field").after($("#splits-field"));
+    if (!SPLIT_TYPES.has(t)) setSplitting(false);
+    $("#amount-label").textContent = t === "repay_debt" || t === "asset_sale" ? "Principal" : splitting ? "Amount (total of the splits)" : "Amount";
     updateChargesTotal();
     syncSale();
     $("#direction-field").hidden = !SERVER_TYPES.has(t);
@@ -573,7 +691,9 @@
   function fillCategories(t, keep) {
     const sel = $("#category_uid");
     const want = keep ?? sel.value;
-    $("#category-field").hidden = !categoryShown(t);
+    $("#category-field").hidden = !categoryShown(t) || splitting;
+    $("#split-on").hidden = !SPLIT_TYPES.has(t);
+    for (const r of splitRows()) fillSplitCategory(r.querySelector(".split-category"), t);
     $("#category-label").textContent = t === "repay_debt" ? "Category of interest & fees (optional)"
       : t === "asset_sale" ? `Category of the ${isLoss() ? "loss" : "gain"} (optional)` : "Category";
     const ct = categoryType(t);
@@ -679,6 +799,7 @@
     $("#sale_received").value = "";
     saleFrom = "gain";
     $("#entire_asset_sale").checked = false;
+    setSplitting(false);
     Calc.reset(form);
     fxManual = false;
     fxQuote = null;
@@ -758,6 +879,7 @@
     $("#entire_asset_sale").checked = !!e.entire_asset_sale;
     applyType(e.balance_uid, e.to_balance_uid || "");
     fillCategories(currentType(), e.category_uid || "");
+    if (e.splits && e.splits.length) setSplitting(true, e.splits);
     $("#note").value = e.note || "";
     $("#foreign_amount").value = e.foreign_amount || "";
     App.setCurrency($("#foreign_currency"), e.foreign_currency || "");
@@ -796,7 +918,11 @@
     };
     if (DEST_TYPES[type]) payload.to_balance_uid = $("#to_balance_uid").value.trim();
     if (SERVER_TYPES.has(type)) payload.adjustment_direction = $("#adjustment_direction").value;
-    if (categoryShown(type) && $("#category_uid").value) payload.category_uid = $("#category_uid").value;
+    if (splitting && SPLIT_TYPES.has(type)) {
+      // The server adds the split amounts up into the amount.
+      delete payload.amount;
+      payload.splits = splitPayload();
+    } else if (categoryShown(type) && $("#category_uid").value) payload.category_uid = $("#category_uid").value;
     // Interest and fees of a debt repayment; omitting them on an edit clears
     // them (PUT is a full replace).
     if (type === "repay_debt") {
@@ -984,6 +1110,12 @@
     const c = allCategories.find((x) => x.uid === uid);
     return c ? c.name : "(unknown category)";
   }
+  // Category column text: the category, or a split transaction's categories
+  // (each once, in order), e.g. "Groceries + Household".
+  function categoryText(e) {
+    if (!e.splits || !e.splits.length) return categoryName(e.category_uid);
+    return [...new Set(e.splits.map((sp) => categoryName(sp.category_uid)))].join(" + ");
+  }
 
   // Refetched every time the form opens, so amounts reflect the latest saves.
   async function loadBalancesList() {
@@ -1124,7 +1256,7 @@
     }
     if (fxRow) tr.classList.add("fx-row");
     acctTd.classList.add("acct");
-    tr.append(timeTd, typeTd, amountTd, cell(fxRow ? `${App.currencyText(e.currency)} → ${App.currencyText(e.to_currency)}` : App.currencyText(e.currency), "cur"), acctTd, cell(categoryName(e.category_uid), "cat"), cell(e.note || "", "note"));
+    tr.append(timeTd, typeTd, amountTd, cell(fxRow ? `${App.currencyText(e.currency)} → ${App.currencyText(e.to_currency)}` : App.currencyText(e.currency), "cur"), acctTd, cell(categoryText(e), "cat"), cell(e.note || "", "note"));
     const actions = document.createElement("td");
     actions.className = "actions-cell";
     actions.append(link("Edit", `/transactions/${encodeURIComponent(e.uid)}/edit`, "button edit"));
@@ -1285,6 +1417,14 @@
     const u = new URL(a.href, location.href);
     App.navigate(u.pathname + u.search, { replace: true });
   });
+  $("#split-on").addEventListener("click", () => {
+    setSplitting(true);
+    const second = splitRows()[1];
+    if (second) second.querySelector(".split-amount").focus();
+  });
+  $("#split-off").addEventListener("click", () => { setSplitting(false); $("#category_uid")._combo.input.focus(); });
+  $("#split-add").addEventListener("click", () => { addSplitRow().querySelector(".split-amount").focus(); });
+  $("#currency").addEventListener("change", updateSplitTotal);
   $("#now-btn").addEventListener("click", setNow);
   $("#cancel-btn").addEventListener("click", cancelForm);
   $("#delete-btn").addEventListener("click", deleteFromForm);

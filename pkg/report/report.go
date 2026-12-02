@@ -77,7 +77,11 @@ type FlowRow struct {
 	CategoryUID *common_type.UID // nil = no category (older rows)
 	Scale       int              // amount_scale the rows were stored with
 	SumMinor    *big.Int
-	Count       int64
+	Count       int64 // rows in the group: a split transaction counts once per split
+	// TxCount is Count with each split transaction counted only once (in
+	// the group of its first split), so it adds up to a number of
+	// transactions across categories.
+	TxCount int64
 }
 
 // FlowTypes are the transaction types counted by the income & expense
@@ -95,7 +99,7 @@ type CategoryAmount struct {
 	CategoryName *string          `json:"category_name"` // null when there is no category (or it no longer exists)
 	Amount       string           `json:"amount"`        // decimal string
 	AmountMinor  string           `json:"amount_minor"`  // integer minor units, as a string (sums may exceed int64)
-	Count        int64            `json:"count"`         // number of transactions
+	Count        int64            `json:"count"`         // number of transactions (a split transaction counts in each of its categories)
 }
 
 // CurrencyFlow is income and expenses in one currency.
@@ -162,7 +166,7 @@ func BuildIncomeExpense(rows []FlowRow, names map[common_type.UID]string) []Curr
 		}
 		v := money.RescaleMinor(r.SumMinor, r.Scale, a.scale)
 		s.total.Add(&s.total, v)
-		s.count += r.Count
+		s.count += r.TxCount
 		var k catKey
 		if r.CategoryUID != nil {
 			k.uid = *r.CategoryUID
