@@ -28,6 +28,27 @@ func newUserStore(t *testing.T, names ...string) (*Store, []string) {
 	return st, uids
 }
 
+// Deleting a user's only category leaves an empty set, not a 500 (found by
+// the e2e tests, issue #230): the stored jsonb must stay an array.
+func TestDeleteLastCategory(t *testing.T) {
+	ctx := context.Background()
+	st, u := newUserStore(t, "alice")
+	food := category.Category{Name: "Food", Type: category.TypeExpense}
+	if err := st.CreateCategory(ctx, u[0], &food); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteCategory(ctx, u[0], food.UID); err != nil {
+		t.Fatalf("delete the only category: %v", err)
+	}
+	if c, err := st.ListCategories(ctx, u[0], ""); err != nil || len(c) != 0 {
+		t.Fatalf("after delete: %v %v", c, err)
+	}
+	// The set can grow again afterwards.
+	if err := st.CreateCategory(ctx, u[0], &category.Category{Name: "Rent", Type: category.TypeExpense}); err != nil {
+		t.Fatalf("create after emptying: %v", err)
+	}
+}
+
 func TestUserCategoriesCRUDIsolationAndLimits(t *testing.T) {
 	ctx := context.Background()
 	st, u := newUserStore(t, "alice", "bob")
