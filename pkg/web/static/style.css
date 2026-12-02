@@ -53,6 +53,19 @@ td.note { color: var(--muted); min-width: 10em; max-width: 280px; overflow-wrap:
 .foreign-row #foreign_amount { flex: 0 1 34%; min-width: 0; }
 .foreign-row .combo, .foreign-row select { flex: 1 1 66%; min-width: 0; }
 .charges-row { display: flex; gap: 6px; }
+/* Split transactions (issue #237): one row per split, full form width. */
+#splits-field { grid-column: 1 / -1; }
+.split-row { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(140px, 2fr) minmax(120px, 2fr) auto; gap: 6px; align-items: start; margin-bottom: 6px; }
+.split-row .split-errs { grid-column: 1 / -1; display: flex; flex-direction: column; }
+.split-row .err:empty { display: none; }
+.split-row .split-remove { min-width: 40px; padding: 4px 10px; }
+.split-actions { display: flex; gap: 12px; align-items: center; margin: 2px 0 4px; }
+@media (max-width: 560px) {
+  .split-row { grid-template-columns: 1fr auto; }
+  .split-row .split-amount { grid-column: 1; grid-row: 1; }
+  .split-row .split-remove { grid-column: 2; grid-row: 1; }
+  .split-row .combo, .split-row .split-category, .split-row .split-note { grid-column: 1 / -1; }
+}
 /* Input + "±" button for fields that accept negatives (issue #196). */
 .signed-row { display: flex; gap: 6px; }
 .signed-row input { flex: 1 1 auto; min-width: 0; }

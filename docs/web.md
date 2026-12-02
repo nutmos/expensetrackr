@@ -164,7 +164,7 @@ to the user; it is still never rendered on the page.
   hover, and an "edited" marker), Type, Amount,
   Currency, Account ("from → to" for transfers, asset purchases and debt repayments, "investment → account" for returns on investment, "asset → account" for asset sales), Category, Note.
 - The category name is looked up client-side from `/api/categories` by
-  `category_uid`.
+  `category_uid` (for a split transaction, each split's `category_uid`).
 - The form has a **Type** selector (Expense / Income / Transfer / Asset Purchase / Return on Investment / Asset Sale / Repay Debt; balance
   adjustments cannot be entered, only edited). The source
   dropdown lists only the balance types allowed for that type, grouped under
@@ -204,6 +204,16 @@ to the user; it is still never rendered on the page.
   purchases, income categories for returns on investment). With no category
   of that type yet, a hint says to add one first. Editing an older
   transaction saved without a category asks for one before it can be saved.
+- **Split into several categories** (expenses and income, issue #237): the
+  link under the category turns the category into a list of splits, each
+  with an amount (calculations allowed), a category and an optional note.
+  It starts with the current amount and category plus an empty row; **Add
+  split** adds rows (up to 50), × removes one (at least 2 stay). The amount
+  becomes read-only and shows the total of the splits; the server works out
+  the saved amount from them. **Don’t split** goes back to one category (the
+  first split's) and keeps the total. Changing the type to one that cannot be
+  split does the same. In the list, the category column shows the splits'
+  categories, e.g. "Groceries + Household".
 - **Foreign currency amount (optional)**, shown for expenses, income, asset
   purchases and returns on investment: an amount plus a currency picker for
   what it cost or paid in another currency (e.g. a USD purchase charged to a
