@@ -443,7 +443,7 @@
   const negText = App.fmtBalance;
   function rangeText(from, to) {
     // "06 Oct 2026": the date part of the app's DD MMM YYYY HH:mm format.
-    const day = (v) => { const [y, m, d] = v.split("-").map(Number); return App.fmtDateTime(new Date(y, m - 1, d)).slice(0, 11); };
+    const day = (v) => { const [y, m, d] = v.split("-").map(Number); return App.fmtDate(new Date(y, m - 1, d)); };
     if (from && to) return `${day(from)} – ${day(to)}`;
     if (from) return `from ${day(from)}`;
     if (to) return `until ${day(to)}`;

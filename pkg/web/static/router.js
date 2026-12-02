@@ -290,16 +290,66 @@
     return /^0*\.?0*$/.test(m[1]) ? fmtAmount(m[1]) : `(${fmtAmount(m[1])})`;
   }
 
-  // "06 Oct 2026 21:06" (DD MMM YYYY HH:mm) in the device's time zone, for any
-  // value Date accepts (RFC 3339 string, Date). The raw value if unparsable
-  // (issue #163: one friendly date-time format across the web UI).
+  // "06 Oct 2026 21:06" (DD MMM YYYY HH:mm), or "06 Oct 2026 9:06 PM" when the
+  // device uses a 12-hour clock, in the device's time zone, for any value Date
+  // accepts (RFC 3339 string, Date). The raw value if unparsable (issue #163:
+  // one friendly date-time format across the web UI; issue #234: the time
+  // follows the device's 12/24-hour preference).
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  function fmtDateTime(v) {
-    if (v === null || v === undefined || v === "") return "";
+  const toDate = (v) => {
+    if (v === null || v === undefined || v === "") return null;
     const d = v instanceof Date ? v : new Date(v);
-    if (isNaN(d)) return String(v);
-    const p2 = (n) => String(n).padStart(2, "0");
-    return `${p2(d.getDate())} ${MONTHS[d.getMonth()]} ${d.getFullYear()} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+    return isNaN(d) ? undefined : d;
+  };
+  const p2 = (n) => String(n).padStart(2, "0");
+
+  // True when the device prefers a 12-hour clock. Browsers expose the OS
+  // setting through the default locale's hour cycle (h11/h12 = 12-hour);
+  // falls back to checking for a day-period ("AM"/"PM") in a formatted time.
+  let hour12Cache = null;
+  function uses12Hour() {
+    if (hour12Cache !== null) return hour12Cache;
+    hour12Cache = false;
+    try {
+      const f = new Intl.DateTimeFormat(undefined, { hour: "numeric" });
+      const o = f.resolvedOptions();
+      if (o.hourCycle) hour12Cache = o.hourCycle === "h11" || o.hourCycle === "h12";
+      else if (typeof o.hour12 === "boolean") hour12Cache = o.hour12;
+      else hour12Cache = f.formatToParts(new Date(2000, 0, 1, 13)).some((p) => p.type === "dayPeriod");
+    } catch (_) { /* old browser: keep 24-hour */ }
+    return hour12Cache;
+  }
+
+  // "06 Oct 2026" (DD MMM YYYY) in the device's time zone.
+  function fmtDate(v) {
+    const d = toDate(v);
+    if (d === null) return "";
+    if (d === undefined) return String(v);
+    return `${p2(d.getDate())} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+  }
+
+  // The time of day: "21:06" on a 24-hour device, "9:06 PM" on a 12-hour one.
+  // Also accepts a bare "HH:MM" string (a time input's value).
+  function fmtTime(v) {
+    let h, m;
+    const hm = typeof v === "string" ? /^(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(v) : null;
+    if (hm) {
+      h = Number(hm[1]); m = Number(hm[2]);
+    } else {
+      const d = toDate(v);
+      if (d === null) return "";
+      if (d === undefined) return String(v);
+      h = d.getHours(); m = d.getMinutes();
+    }
+    if (!uses12Hour()) return `${p2(h)}:${p2(m)}`;
+    return `${h % 12 || 12}:${p2(m)} ${h < 12 ? "AM" : "PM"}`;
+  }
+
+  function fmtDateTime(v) {
+    const d = toDate(v);
+    if (d === null) return "";
+    if (d === undefined) return String(v);
+    return `${fmtDate(d)} ${fmtTime(d)}`;
   }
 
   // Copies each column header's text onto the row's cells as data-label, so
@@ -380,7 +430,7 @@
 
   window.App = {
     dateFilter, rememberDateFilter, currentMonthRange,
-    setDateRange, labelCells, loadCurrencies, currencyText, setCurrency, fillCurrencySelect, fmtAmount, fmtBalance, fmtDateTime,
+    setDateRange, labelCells, loadCurrencies, currencyText, setCurrency, fillCurrencySelect, fmtAmount, fmtBalance, fmtDateTime, fmtDate, fmtTime, uses12Hour,
     $, cell, button, link, clearErrors, showFieldErrors, setStatus,
     setFlash, takeFlash, route, navigate, returnToList, replaceQuery, ifMatch, showConflict, hideConflict,
     isUUID: (s) => UUID_RE.test(s),

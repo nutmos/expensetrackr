@@ -85,13 +85,14 @@
     showPickerText();
   }
 
-  // Show the date as "DD MMM YYYY" and the time as "HH:mm" over the native
-  // inputs, whose own text follows the browser locale (issue #163).
+  // Show the date as "DD MMM YYYY" and the time as "HH:mm" (or "h:mm AM/PM"
+  // on a 12-hour device, issue #234) over the native inputs, whose own text
+  // follows the browser locale (issue #163).
   function showPickerText() {
     const date = spentDateInput.value, time = spentTimeInput.value;
     const d = parseLocalInput(date, "00:00");
-    const dateText = d ? App.fmtDateTime(d).slice(0, -6) : "";
-    const timeText = /^\d{2}:\d{2}/.test(time) ? time.slice(0, 5) : "";
+    const dateText = d ? App.fmtDate(d) : "";
+    const timeText = /^\d{2}:\d{2}/.test(time) ? App.fmtTime(time.slice(0, 5)) : "";
     for (const [inp, text] of [[spentDateInput, dateText], [spentTimeInput, timeText]]) {
       inp.parentElement.querySelector(".picker-text").textContent = text;
       inp.parentElement.classList.toggle("has-value", !!text);
@@ -118,7 +119,8 @@
     $("#spent-at-preview").textContent = text;
   }
 
-  // "DD MMM YYYY HH:mm" in the device's time zone (raw value if unparsable).
+  // "DD MMM YYYY HH:mm" (12-hour on a 12-hour device) in the device's time
+  // zone (raw value if unparsable).
   const shownTime = (rfc3339) => App.fmtDateTime(rfc3339);
 
   const setStatus = (text, kind) => App.setStatus(statusEl, text, kind);
