@@ -56,6 +56,11 @@
 
     let shown = []; // [{value, text, el}]
     let active = -1;
+    // Set while a mouse pick is in progress: the option is hidden on
+    // mousedown, so the click that follows lands on whatever was under it,
+    // often the field's own <label>, which would click the input and open
+    // the list again. Cleared once that click has gone by.
+    let picking = false;
 
     const options = () => [...sel.options];
     const selected = () => sel.options[sel.selectedIndex] || null;
@@ -94,7 +99,12 @@
       if (o.parentElement && o.parentElement.tagName === "OPTGROUP") li.classList.add("combo-grouped");
       li.setAttribute("role", "option");
       li.textContent = o.textContent;
-      li.addEventListener("mousedown", (ev) => { ev.preventDefault(); choose(o.value); });
+      li.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+        picking = true;
+        document.addEventListener("mouseup", () => setTimeout(() => { picking = false; }), { once: true });
+        choose(o.value);
+      });
       list.append(li);
       shown.push({ value: o.value, el: li });
     }
@@ -161,7 +171,7 @@
     }
 
     input.addEventListener("input", () => open(input.value));
-    input.addEventListener("click", () => { if (list.hidden) open(""); });
+    input.addEventListener("click", () => { if (list.hidden && !picking) open(""); });
     input.addEventListener("focus", () => input.select());
     input.addEventListener("keydown", (ev) => {
       const isOpen = !list.hidden;

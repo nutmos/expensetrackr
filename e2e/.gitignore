@@ -1,0 +1,6 @@
+node_modules/
+# Playwright output: results, traces and screenshots, the HTML report, the
+# server log, and the first account's saved session.
+test-results/
+playwright-report/
+.auth/
