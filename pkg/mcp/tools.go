@@ -157,6 +157,7 @@ const (
 	descCategory   = "uid of the category, from list_categories. Required for every type except transfer (not allowed), repay_debt and asset_sale: an expense category for expense and asset_purchase, an income category for income and return_on_investment. For repay_debt it is optional and only allowed with interest_amount or fee_amount: the expense category of those charges. For asset_sale it is optional and only allowed with a gain_loss: an income category for a gain, an expense category for a loss."
 	descSpentAt    = "When it happened: RFC 3339 with a UTC offset, e.g. 2026-10-06T12:30:00+08:00. Use the user's offset; ask if unknown."
 	descNote       = "Optional free text, at most 1000 characters."
+	descSplits     = "Optional, expense and income only: split one transaction (e.g. a receipt) into 2 to 50 parts, each with its own amount and category. Then omit amount (it is the sum of the splits; if sent it must equal it) and omit category_uid. Only when the user gives the parts."
 	descToAmount   = "Transfer only: the amount received by the destination, in its currency. Same currency: omit (or equal amount). Cross-currency: the amount the user says was received (manual rate); omit to convert at the ECB rate of the spent_at date. Never invent it."
 	descToCurrency = "Transfer only, optional: must equal the destination balance's currency."
 	descForeignAmt = "Optional, expense / income / asset_purchase / return_on_investment only: the amount in another currency, for reference (e.g. 25.00 when a USD purchase was charged as THB to the account). Never affects balances; amount stays the amount in the balance currency. Send with foreign_currency. Only when the user gives it."
@@ -356,6 +357,29 @@ type txFields struct {
 	// Optional result of an asset sale.
 	GainLoss        *decimal `json:"gain_loss"`
 	EntireAssetSale *bool    `json:"entire_asset_sale"`
+	// Optional splits of an expense or income (nil = not given; an empty
+	// list on update removes them).
+	Splits *[]splitArg `json:"splits"`
+}
+
+// splitArg is one split of a split expense or income.
+type splitArg struct {
+	Amount      decimal `json:"amount"`
+	CategoryUID string  `json:"category_uid"`
+	Note        string  `json:"note,omitempty"`
+}
+
+// splitsSchema is the JSON schema of the splits argument.
+func splitsSchema(desc string) map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"description": desc,
+		"items": obj(map[string]any{
+			"amount":       decimalSchema("Amount of this split, > 0, in the transaction currency."),
+			"category_uid": str("uid of this split's category, from list_categories: an expense category on an expense, an income category on income."),
+			"note":         str("Optional note for this split, at most 200 characters."),
+		}, "amount", "category_uid"),
+	}
 }
 
 // given returns the fields that were set, keyed by API name.
@@ -412,6 +436,7 @@ func txProperties() map[string]any {
 		"fee_amount":        decimalSchema(descFee),
 		"gain_loss":         decimalSchema(descGainLoss),
 		"entire_asset_sale": map[string]any{"type": "boolean", "description": descEntireSale},
+		"splits":            splitsSchema(descSplits),
 	}
 }
 
@@ -438,8 +463,9 @@ func createTransactionTool(c *Client) Tool {
 		Description: "Record one transaction; the affected balances move at once. " +
 			"Only use values the user gave: never invent the amount, account, category or date. " +
 			"Resolve balance and category names to uids first (list_balances, list_categories). " +
+			"amount is required unless splits are given. " +
 			"Returns the stored transaction (uid, version, account names; for a cross-currency transfer also to_amount and the exchange rate).",
-		InputSchema: obj(txProperties(), "type", "amount", "currency", "balance_uid", "spent_at"),
+		InputSchema: obj(txProperties(), "type", "currency", "balance_uid", "spent_at"),
 		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var a txFields
 			if err := decodeArgs(raw, &a); err != nil {
@@ -451,7 +477,11 @@ func createTransactionTool(c *Client) Tool {
 					body[k] = v
 				}
 			}
-			res, err := c.do(ctx, http.MethodPost, "/api/transactions", nil, apiBody(body), "")
+			out := apiBody(body)
+			if a.Splits != nil && len(*a.Splits) > 0 {
+				out["splits"] = *a.Splits
+			}
+			res, err := c.do(ctx, http.MethodPost, "/api/transactions", nil, out, "")
 			if err != nil {
 				return nil, err
 			}
@@ -473,6 +503,7 @@ func updateTransactionTool(c *Client) Tool {
 	props["interest_amount"] = decimalSchema(descInterest + ` Send "" to remove it.`)
 	props["fee_amount"] = decimalSchema(descFee + ` Send "" to remove it.`)
 	props["gain_loss"] = decimalSchema(descGainLoss + ` Send "" to remove it.`)
+	props["splits"] = splitsSchema(descSplits + " Replaces all current splits; omit amount (and category_uid) to have them follow. Send [] to make a split transaction a plain one (then also send category_uid). Splits are kept when you leave them out, unless you set category_uid or change the type to one other than expense or income.")
 	props["adjustment_direction"] = enum("Balance adjustments and beginning balances only: whether the adjustment raised (increase) or lowered (decrease) the balance (for an asset) or the debt (for a credit card or other liability); for a beginning balance, decrease means it started below zero.", "increase", "decrease")
 	return Tool{
 		Name:  "update_transaction",
@@ -503,7 +534,7 @@ func updateTransactionTool(c *Client) Tool {
 			if a.AdjustmentDirection != nil {
 				changes["adjustment_direction"] = *a.AdjustmentDirection
 			}
-			if len(changes) == 0 {
+			if len(changes) == 0 && a.Splits == nil {
 				return nil, errors.New("nothing to change: pass at least one field to update")
 			}
 			v, res, err := c.getJSON(ctx, "/api/transactions/"+uid, nil)
@@ -527,13 +558,40 @@ func updateTransactionTool(c *Client) Tool {
 			if ifMatch == "" {
 				ifMatch = etag(curVersion)
 			}
-			put, err := c.do(ctx, http.MethodPut, "/api/transactions/"+uid, nil, apiBody(body), ifMatch)
+			put, err := c.do(ctx, http.MethodPut, "/api/transactions/"+uid, nil, mergeSplits(cur, changes, a.Splits, apiBody(body)), ifMatch)
 			if err != nil {
 				return nil, err
 			}
 			return decode(put.Body)
 		},
 	}
+}
+
+// mergeSplits adds the splits to the PUT body out (built by mergeUpdate):
+// the given ones (none for an empty list), else the current ones while the
+// transaction stays an expense or income and category_uid is not set
+// explicitly. With splits given, the current amount and category are dropped
+// unless set explicitly, so the amount follows the splits.
+func mergeSplits(cur map[string]any, changes map[string]string, given *[]splitArg, out map[string]any) map[string]any {
+	_, explicitCat := changes["category_uid"]
+	if given != nil {
+		if len(*given) == 0 {
+			return out
+		}
+		out["splits"] = *given
+		if _, ok := changes["amount"]; !ok {
+			delete(out, "amount")
+		}
+		if !explicitCat {
+			delete(out, "category_uid")
+		}
+		return out
+	}
+	typ := helper.Normalize(fmt.Sprint(out["type"]))
+	if sp, ok := cur["splits"].([]any); ok && len(sp) > 0 && !explicitCat && (typ == "expense" || typ == "income") {
+		out["splits"] = sp
+	}
+	return out
 }
 
 // editable are the stored fields a PUT body carries over from the current
