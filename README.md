@@ -47,7 +47,8 @@ A ready-made image of the latest `main` is published as
 `ghcr.io/nutmos/expensetrackr` (amd64 and arm64).
 
 To run from source instead: `make db-up` (Postgres only), then `make run`.
-Run the tests with `make test`. Details, flags and requirements:
+Run the tests with `make test`, and the browser end-to-end tests with
+`make e2e` ([Development](docs/development.md#end-to-end-tests)). Details, flags and requirements:
 [Getting started](docs/getting-started.md).
 
 ## Documentation
