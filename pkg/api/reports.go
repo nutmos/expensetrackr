@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/fx"
 	"github.com/nutmos/expensetrackr/pkg/money"
@@ -27,6 +28,7 @@ import (
 //	GET /api/reports/income-expense      income and expenses in a time range
 //	GET /api/reports/assets-liabilities  current assets and liabilities
 //	GET /api/reports/balance-transactions  one balance's transactions (issue #160)
+//	GET /api/reports/budgets             category budgets vs spending in a month (issue #250)
 func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 	api.GET("/reports", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"reports": report.Catalog, "count": len(report.Catalog)})
@@ -34,6 +36,81 @@ func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 	api.GET("/reports/"+report.IncomeExpenseID, s.incomeExpenseReport)
 	api.GET("/reports/"+report.AssetsLiabilitiesID, s.assetsLiabilitiesReport)
 	api.GET("/reports/"+report.BalanceTransactionsID, s.balanceTransactionsReport)
+	api.GET("/reports/"+report.BudgetsID, s.budgetsReport)
+}
+
+// budgetsReport answers GET /api/reports/budgets?month=YYYY-MM&tz=: every
+// expense category with a budget, and what was spent in it in that month
+// (the current month by default) in the time zone tz (UTC by default).
+// Expenses in other currencies are converted into the budget's currency at
+// the rates of the month's last day (the latest while it is not yet past).
+func (s *Server) budgetsReport(c *gin.Context) {
+	fields := map[string]string{}
+	loc := time.UTC
+	if raw := strings.TrimSpace(queryTime(c, "tz")); raw != "" {
+		if l, err := parseZone(raw); err != nil {
+			fields["tz"] = err.Error()
+		} else {
+			loc = l
+		}
+	}
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	start := now().In(loc)
+	start = time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, loc)
+	if raw := strings.TrimSpace(c.Query("month")); raw != "" {
+		m, err := time.ParseInLocation("2006-01", raw, loc)
+		if err != nil {
+			fields["month"] = "must be a month as YYYY-MM, e.g. 2026-11"
+		}
+		start = m
+	}
+	if len(fields) > 0 {
+		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
+		return
+	}
+	end := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, loc).Add(-time.Nanosecond)
+
+	ctx, user := c.Request.Context(), sessionUserUID(c)
+	cats, err := s.Store.ListCategories(ctx, user, category.TypeExpense)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	out := report.Budgets{
+		Report:  report.BudgetsID,
+		Month:   start.Format("2006-01"),
+		From:    start.Format(time.RFC3339),
+		To:      end.Format(time.RFC3339Nano),
+		Budgets: []report.BudgetStatus{},
+		Rates:   []fx.Quote{},
+	}
+	budgeted := false
+	for _, cat := range cats {
+		budgeted = budgeted || cat.HasBudget()
+	}
+	if !budgeted {
+		c.JSON(http.StatusOK, out)
+		return
+	}
+	rows, err := s.Store.SumFlows(ctx, user, &start, &end)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	rates := map[string]map[string]*big.Rat{}
+	for target, curs := range report.BudgetCurrencies(cats, rows) {
+		conv, r := s.reportRates(c, curs, target, end.Format(time.DateOnly), loc)
+		out.Rates = append(out.Rates, conv.Rates...)
+		rates[target] = r
+	}
+	slices.SortFunc(out.Rates, func(a, b fx.Quote) int {
+		return strings.Compare(a.To+" "+a.From, b.To+" "+b.From)
+	})
+	out.Budgets = report.BuildBudgets(cats, rows, rates)
+	c.JSON(http.StatusOK, out)
 }
 
 // incomeExpenseReport answers

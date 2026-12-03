@@ -54,6 +54,7 @@ func Tools(c *Client, readOnly bool) []Tool {
 		createBalanceTool(c),
 		updateBalanceTool(c),
 		listCategoriesTool(c),
+		getBudgetsTool(c),
 		listTransactionsTool(c),
 		getTransactionTool(c),
 		createTransactionTool(c),
@@ -215,7 +216,7 @@ func listCategoriesTool(c *Client) Tool {
 	return Tool{
 		Name:        "list_categories",
 		Title:       "List categories",
-		Description: "List the user's categories (uid, name, type expense|income, description). Use it to turn a category name into a category_uid. Do not create categories; if none fits, ask the user.",
+		Description: "List the user's categories (uid, name, type expense|income, description, and the monthly budget / budget_currency of an expense category that has one). Use it to turn a category name into a category_uid. Do not create categories; if none fits, ask the user.",
 		InputSchema: obj(map[string]any{
 			"type": enum("Only categories of this type.", "expense", "income"),
 		}),
@@ -231,6 +232,41 @@ func listCategoriesTool(c *Client) Tool {
 			q := url.Values{}
 			setIf(q, "type", a.Type)
 			v, _, err := c.getJSON(ctx, "/api/categories", q)
+			return v, err
+		},
+	}
+}
+
+// ---- get_budgets ------------------------------------------------------------
+
+func getBudgetsTool(c *Client) Tool {
+	return Tool{
+		Name:  "get_budgets",
+		Title: "Get budgets",
+		Description: "Compare spending with the monthly budgets of the user's expense categories: for each category with a budget, " +
+			"budget, spent, remaining (negative = over budget), percent and over_budget for one calendar month, in the budget's currency " +
+			"(expenses in other currencies converted at ECB rates). Budgets are set by the user on the web page, not here.",
+		InputSchema: obj(map[string]any{
+			"month": str("The month, YYYY-MM, e.g. 2026-11. Default: the current month."),
+			"tz":    str("Time zone of the month: an IANA name (Asia/Bangkok) or a UTC offset (+07:00). Usually omit it: the time zone of the user's device is used."),
+		}),
+		ReadOnly:   true,
+		Idempotent: true,
+		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var a struct {
+				Month string `json:"month"`
+				TZ    string `json:"tz"`
+			}
+			if err := decodeArgs(raw, &a); err != nil {
+				return nil, err
+			}
+			if a.TZ == "" {
+				// The month is the user's: this process runs on their device.
+				a.TZ = time.Now().Format("-07:00")
+			}
+			q := url.Values{"tz": {a.TZ}}
+			setIf(q, "month", a.Month)
+			v, _, err := c.getJSON(ctx, "/api/reports/budgets", q)
 			return v, err
 		},
 	}

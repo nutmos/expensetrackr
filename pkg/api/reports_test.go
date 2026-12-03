@@ -20,7 +20,7 @@ func mustTx(t *testing.T, h http.Handler, body string) {
 func TestReportCatalog(t *testing.T) {
 	h := newTestServer(t)
 	rec, body := do(t, h, "GET", "/api/reports", "")
-	if rec.Code != 200 || body["count"].(float64) != 3 {
+	if rec.Code != 200 || body["count"].(float64) != 4 {
 		t.Fatalf("catalog: %d %v", rec.Code, body)
 	}
 	first := body["reports"].([]any)[0].(map[string]any)

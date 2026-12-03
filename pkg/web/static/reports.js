@@ -16,6 +16,7 @@
     { id: "income-expense", title: "Income & expenses", enter: enterIncomeExpense },
     { id: "assets-liabilities", title: "Assets & liabilities", enter: enterAssetsLiabilities },
     { id: "balance-transactions", title: "Balance transactions", enter: enterBalanceTransactions },
+    { id: "budgets", title: "Budgets", enter: enterBudgets },
   ];
 
   const TX_TYPE_LABEL = {
@@ -491,6 +492,120 @@
     };
     window.addEventListener("afterprint", restore);
     window.print();
+  });
+
+  // ---- Budgets (issue #250) ----------------------------------------------------
+
+  // The month lives in the URL (?month=YYYY-MM); no query = this month.
+  const isYM = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s || "");
+  const ym = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+  function shiftMonth(month, by) {
+    const [y, m] = month.split("-").map(Number);
+    return ym(new Date(y, m - 1 + by, 1));
+  }
+  function monthTitle(month) {
+    const [y, m] = month.split("-").map(Number);
+    try { return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" }); } catch (_) { return month; }
+  }
+  // The device's time zone: an IANA name, or its current UTC offset.
+  function deviceTZ() {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz) return tz;
+    } catch (_) { /* old browser */ }
+    const off = -new Date().getTimezoneOffset();
+    return `${off >= 0 ? "+" : "-"}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
+  }
+
+  async function enterBudgets(query) {
+    let month = query.get("month");
+    if (!isYM(month)) {
+      month = ym(new Date());
+      App.replaceQuery(new URLSearchParams({ month }).toString());
+    }
+    $("#rbu-month").value = month;
+    await loadBudgets();
+  }
+
+  async function loadBudgets() {
+    const myGen = ++gen;
+    const month = $("#rbu-month").value;
+    await App.loadCurrencies(); // currency flags
+    const params = new URLSearchParams({ month, tz: deviceTZ() });
+    const body = await fetchReport("/api/reports/budgets?" + params, myGen);
+    if (!body) return;
+    const list = body.budgets || [];
+    if (!list.length) {
+      statusEl.textContent = "No category has a budget yet. Edit an expense category to set its monthly budget.";
+      return;
+    }
+    bodyEl.append(el("p", "report-range muted", `Month: ${monthTitle(body.month)}`));
+    const chart = el("div", "bar-chart budget-chart");
+    chart.setAttribute("role", "list");
+    chart.setAttribute("aria-label", `Budgets for ${monthTitle(body.month)}`);
+    for (const b of list) {
+      const row = el("div", "bar-row");
+      row.setAttribute("role", "listitem");
+      row.dataset.uid = b.category_uid;
+      const label = el("div", "bar-label");
+      label.append(el("span", "bar-name", b.category_name));
+      label.append(el("span", "bar-sub muted", `Budget ${fmtAmount(b.budget)} ${App.currencyText(b.currency)}`));
+      const track = el("div", "bar-track");
+      const value = el("div", "bar-value");
+      if (b.spent === null) {
+        track.classList.add("bar-unknown");
+        value.append(el("span", "bar-amount", "—"));
+        value.append(el("span", "bar-note muted", b.error || "exchange rate unavailable"));
+        row.title = `${b.category_name}: ${b.error || ""}`;
+      } else {
+        const pct = b.percent || 0;
+        const fill = el("div", "bar-fill " + (b.over_budget ? "bar-expense" : pct >= 80 ? "bar-warn" : "bar-income"));
+        const w = Math.min(100, (num(b.spent) / (num(b.budget) || 1)) * 100);
+        fill.style.width = (w > 0 && w < 0.5 ? 0.5 : w) + "%";
+        track.append(fill);
+        value.append(el("span", "bar-amount", `${fmtAmount(b.spent)} · ${pct}%`));
+        const left = b.over_budget ? `${fmtAmount(String(b.remaining).slice(1))} over` : `${fmtAmount(b.remaining)} left`;
+        value.append(el("span", "bar-note " + (b.over_budget ? "neg-text" : "muted"), left));
+        row.title = `${b.category_name}: spent ${b.spent} of ${b.budget} ${b.currency} (${pct}%), ${b.count} transaction${b.count === 1 ? "" : "s"}` +
+          (b.other_currencies && b.other_currencies.length ? `, incl. ${b.other_currencies.join(", ")} converted` : "");
+      }
+      track.setAttribute("aria-hidden", "true");
+      row.append(label, track, value);
+      chart.append(row);
+    }
+    const sec = el("section", "report-currency");
+    sec.append(chart);
+    bodyEl.append(sec);
+    const over = list.filter((b) => b.over_budget).length;
+    if (over) bodyEl.append(el("p", "report-net neg-text", `${over} categor${over === 1 ? "y is" : "ies are"} over budget.`));
+    if (body.rates && body.rates.length) {
+      bodyEl.append(el("p", "muted small report-rates", "Converted at (European Central Bank via Frankfurter): " +
+        body.rates.map((r) => `1 ${r.from} = ${r.rate} ${r.to} (${r.date})`).join(" · ") + "."));
+    }
+  }
+
+  function showMonth(month) {
+    $("#rbu-month").value = month;
+    App.replaceQuery(new URLSearchParams({ month }).toString());
+    loadBudgets();
+  }
+
+  $("#rbu-filter-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const month = $("#rbu-month").value;
+    if (!isYM(month)) {
+      statusEl.textContent = "Pick a month.";
+      return;
+    }
+    showMonth(month);
+  });
+
+  document.querySelectorAll("#rbu-filter-form [data-month]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const by = Number(btn.dataset.month);
+      const cur = isYM($("#rbu-month").value) ? $("#rbu-month").value : ym(new Date());
+      showMonth(by === 0 ? ym(new Date()) : shiftMonth(cur, by));
+    });
   });
 
   // ---- Routes ----------------------------------------------------------------

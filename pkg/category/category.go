@@ -6,6 +6,7 @@ package category
 import (
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/helper"
+	"github.com/nutmos/expensetrackr/pkg/money"
 )
 
 // Type is the kind of category.
@@ -35,11 +36,26 @@ type Category struct {
 	Name        string          `json:"name"`
 	Type        Type            `json:"type"`
 	Description string          `json:"description"`
-	CreatedAt   string          `json:"created_at"`
-	UpdatedAt   *string         `json:"updated_at"`
+	// Budget is the monthly spending budget of an expense category (issue
+	// #250): a decimal string in BudgetCurrency. All three budget fields are
+	// null when the category has no budget.
+	Budget         *string `json:"budget"`
+	BudgetMinor    *int64  `json:"budget_minor"`    // Budget in minor units of BudgetCurrency
+	BudgetCurrency *string `json:"budget_currency"` // ISO 4217
+	CreatedAt      string  `json:"created_at"`
+	UpdatedAt      *string `json:"updated_at"`
+}
+
+// HasBudget reports whether c has a budget.
+func (c Category) HasBudget() bool {
+	return c.BudgetMinor != nil && c.BudgetCurrency != nil
 }
 
 // Input returns the editable fields of c, e.g. to build a PUT body from a stored record.
 func (c Category) Input() Input {
-	return Input{Name: c.Name, Type: string(c.Type), Description: c.Description}
+	in := Input{Name: c.Name, Type: string(c.Type), Description: c.Description}
+	if c.Budget != nil && c.BudgetCurrency != nil {
+		in.Budget, in.BudgetCurrency = money.DecimalInput(*c.Budget), *c.BudgetCurrency
+	}
+	return in
 }

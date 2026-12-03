@@ -678,7 +678,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CategoryInput' }
-            example: { name: Food, type: expense, description: Groceries and restaurants }
+            example: { name: Food, type: expense, description: Groceries and restaurants, budget: '8000', budget_currency: THB }
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '201':
@@ -1066,6 +1066,42 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/reports/budgets:
+    get:
+      tags: [reports]
+      operationId: budgetsReport
+      summary: Category budgets in a month
+      description: |
+        Every expense category of the logged-in user that has a `budget`, by name, with what was
+        spent in it in one calendar month: its expenses counted like the income & expense report
+        (each split part under its own category, debt repayment interest and fees, asset sale
+        losses). Expenses in another currency are converted into the budget's currency at the
+        Frankfurter rate of the month's last day (the latest one while that day is not past), listed
+        in `rates`; when a rate is unavailable, that budget's `spent`, `remaining` and `percent` are
+        null and `error` says why.
+      parameters:
+        - name: month
+          in: query
+          description: The month, `YYYY-MM`. Default the current month in `tz`.
+          schema: { type: string, pattern: '^\d{4}-\d{2}$', example: '2026-11' }
+        - $ref: '#/components/parameters/TzFilter'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetsReport' }
+        '400':
+          description: Invalid `month` or `tz`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error: invalid query parameters
+                fields: { month: 'must be a month as YYYY-MM, e.g. 2026-11' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/reports/balance-transactions:
@@ -2704,6 +2740,45 @@ components:
           nullable: true
           allOf: [{ $ref: '#/components/schemas/ReportConversion' }]
 
+    BudgetsReport:
+      type: object
+      required: [report, month, from, to, budgets, rates]
+      properties:
+        report: { type: string, enum: [budgets] }
+        month: { type: string, example: '2026-11' }
+        from: { type: string, format: date-time, description: The first instant of the month in `tz`., example: '2026-11-01T00:00:00+07:00' }
+        to: { type: string, format: date-time, description: The last instant of the month in `tz`., example: '2026-11-30T23:59:59.999999999+07:00' }
+        budgets:
+          type: array
+          description: One per budgeted expense category, by name. Empty when no category has a budget.
+          items: { $ref: '#/components/schemas/ReportBudget' }
+        rates:
+          type: array
+          description: The exchange rates used, by `to` then `from`.
+          items: { $ref: '#/components/schemas/ExchangeRate' }
+    ReportBudget:
+      type: object
+      required: [category_uid, category_name, currency, budget, budget_minor, spent, spent_minor, remaining, remaining_minor, percent, over_budget, count, other_currencies, error]
+      properties:
+        category_uid: { $ref: '#/components/schemas/Uid' }
+        category_name: { type: string, example: Food }
+        currency: { type: string, description: The budget's currency; `spent` and `remaining` are in it too., example: THB }
+        budget: { type: string, example: '8000.00' }
+        budget_minor: { type: string, description: Integer minor units, as a string., example: '800000' }
+        spent: { type: string, nullable: true, description: Spent in the month; null when an exchange rate is missing., example: '6250.50' }
+        spent_minor: { type: string, nullable: true, example: '625050' }
+        remaining: { type: string, nullable: true, description: budget − spent; negative when over budget., example: '1749.50' }
+        remaining_minor: { type: string, nullable: true, example: '174950' }
+        percent: { type: integer, nullable: true, description: spent as a whole percentage of budget (rounded down); may exceed 100., example: 78 }
+        over_budget: { type: boolean, description: spent > budget. }
+        count: { type: integer, description: Expense transactions in the category (a split transaction once per part)., example: 14 }
+        other_currencies:
+          type: array
+          description: Currencies of expenses that were converted into `currency`.
+          items: { type: string }
+          example: [USD]
+        error: { type: string, nullable: true, description: Why `spent` is null., example: null }
+
     BalanceTransactionsReport:
       type: object
       required: [report, balance, from, to, opening_amount, closing_amount, money_in, money_out, net, count, transactions]
@@ -2755,12 +2830,15 @@ components:
       enum: [expense, income]
     Category:
       type: object
-      required: [uid, name, type, description, created_at, updated_at]
+      required: [uid, name, type, description, budget, budget_minor, budget_currency, created_at, updated_at]
       properties:
         uid: { $ref: '#/components/schemas/Uid' }
         name: { type: string, maxLength: 100, example: Food }
         type: { $ref: '#/components/schemas/CategoryType' }
         description: { type: string, maxLength: 1000, example: Groceries and restaurants }
+        budget: { type: string, nullable: true, description: 'Monthly budget (expense categories only), a decimal string in `budget_currency`; null when the category has no budget. See `GET /api/reports/budgets`.', example: '8000.00' }
+        budget_minor: { type: integer, format: int64, nullable: true, description: '`budget` in minor units.', example: 800000 }
+        budget_currency: { type: string, nullable: true, description: ISO 4217 code of `budget`; null without a budget., example: THB }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         updated_at: { type: string, format: date-time, nullable: true, example: null }
     CategoryInput:
@@ -2771,7 +2849,20 @@ components:
         name: { type: string, maxLength: 100, example: Food }
         type: { $ref: '#/components/schemas/CategoryType' }
         description: { type: string, nullable: true, maxLength: 1000 }
+        budget:
+          description: |
+            Optional monthly budget, expense categories only (an income category with a budget is a
+            422). A positive amount; omitted, `null` or `""` means no budget, so a PUT without it
+            removes the budget.
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/DecimalInput' }]
+        budget_currency:
+          type: string
+          nullable: true
+          description: ISO 4217 code of `budget` (case-insensitive). Default with a budget, the user's `base_currency`; ignored without one.
+          example: THB
         uid: { type: string, description: Accepted and ignored. }
+        budget_minor: { description: Accepted and ignored (derived from `budget`). }
       additionalProperties: false
     CategoryList:
       type: object
@@ -3102,6 +3193,9 @@ components:
         name: Food
         type: expense
         description: Groceries and restaurants
+        budget: '8000.00'
+        budget_minor: 800000
+        budget_currency: THB
         created_at: '2026-10-08T13:29:10Z'
         updated_at: null
     UserExample:

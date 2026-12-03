@@ -1,0 +1,107 @@
+package api
+
+import (
+	"testing"
+)
+
+// TestCategoryBudget covers the budget fields of a category (issue #250).
+func TestCategoryBudget(t *testing.T) {
+	h := newTestServer(t)
+	// No budget: all three fields are null.
+	plain := mkCat(t, h, "Plain", "expense")
+	if plain["budget"] != nil || plain["budget_minor"] != nil || plain["budget_currency"] != nil {
+		t.Fatalf("no budget: %v", plain)
+	}
+	// Without budget_currency the user's base currency (USD by default) is used.
+	rec, b := do(t, h, "POST", "/api/categories", `{"name":"Food","type":"expense","budget":250}`)
+	if rec.Code != 201 || b["budget"] != "250.00" || b["budget_minor"].(float64) != 25000 || b["budget_currency"] != "USD" {
+		t.Fatalf("create: %d %v", rec.Code, b)
+	}
+	uid := b["uid"].(string)
+	// A GET body can be sent back as is (budget_minor is ignored).
+	rec, b = putMerged(t, h, "/api/categories/"+uid, `{"budget":"300.5","budget_currency":"eur"}`)
+	if rec.Code != 200 || b["budget"] != "300.50" || b["budget_currency"] != "EUR" {
+		t.Fatalf("update: %d %v", rec.Code, b)
+	}
+	// PUT is a full replace: leaving the budget out removes it.
+	rec, b = do(t, h, "PUT", "/api/categories/"+uid, `{"name":"Food","type":"expense"}`)
+	if rec.Code != 200 || b["budget"] != nil || b["budget_currency"] != nil {
+		t.Fatalf("clear: %d %v", rec.Code, b)
+	}
+	// Income categories cannot have one; bad amounts are 422.
+	for _, body := range []string{
+		`{"name":"Salary","type":"income","budget":"10"}`,
+		`{"name":"X","type":"expense","budget":"0"}`,
+		`{"name":"X","type":"expense","budget":"abc"}`,
+		`{"name":"X","type":"expense","budget":"1","budget_currency":"XYZ"}`,
+	} {
+		if rec, b := do(t, h, "POST", "/api/categories", body); rec.Code != 422 || b["fields"] == nil {
+			t.Errorf("%s: %d %v", body, rec.Code, b)
+		}
+	}
+}
+
+// TestBudgetsReport covers GET /api/reports/budgets with the fake
+// Frankfurter of fx_test.go (USD/THB 33.615).
+func TestBudgetsReport(t *testing.T) {
+	fake, _ := fakeFrankfurter(t)
+	h, _ := newFXServer(t, fake.URL)
+	thb := seedPayable(t, h, "Baht", "THB")
+	usd := seedPayable(t, h, "Dollars", "USD")
+	rec, food := do(t, h, "POST", "/api/categories", `{"name":"Food","type":"expense","budget":"500","budget_currency":"THB"}`)
+	if rec.Code != 201 {
+		t.Fatalf("category: %d %v", rec.Code, food)
+	}
+	other := mkCat(t, h, "Other", "expense")["uid"].(string)
+	f := food["uid"].(string)
+	mustTx(t, h, `{"type":"expense","amount":"100","currency":"THB","balance_uid":"`+thb+`","category_uid":"`+f+`","spent_at":"2026-10-05T12:00:00+07:00"}`)
+	mustTx(t, h, `{"type":"expense","amount":"10","currency":"USD","balance_uid":"`+usd+`","category_uid":"`+f+`","spent_at":"2026-10-06T12:00:00+07:00"}`)
+	// Outside the month (in Bangkok time) and in an unbudgeted category.
+	mustTx(t, h, `{"type":"expense","amount":"999","currency":"THB","balance_uid":"`+thb+`","category_uid":"`+f+`","spent_at":"2026-11-01T00:30:00+07:00"}`)
+	mustTx(t, h, `{"type":"expense","amount":"5","currency":"THB","balance_uid":"`+thb+`","category_uid":"`+other+`","spent_at":"2026-10-05T12:00:00+07:00"}`)
+
+	rec, body := do(t, h, "GET", "/api/reports/budgets?month=2026-10&tz=Asia/Bangkok", "")
+	if rec.Code != 200 {
+		t.Fatalf("budgets: %d %v", rec.Code, body)
+	}
+	if body["report"] != "budgets" || body["month"] != "2026-10" || body["from"] != "2026-10-01T00:00:00+07:00" {
+		t.Errorf("header: %v", body)
+	}
+	list := body["budgets"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("budgets: %v", list)
+	}
+	b := list[0].(map[string]any)
+	// 100 THB + 10 USD * 33.615 = 436.15 THB of 500.
+	if b["category_name"] != "Food" || b["currency"] != "THB" || b["budget"] != "500.00" || b["spent"] != "436.15" ||
+		b["remaining"] != "63.85" || b["percent"].(float64) != 87 || b["over_budget"] != false || b["count"].(float64) != 2 || b["error"] != nil {
+		t.Errorf("food: %v", b)
+	}
+	if rates := body["rates"].([]any); len(rates) != 1 || rates[0].(map[string]any)["from"] != "USD" {
+		t.Errorf("rates: %v", body["rates"])
+	}
+
+	// November: the 999 THB is over budget.
+	_, body = do(t, h, "GET", "/api/reports/budgets?month=2026-11&tz=%2B07:00", "")
+	b = body["budgets"].([]any)[0].(map[string]any)
+	if b["spent"] != "999.00" || b["over_budget"] != true || b["remaining"] != "-499.00" || b["percent"].(float64) != 199 {
+		t.Errorf("november: %v", b)
+	}
+
+	for _, q := range []string{"month=2026-13", "month=10-2026", "tz=Nowhere/City"} {
+		if rec, b := do(t, h, "GET", "/api/reports/budgets?"+q, ""); rec.Code != 400 || b["fields"] == nil {
+			t.Errorf("%s: %d %v", q, rec.Code, b)
+		}
+	}
+}
+
+func TestBudgetsReportEmpty(t *testing.T) {
+	h := newTestServer(t)
+	rec, body := do(t, h, "GET", "/api/reports/budgets", "")
+	if rec.Code != 200 || len(body["budgets"].([]any)) != 0 || len(body["rates"].([]any)) != 0 {
+		t.Fatalf("%d %v", rec.Code, body)
+	}
+	if rec, _ := do(t, h, "GET", "/reports/budgets", ""); rec.Code != 200 {
+		t.Errorf("/reports/budgets page: %d", rec.Code)
+	}
+}
