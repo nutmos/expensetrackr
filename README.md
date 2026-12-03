@@ -27,6 +27,8 @@ categories are private to them.
 - **Reports** with bar charts: income and expenses in a time range (by
   category), and assets and liabilities (by account); plus a statement of
   one balance's transactions that can be exported as PDF.
+- **Budgets**: a monthly budget per expense category, tracked against what
+  you spent each month (across currencies).
 - **Web page** for everyday use, a **JSON API** with Swagger UI, **API tokens**
   for scripts, **agent skills** for AI assistants, and an **MCP server** that
   lets LLM clients read and update transactions and balances.

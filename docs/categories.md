@@ -22,7 +22,9 @@ CREATE TABLE meta (
 ```
 
 - `categories` is a JSON array of the same objects the API returns:
-  `{"uid","name","type","description","created_at","updated_at"}`.
+  `{"uid","name","type","description","budget","budget_minor","budget_currency","created_at","updated_at"}`.
+  Rows written before budgets existed simply lack the three budget keys,
+  which read as no budget (no migration was needed).
 - The row is created **lazily** on a user's first category write. A user
   without a row simply has no categories.
 - Deleting a user deletes the row (`ON DELETE CASCADE`).
@@ -44,6 +46,7 @@ The limits are enforced in Go (`pkg/category`, `pkg/store/categories.go`):
 | type | `expense` or `income`; fixed when the category is created (cannot be changed, issue #185) |
 | unique name | per user, per type, case-insensitive (Unicode case folding, `strings.EqualFold`; the old table only folded ASCII) → 409 |
 | categories per user | at most **500** (`store.MaxCategoriesPerUser`) → 409 |
+| budget | optional, **expense categories only**; a positive amount in `budget_currency` (see [Budgets](#budgets)) → 422 |
 
 A full row is therefore at most roughly 0.6 MB, and normally a few kB.
 
@@ -69,6 +72,31 @@ the **logged-in user's** categories:
 
 Transactions and balances are also per user (issue #62). The in-use check
 counts only the current user's transactions.
+
+## Budgets
+
+Issue #250. An expense category can have a **monthly budget**: how much the
+user plans to spend in it each calendar month.
+
+| Field | In requests | In responses |
+|---|---|---|
+| `budget` | optional decimal (string or number, like transaction amounts); omitted, `null` or `""` = no budget | decimal string, or `null` |
+| `budget_currency` | ISO 4217 code (case-insensitive); defaults to the user's `base_currency` when a budget is sent without one; ignored without a budget | code, or `null` |
+| `budget_minor` | accepted and ignored | `budget` in minor units, or `null` |
+
+- An income category with a budget is a **422** (`fields.budget`); a zero,
+  negative or malformed amount, or too many decimals for the currency, is a
+  422 too, and so is an unknown currency (`fields.budget_currency`).
+- `PUT` is a full replace: leaving `budget` out removes the budget.
+- `GET /api/reports/budgets?month=YYYY-MM` compares each budget with what was
+  spent in that month (see [Reports → Budgets](reports.md#budgets)). On the
+  web page the budget is set in the category form, shown on the categories
+  list, and tracked on **Reports → Budgets**.
+
+```bash
+curl -s -b jar -X POST http://127.0.0.1:8080/api/categories -H 'Content-Type: application/json' \
+  -d '{"name":"Food","type":"expense","budget":"8000","budget_currency":"THB"}'
+```
 
 ## Concurrency
 

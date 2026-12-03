@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/validate"
 )
 
@@ -13,9 +14,17 @@ type Input struct {
 	Name        string `json:"name"`
 	Type        string `json:"type"`
 	Description string `json:"description"`
+	// Budget is the optional monthly budget (expense categories only); empty
+	// or null means no budget. BudgetCurrency is its currency, required with
+	// a budget (the API fills in the user's base currency when it is left
+	// out) and ignored without one.
+	Budget         money.DecimalInput `json:"budget"`
+	BudgetCurrency string             `json:"budget_currency"`
 
-	// IgnoredUID lets a previous response be round-tripped; never used.
-	IgnoredUID string `json:"uid,omitempty"`
+	// IgnoredUID and IgnoredBudgetMinor let a previous response's fields be
+	// sent back; never used (budget_minor is derived from budget).
+	IgnoredUID         string `json:"uid,omitempty"`
+	IgnoredBudgetMinor any    `json:"budget_minor,omitempty"`
 }
 
 const (
@@ -39,6 +48,8 @@ func (in Input) Validate() (Category, error) {
 	if descErr := c.inputDescriptionField(in.Description); descErr != "" {
 		fields["description"] = descErr
 	}
+
+	c.inputBudgetFields(in.Budget, in.BudgetCurrency, fields)
 
 	if len(fields) > 0 {
 		return Category{}, &validate.ValidationError{Fields: fields}
@@ -75,4 +86,34 @@ func (c *Category) inputDescriptionField(in string) string {
 		return fmt.Sprintf("must be at most %d characters", MaxDescriptionLen)
 	}
 	return ""
+}
+
+// inputBudgetFields sets the budget of c (whose Type is already parsed, or
+// empty when invalid) and adds errors to fields under "budget" and
+// "budget_currency".
+func (c *Category) inputBudgetFields(amount money.DecimalInput, currency string, fields map[string]string) {
+	raw := strings.TrimSpace(string(amount))
+	if raw == "" {
+		return // no budget; a budget_currency alone is ignored
+	}
+	if c.Type == TypeIncome {
+		fields["budget"] = "only expense categories can have a budget"
+		return
+	}
+	cur := strings.ToUpper(strings.TrimSpace(currency))
+	exp, ok := money.MinorUnits(cur)
+	if cur == "" {
+		fields["budget_currency"] = "is required with budget"
+		return
+	} else if !ok {
+		fields["budget_currency"] = "must be a supported ISO 4217 currency code (see /api/currencies)"
+		return
+	}
+	minor, err := money.ParseAmount(raw, exp)
+	if err != nil {
+		fields["budget"] = err.Error()
+		return
+	}
+	formatted := money.FormatAmount(minor, exp)
+	c.Budget, c.BudgetMinor, c.BudgetCurrency = &formatted, &minor, &cur
 }

@@ -39,11 +39,22 @@ func (s *Server) resolveCategory(c *gin.Context) (category.Category, bool) {
 	return cat, true
 }
 
+// defaultBudgetCurrency fills in the user's base currency as the currency
+// of a budget sent without one (issue #250).
+func defaultBudgetCurrency(c *gin.Context, in *category.Input) {
+	if strings.TrimSpace(string(in.Budget)) == "" || strings.TrimSpace(in.BudgetCurrency) != "" {
+		return
+	}
+	u, _ := currentUser(c)
+	in.BudgetCurrency = u.Preferences.WithDefaults().BaseCurrency
+}
+
 func (s *Server) createCategory(c *gin.Context) {
 	var in category.Input
 	if !decodeBody(c, &in, true) {
 		return
 	}
+	defaultBudgetCurrency(c, &in)
 	cat, err := in.Validate()
 	if err != nil {
 		writeCategoryError(c, err)
@@ -92,6 +103,7 @@ func (s *Server) replaceCategory(c *gin.Context) {
 	if !decodeBody(c, &in, true) {
 		return
 	}
+	defaultBudgetCurrency(c, &in)
 	next, err := in.Validate()
 	if err != nil {
 		writeCategoryError(c, err)

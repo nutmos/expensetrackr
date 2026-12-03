@@ -15,6 +15,7 @@ each. The income & expense and assets & liabilities reports also have a
 | Income & expenses | `/reports/income-expense?from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/income-expense?from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>][&currency=<code>]` |
 | Assets & liabilities | `/reports/assets-liabilities` | `GET /api/reports/assets-liabilities[?currency=<code>]` |
 | Balance transactions | `/reports/balance-transactions?balance=<uid>&from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/balance-transactions?balance_uid=<uid>&from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>]` |
+| Budgets | `/reports/budgets?month=YYYY-MM` | `GET /api/reports/budgets[?month=YYYY-MM][&tz=<zone>]` |
 
 `GET /api/reports` lists the available reports (`id`, `name`, `description`,
 `path`), so clients can discover new ones as they are added. `/reports`
@@ -188,6 +189,54 @@ PDF". The print stylesheet keeps only the statement (no navigation or
 filters) and the suggested file name is "<balance> transactions <from> to
 <to>". The PDF is made by the browser, so names and notes in any script
 (Thai included) print correctly without fonts on the server.
+
+## Budgets
+
+Issue #250. Every expense category with a [monthly budget](categories.md#budgets),
+by name, with what was spent in it in one calendar month.
+
+- `month` (optional): `YYYY-MM`; default the current month in `tz`.
+- `tz` (optional): IANA zone or UTC offset, as for the other reports; default
+  UTC. The month runs from its first to its last instant in that zone. The web
+  page sends the device's zone.
+- Spending counts exactly like the expense side of
+  [Income & expenses](#income--expenses): each split part under its own
+  category, the interest and fees of debt repayments, losses on asset sales.
+- Expenses in a currency other than the budget's are converted into it at the
+  Frankfurter rate of the month's last day (the latest while it is not past),
+  rounded per currency like the combined section; the rates are in `rates`.
+  When a rate is unavailable, that budget's `spent`, `remaining` and `percent`
+  are `null` and `error` says why; the other budgets are unaffected.
+
+Each entry has `category_uid`, `category_name`, `currency` (the budget's),
+`budget`, `spent`, `remaining` (budget − spent, negative when over), their
+`_minor` forms (strings), `percent` (whole percent of the budget, rounded
+down, may exceed 100), `over_budget`, `count` (expense transactions; a split
+counts once per part), `other_currencies` (the currencies converted) and
+`error`. A user without budgets gets an empty `budgets` list.
+
+```bash
+curl -s -b jar 'http://127.0.0.1:8080/api/reports/budgets?month=2026-11&tz=Asia/Bangkok'
+```
+
+```json
+{
+  "report": "budgets", "month": "2026-11",
+  "from": "2026-11-01T00:00:00+07:00", "to": "2026-11-30T23:59:59.999999999+07:00",
+  "budgets": [
+    { "category_uid": "…", "category_name": "Food", "currency": "THB",
+      "budget": "8000.00", "budget_minor": "800000", "spent": "6250.50", "spent_minor": "625050",
+      "remaining": "1749.50", "remaining_minor": "174950", "percent": 78, "over_budget": false,
+      "count": 14, "other_currencies": ["USD"], "error": null }
+  ],
+  "rates": [ { "from": "USD", "to": "THB", "rate": "33.615", "date": "2026-11-28", "source": "frankfurter" } ]
+}
+```
+
+The web page shows one bar per category, filled up to the budget: green below
+80%, amber from 80% to 100%, red over budget, with the amount left (or over).
+**← Previous**, **This month** and **Next →** move between months; the month is
+kept in the URL.
 
 ## Adding a report type
 

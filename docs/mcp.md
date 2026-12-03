@@ -61,7 +61,7 @@ From the container image instead of a local build:
 |---|---|---|
 | `EXPENSETRACKR_TOKEN` (env only) | — | **Required.** Personal API token (`ext_...`). Never a flag, so it stays out of process lists. |
 | `-url` / `EXPENSETRACKR_URL` | `http://127.0.0.1:8080` | Server root (no `/api`). Use `https://` for anything but localhost: the token is sent with every request. |
-| `-read-only` / `EXPENSETRACKR_MCP_READ_ONLY=1` | off | Only offer the five read tools. |
+| `-read-only` / `EXPENSETRACKR_MCP_READ_ONLY=1` | off | Only offer the six read tools. |
 | `-version` | | Print the version and exit. |
 
 Logs and startup errors go to stderr; stdout carries only the protocol.
@@ -74,7 +74,8 @@ Logs and startup errors go to stderr; stdout carries only the protocol.
 | `get_balance` | read | One balance by `uid` (hidden ones too), with its `version`. |
 | `create_balance` | write | `POST /api/balances`: `name`, `type`, `currency`, `description`; `balance` for `payment_account` / `other_asset`, `debt` and `limit` for `credit_card` / `other_liability`. |
 | `update_balance` | write | **Partial** update: `uid`, optional `version`, and only the fields to change (`name`, `currency`, `description`, `balance`, `debt`, `limit`, `hidden`). The type cannot change. Setting `balance` / `debt` overrides the amount and the server records a `balance_adjustment` transaction ([balances.md §2](balances.md#2-manual-adjustment-put-on-a-balance)); `hidden` calls `/hide` or `/unhide`. |
-| `list_categories` | read | Categories with uid, name and type (`type` filter). Used to turn a category name into a `category_uid`. |
+| `list_categories` | read | Categories with uid, name, type (`type` filter) and the monthly budget of an expense category that has one. Used to turn a category name into a `category_uid`. |
+| `get_budgets` | read | Spending against each budgeted expense category's monthly budget in one month (`month` YYYY-MM, default this month), from `GET /api/reports/budgets`. |
 | `list_transactions` | read | `GET /api/transactions`, newest first: `from`, `to` (dates `YYYY-MM-DD` = whole days, or exact RFC 3339 date-times), `tz` (IANA name or offset; usually omitted: dates are then days in the local time zone of the machine running `expense-mcp`, i.e. the user's device, and are sent to the API as exact instants; in Docker the container's zone is UTC unless you pass `-e TZ=Asia/Bangkok` (or your zone)), `type`, `category_uid`, `balance_uid`, `q` (search words: note, balance and category names, `import_ref`, type, currency, or an exact amount), `limit` (default 50, max 500), `cursor` (the previous page's `next_cursor`). |
 | `get_transaction` | read | One transaction by `uid`, with its `version`. |
 | `create_transaction` | write | `POST /api/transactions` with the same fields (`type`, `amount`, `currency`, `balance_uid`, `to_balance_uid`, `category_uid`, `spent_at`, `note`, `to_amount`, `to_currency`, `import_ref`, `foreign_amount`, `foreign_currency`, `interest_amount`, `fee_amount`). |

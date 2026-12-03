@@ -184,6 +184,8 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 	check("ReportAccountAmount", report.AccountAmount{})
 	check("ReportConversion", report.Conversion{})
 	check("BalanceTransactionsReport", report.BalanceTransactions{})
+	check("BudgetsReport", report.Budgets{})
+	check("ReportBudget", report.BudgetStatus{})
 	check("ReportBalanceRef", report.BalanceRef{})
 	check("ReportBalanceEntry", report.BalanceEntry{})
 	// Per-item results omit fields that do not apply, so only the field set is compared.

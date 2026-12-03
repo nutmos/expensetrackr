@@ -20,6 +20,20 @@
 
   const setStatus = (text, kind) => App.setStatus(statusEl, text, kind);
 
+  // Budgets are for expense categories only (issue #250).
+  function syncBudgetField() {
+    $("#c-budget-field").hidden = $("#c-type").value !== "expense";
+  }
+
+  async function baseCurrency() {
+    try {
+      const res = await fetch("/api/auth/me");
+      if (!res.ok) return "";
+      const me = await res.json();
+      return (me.preferences && me.preferences.base_currency) || "";
+    } catch (_) { return ""; }
+  }
+
   // ---- Form page: /categories/new and /categories/<uid>/edit -----------------
 
   async function enterForm(params, query) {
@@ -32,11 +46,15 @@
     // The type is fixed once the category exists (issue #185).
     $("#c-type").disabled = !!params.uid;
     $("#c-type-hint").hidden = !params.uid;
+    const curSel = $("#c-budget-currency");
     if (!params.uid) {
       $("#c-form-title").textContent = "Add a category";
       $("#c-submit-btn").textContent = "Save category";
       if (query.get("type") === "income") $("#c-type").value = "income";
+      syncBudgetField();
       $("#c-name").focus();
+      const [, cur] = await Promise.all([App.fillCurrencySelect(curSel), baseCurrency()]);
+      if (my === gen && cur && !curSel.value) App.setCurrency(curSel, cur);
       return;
     }
     $("#c-form-title").textContent = "Edit category";
@@ -44,8 +62,9 @@
     form.hidden = true; // until loaded
     let c;
     try {
-      const res = await fetch(`/api/categories/${params.uid}`);
+      const [res, , base] = await Promise.all([fetch(`/api/categories/${params.uid}`), App.fillCurrencySelect(curSel), baseCurrency()]);
       c = await res.json().catch(() => ({}));
+      c.baseCurrency = base;
       if (my !== gen) return;
       if (!res.ok) {
         setStatus(res.status === 404 ? "This category does not exist (it may have been deleted)." : c.error || `Could not load category (${res.status})`, "bad");
@@ -61,6 +80,9 @@
     $("#c-name").value = c.name;
     $("#c-type").value = c.type;
     $("#c-description").value = c.description || "";
+    $("#c-budget").value = c.budget || "";
+    App.setCurrency(curSel, c.budget_currency || c.baseCurrency || "");
+    syncBudgetField();
     $("#c-name").focus();
   }
 
@@ -74,6 +96,11 @@
       type: isEdit ? editing.type : $("#c-type").value, // the type cannot change
       description: $("#c-description").value.trim(),
     };
+    const budget = $("#c-budget").value.trim();
+    if (payload.type === "expense" && budget) {
+      payload.budget = budget;
+      payload.budget_currency = $("#c-budget-currency").value;
+    }
     const btn = $("#c-submit-btn");
     btn.disabled = true;
     try {
@@ -141,9 +168,11 @@
       table.dataset.type = t.id;
       const thead = document.createElement("thead");
       const htr = document.createElement("tr");
-      for (const label of ["Name", "Description", ""]) {
+      const labels = t.id === "expense" ? ["Name", "Description", "Monthly budget", ""] : ["Name", "Description", ""];
+      for (const label of labels) {
         const th = document.createElement("th");
         th.textContent = label;
+        if (label === "Monthly budget") th.className = "num";
         htr.append(th);
       }
       thead.append(htr);
@@ -159,7 +188,11 @@
           link("Edit", `/categories/${encodeURIComponent(c.uid)}/edit`, "button edit"),
           button("Delete", "danger", () => remove(c)),
         );
-        tr.append(nameTd, cell(c.description || "", "note"), actions);
+        tr.append(nameTd, cell(c.description || "", "note"));
+        if (t.id === "expense") {
+          tr.append(cell(c.budget ? `${App.fmtAmount(c.budget)} ${App.currencyText(c.budget_currency)}` : "—", c.budget ? "num budget" : "num muted budget"));
+        }
+        tr.append(actions);
         tbody.append(tr);
       }
       table.append(thead, tbody);
@@ -181,6 +214,8 @@
         listStatus.textContent = body.error || `Failed (${res.status})`;
         return;
       }
+      await App.loadCurrencies(); // flags for budget currencies
+      if (my !== gen) return;
       render(body.categories, highlightUID);
       listStatus.textContent = body.count === 0 ? "No categories yet." : `${body.count} categor${body.count === 1 ? "y" : "ies"}.`;
     } catch (err) {
@@ -191,6 +226,8 @@
   // ---- Init ----------------------------------------------------------------
 
   form.addEventListener("submit", submit);
+  $("#c-type").addEventListener("change", syncBudgetField);
+  Combobox.enhance($("#c-budget-currency"));
   $("#c-cancel-btn").addEventListener("click", cancelForm);
 
   App.route("/categories", { view: "#view-categories", section: "categories", title: "Categories", enter: () => loadCategories(App.takeFlash("categories")) });

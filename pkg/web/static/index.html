@@ -446,6 +446,16 @@
           <input id="c-description" name="description" type="text" maxlength="1000" placeholder="Groceries, restaurants">
           <small class="err" data-for="description"></small>
         </label>
+        <div class="field" id="c-budget-field">
+          <span class="field-label">Monthly budget (optional)</span>
+          <div class="foreign-row">
+            <input id="c-budget" name="budget" type="text" inputmode="decimal" autocomplete="off" placeholder="8000.00" aria-label="Monthly budget">
+            <select id="c-budget-currency" name="budget_currency" aria-label="Budget currency"><option value="">Currency…</option></select>
+          </div>
+          <small class="muted">How much you plan to spend in this category each calendar month. Leave it empty for no budget. Expenses in other currencies count at the ECB exchange rate. See <a href="/reports/budgets">Reports → Budgets</a>.</small>
+          <small class="err" data-for="budget"></small>
+          <small class="err" data-for="budget_currency"></small>
+        </div>
         <div class="actions">
           <button type="submit" id="c-submit-btn">Save category</button>
           <button type="button" id="c-cancel-btn" class="secondary">Cancel</button>
@@ -591,6 +601,19 @@
           <button type="button" id="rb-export" disabled title="Opens the print dialog: choose “Save as PDF”">Export PDF</button>
         </form>
         <p class="muted small">Every transaction that moved the balance, oldest first, in the balance's currency. For a credit card or other liability, “In” lowers the debt (payments) and “Out” raises it (charges). Export PDF opens the print dialog: choose “Save as PDF”.</p>
+      </div>
+
+      <div id="report-budgets" class="report" hidden>
+        <form id="rbu-filter-form" class="filters report-filters">
+          <label>Month <input type="month" id="rbu-month" required></label>
+          <button type="submit" class="secondary">Show</button>
+          <span class="report-presets">
+            <button type="button" class="secondary" data-month="-1" aria-label="Previous month">← Previous</button>
+            <button type="button" class="secondary" data-month="0">This month</button>
+            <button type="button" class="secondary" data-month="1" aria-label="Next month">Next →</button>
+          </span>
+        </form>
+        <p class="muted small">What you spent in each expense category with a monthly budget, counted like the expenses of “Income &amp; expenses” (split parts under their own category, debt interest and fees, losses on asset sales). Expenses in another currency are converted into the budget's currency. Set a budget when you <a href="/categories">add or edit a category</a>.</p>
       </div>
 
       <p id="report-status" class="muted" role="status"></p>

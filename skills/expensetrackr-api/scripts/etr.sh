@@ -124,7 +124,7 @@ project() {
 		/api/balances/*)
 			echo '{name, type, currency, description, balance, debt, limit} | with_entries(select(.value != null))' ;;
 		/api/categories/*)
-			echo '{name, type, description}' ;;
+			echo '{name, type, description, budget, budget_currency}' ;;
 		*) die "edit supports /api/transactions/UID, /api/balances/UID and /api/categories/UID" ;;
 	esac
 }

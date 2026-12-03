@@ -27,6 +27,7 @@ const (
 	IncomeExpenseID       = "income-expense"
 	AssetsLiabilitiesID   = "assets-liabilities"
 	BalanceTransactionsID = "balance-transactions"
+	BudgetsID             = "budgets"
 )
 
 // Info describes one available report (GET /api/reports).
@@ -56,6 +57,12 @@ var Catalog = []Info{
 		Name:        "Balance transactions",
 		Description: "Every transaction of one balance in a time range, with money in and out and the running amount (a statement).",
 		Path:        "/api/reports/" + BalanceTransactionsID,
+	},
+	{
+		ID:          BudgetsID,
+		Name:        "Budgets",
+		Description: "Spending in one month against the monthly budget of each expense category that has one.",
+		Path:        "/api/reports/" + BudgetsID,
 	},
 }
 
