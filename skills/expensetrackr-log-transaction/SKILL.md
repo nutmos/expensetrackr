@@ -132,7 +132,7 @@ amount). Category names are unique per type.
 | `asset_purchase` | buy a tracked asset | `payment_account` or `credit_card` | an `other_asset` | **required**, an `expense` category |
 | `return_on_investment` | dividend / interest from a tracked investment (works like income) | `payment_account` or `credit_card` (received into) | **required**: the `other_asset` it came from (value **not** changed) | **required**, an `income` category |
 | `asset_sale` | sell all or part of a tracked asset (`amount` = principal taken off the asset; optional `gain_loss`, `entire_asset_sale`) | `payment_account` or `credit_card` (received into) | **required**: the `other_asset` sold (same currency) | optional, **only** with `gain_loss`: `income` category for a gain, `expense` for a loss |
-| `repay_debt` | pay down a credit card bill or a loan instalment (`amount` = principal; optional `interest_amount` / `fee_amount` on top) | `payment_account` | **required**: the `credit_card` or `other_liability` repaid (same currency) | optional `expense` category, **only** with interest/fees |
+| `repay_debt` | pay down a credit card bill or a loan instalment (`amount` = principal; optional `interest_amount` / `fee_amount` on top; `close_account` for the last one) | `payment_account` | **required**: the `credit_card` or `other_liability` repaid (same currency) | optional `expense` category, **only** with interest/fees |
 | `balance_adjustment` | **never** send this | — | — | — |
 | `beginning_balance` | **never** send this | — | — | — |
 
@@ -147,6 +147,7 @@ amount). Category names are unique per type.
 | `interest_amount`, `fee_amount` | **repay_debt only**, optional: interest and other fees paid on top of the principal, in `currency`. The account pays amount + interest + fees; the debt goes down by `amount`; the charges count as expenses. Only when the user separates them (e.g. "paid 1155.50, of which 125.50 interest and 30 fees" → amount 1000). |
 | `gain_loss` | **asset_sale only**, optional: gain (`"50"`) or loss (`"-20"`) of the sale in `currency`. The asset goes down by `amount` (the principal); the account receives amount + gain_loss. Counted as income / expense. E.g. "sold my gold (bought for 500) for 465" → amount 500, gain_loss -35. |
 | `entire_asset_sale` | **asset_sale only**, optional boolean: `true` when the user sold the whole asset; saving hides the asset balance. |
+| `close_account` | **repay_debt only**, optional boolean: `true` when this is the last repayment and the user is closing the card or loan; saving hides the repaid balance. Only when the user says so. |
 | `category_uid` | **required** UUID except on transfers (forbidden), repay_debt (optional, only with interest/fees: an expense category) and asset_sale (optional, only with gain_loss: income for a gain, expense for a loss); type must match (see table). If the user didn't name a category and none clearly fits, show the user's categories of that type and ask; don't create one unasked. |
 | `spent_at` | RFC 3339 **with offset**: `2026-10-06T12:30:00+08:00` (no date-only, no naive local time). |
 | `note` | optional, ≤ 1000 characters. |

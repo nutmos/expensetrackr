@@ -87,3 +87,46 @@ func TestRepayDebtChargesAPI(t *testing.T) {
 		t.Errorf("after bulk: wallet %v loan %v", bal(wallet, "balance"), bal(loan, "debt"))
 	}
 }
+
+// TestRepayDebtCloseAccountAPI: close_account round-trips and hides the
+// repaid balance; it is refused on other types.
+func TestRepayDebtCloseAccountAPI(t *testing.T) {
+	h := newTestServer(t)
+	wallet := seedBal(t, h, "Wallet", "payment_account")
+	loan := seedBal(t, h, "Loan", "other_liability")
+	body := func(typ, extra string) string {
+		return `{"type":"` + typ + `","amount":"100","currency":"THB","balance_uid":"` + wallet + `","to_balance_uid":"` + loan + `","spent_at":"2026-10-07T10:00:00+08:00"` + extra + `}`
+	}
+	hidden := func() any {
+		_, b := do(t, h, http.MethodGet, "/api/balances/"+loan, "")
+		return b["hidden"]
+	}
+
+	rec, r := do(t, h, http.MethodPost, "/api/transactions", body("repay_debt", ""))
+	if rec.Code != http.StatusCreated || r["close_account"] != false || hidden() != false {
+		t.Fatalf("create without close_account: %d %v hidden=%v", rec.Code, r, hidden())
+	}
+	uid := r["uid"].(string)
+	rec, r = do(t, h, http.MethodPut, "/api/transactions/"+uid, body("repay_debt", `,"version":1,"close_account":true`))
+	if rec.Code != http.StatusOK || r["close_account"] != true {
+		t.Fatalf("put close_account: %d %v", rec.Code, r)
+	}
+	if hidden() != true {
+		t.Error("close_account did not hide the loan")
+	}
+	// Left out of the default balance list.
+	_, list := do(t, h, http.MethodGet, "/api/balances", "")
+	for _, b := range list["balances"].([]any) {
+		if b.(map[string]any)["uid"] == loan {
+			t.Error("closed loan still listed")
+		}
+	}
+
+	rec, r = do(t, h, http.MethodPost, "/api/transactions", body("transfer", `,"close_account":true`))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("close_account on a transfer: %d %v", rec.Code, r)
+	}
+	if f, _ := r["fields"].(map[string]any); f["close_account"] == nil {
+		t.Errorf("fields = %v, want close_account", r["fields"])
+	}
+}

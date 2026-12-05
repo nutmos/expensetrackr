@@ -15,7 +15,7 @@
 #      --gain-loss / --entire)
 #   log-tx.sh repay_debt PAYMENT_ACCOUNT CARD_OR_LIABILITY AMOUNT CURRENCY [options]
 #     (pays down a credit_card / other_liability from a payment_account;
-#      AMOUNT is the principal, see --interest / --fee)
+#      AMOUNT is the principal, see --interest / --fee / --close)
 #
 # Options:
 #   --category NAME       category name, required except for transfer, repay_debt
@@ -41,6 +41,8 @@
 #   --gain-loss AMOUNT    asset_sale only: gain (e.g. 50) or loss (e.g. -20) of the
 #                         sale; the account receives principal + gain_loss
 #   --entire              asset_sale only: the whole asset was sold (hides it)
+#   --close               repay_debt only: the last repayment, which closes the
+#                         card or loan (hides it)
 #
 # Environment:
 #   EXPENSETRACKR_TOKEN   write-scoped personal API token (ext_…) — required
@@ -64,7 +66,7 @@ Usage:
   log-tx.sh asset_purchase SOURCE ASSET AMOUNT CURRENCY --category NAME --at RFC3339 [--note TEXT]
   log-tx.sh return_on_investment ACCOUNT_OR_CARD ASSET AMOUNT CURRENCY --category NAME --at RFC3339 [--note TEXT]
   log-tx.sh asset_sale ACCOUNT_OR_CARD ASSET PRINCIPAL CURRENCY --at RFC3339 [--gain-loss A] [--entire] [--category NAME] [--note TEXT]
-  log-tx.sh repay_debt PAYMENT_ACCOUNT CARD_OR_LIABILITY PRINCIPAL CURRENCY --at RFC3339 [--interest A] [--fee A] [--category NAME] [--note TEXT]
+  log-tx.sh repay_debt PAYMENT_ACCOUNT CARD_OR_LIABILITY PRINCIPAL CURRENCY --at RFC3339 [--interest A] [--fee A] [--close] [--category NAME] [--note TEXT]
 EOF
 	exit 2
 }
@@ -109,6 +111,7 @@ INTEREST=""
 FEE=""
 GAIN_LOSS=""
 ENTIRE=""
+CLOSE=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--category)
@@ -165,6 +168,10 @@ while [ $# -gt 0 ]; do
 		ENTIRE=1
 		shift
 		;;
+	--close)
+		CLOSE=1
+		shift
+		;;
 	*) die "unknown option: $1" ;;
 	esac
 done
@@ -185,7 +192,7 @@ asset_sale)
 	;;
 esac
 if [ "$TYPE" != repay_debt ]; then
-	[ -z "$INTEREST$FEE" ] || die "--interest/--fee are only allowed on a repay_debt"
+	[ -z "$INTEREST$FEE$CLOSE" ] || die "--interest/--fee/--close are only allowed on a repay_debt"
 fi
 if [ "$TYPE" != asset_sale ]; then
 	[ -z "$GAIN_LOSS$ENTIRE" ] || die "--gain-loss/--entire are only allowed on an asset_sale"
@@ -311,7 +318,8 @@ BODY=$(jq -n \
 	--arg interest_amount "$INTEREST" \
 	--arg fee_amount "$FEE" \
 	--arg gain_loss "$GAIN_LOSS" \
-	--arg entire "$ENTIRE" '
+	--arg entire "$ENTIRE" \
+	--arg close "$CLOSE" '
 	{type: $type, amount: $amount, currency: $currency, balance_uid: $balance_uid, spent_at: $spent_at}
 	| if $to_balance_uid != "" then . + {to_balance_uid: $to_balance_uid} else . end
 	| if $category_uid != "" then . + {category_uid: $category_uid} else . end
@@ -323,6 +331,7 @@ BODY=$(jq -n \
 	| if $fee_amount != "" then . + {fee_amount: $fee_amount} else . end
 	| if $gain_loss != "" then . + {gain_loss: $gain_loss} else . end
 	| if $entire != "" then . + {entire_asset_sale: true} else . end
+	| if $close != "" then . + {close_account: true} else . end
 ')
 
 api POST /api/transactions "$BODY"
@@ -335,7 +344,8 @@ fi
 
 cp "$OUT" "$TXJSON"
 # Refresh balances for the confirmation line (do not clobber the TX response;
-# hidden ones too, since an entire asset sale hides the asset).
+# hidden ones too, since an entire asset sale hides the asset and a closing
+# repayment the card or loan).
 api GET "/api/balances?include_hidden=true"
 if [ "$STATUS" = 200 ]; then cp "$OUT" "$BALANCES"; fi
 
@@ -349,6 +359,7 @@ jq -r --argjson bal "$(cat "$BALANCES")" '
 	+ (if .fee_amount != null then " + \(.fee_amount) fees" else "" end)
 	+ (if .gain_loss != null then (if (.gain_loss | startswith("-")) then " \(.gain_loss) loss" else " +\(.gain_loss) gain" end) else "" end)
 	+ (if .entire_asset_sale == true then " (entire asset, now hidden)" else "" end)
+	+ (if .close_account == true then " (account closed, now hidden)" else "" end)
 	+ (if .note != "" then " (\(.note))" else "" end)
 	+ (if .type == "return_on_investment"
 	   then " into \(.account) (from investment \(.to_account))"

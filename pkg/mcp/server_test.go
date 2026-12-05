@@ -143,6 +143,7 @@ func TestMergeUpdate(t *testing.T) {
 		"to_amount": "3361.50", "to_currency": "THB", "version": json.Number("2"),
 	}
 	repayCharges := map[string]any{"type": "repay_debt", "amount": "100.00", "currency": "THB", "balance_uid": "a", "to_balance_uid": "l", "category_uid": "c", "spent_at": "2026-10-12T10:00:00+08:00", "note": "", "interest_amount": "12.50", "fee_amount": "3.00"}
+	repayClose := map[string]any{"type": "repay_debt", "amount": "100.00", "currency": "THB", "balance_uid": "a", "to_balance_uid": "l", "category_uid": nil, "spent_at": "2026-10-12T10:00:00+08:00", "note": "", "close_account": true}
 	assetSale := map[string]any{"type": "asset_sale", "amount": "100.00", "currency": "THB", "balance_uid": "a", "to_balance_uid": "g", "category_uid": "c", "spent_at": "2026-10-12T10:00:00+08:00", "note": "", "gain_loss": "-12.50", "gain_loss_minor": json.Number("-1250"), "entire_asset_sale": true}
 	foreignExpense := map[string]any{
 		"type": "expense", "amount": "850.00", "currency": "THB", "balance_uid": "a", "to_balance_uid": nil, "category_uid": "c",
@@ -226,6 +227,24 @@ func TestMergeUpdate(t *testing.T) {
 			cur:     repayCharges,
 			changes: map[string]string{"type": "transfer"},
 			want:    map[string]string{"type": "transfer", "amount": "100.00", "currency": "THB", "balance_uid": "a", "to_balance_uid": "l", "spent_at": "2026-10-12T10:00:00+08:00"},
+		},
+		{
+			name:    "repay_debt keeps close_account on a note change",
+			cur:     repayClose,
+			changes: map[string]string{"note": "last one"},
+			want:    map[string]string{"type": "repay_debt", "amount": "100.00", "currency": "THB", "balance_uid": "a", "to_balance_uid": "l", "spent_at": "2026-10-12T10:00:00+08:00", "note": "last one", "close_account": "true"},
+		},
+		{
+			name:    "repay_debt to transfer drops close_account",
+			cur:     repayClose,
+			changes: map[string]string{"type": "transfer"},
+			want:    map[string]string{"type": "transfer", "amount": "100.00", "currency": "THB", "balance_uid": "a", "to_balance_uid": "l", "spent_at": "2026-10-12T10:00:00+08:00"},
+		},
+		{
+			name:    "un-setting close_account omits it",
+			cur:     repayClose,
+			changes: map[string]string{"close_account": "false"},
+			want:    map[string]string{"type": "repay_debt", "amount": "100.00", "currency": "THB", "balance_uid": "a", "to_balance_uid": "l", "spent_at": "2026-10-12T10:00:00+08:00"},
 		},
 		{
 			name:    "asset_sale keeps its result, flag and category on a note change",

@@ -64,6 +64,7 @@ func TestRepayDebtChargesRejects(t *testing.T) {
 			in.Type, in.ToBalanceUID, in.CategoryUID, in.InterestAmount = "expense", "", roiCatUID, "1"
 		}, "interest_amount", "only allowed when type is repay_debt"},
 		{"fee on transfer", func(in *CreateInput) { in.Type, in.FeeAmount = "transfer", "1" }, "fee_amount", "only allowed when type is repay_debt"},
+		{"close_account on transfer", func(in *CreateInput) { in.Type, in.CloseAccount = "transfer", true }, "close_account", "only allowed when type is repay_debt"},
 		{"category with zero charges", func(in *CreateInput) { in.InterestAmount, in.CategoryUID = "0", roiCatUID }, "category_uid", "only allowed for a repay debt with"},
 	}
 	for _, tc := range cases {
@@ -75,5 +76,20 @@ func TestRepayDebtChargesRejects(t *testing.T) {
 				t.Errorf("%s = %q, want containing %q", tc.field, msg, tc.want)
 			}
 		})
+	}
+}
+
+func TestRepayDebtCloseAccount(t *testing.T) {
+	in := repayInput()
+	e, err := in.Validate()
+	if err != nil || e.CloseAccount {
+		t.Fatalf("default close_account = %v (%v), want false", e.CloseAccount, err)
+	}
+	in.CloseAccount = true
+	if e, err = in.Validate(); err != nil || !e.CloseAccount {
+		t.Fatalf("close_account = %v (%v), want true", e.CloseAccount, err)
+	}
+	if effects := e.Effects(); len(effects) != 2 || effects[0].Delta != -25000 || effects[1].Delta != 25000 {
+		t.Errorf("effects = %+v: close_account must not change the amounts", effects)
 	}
 }

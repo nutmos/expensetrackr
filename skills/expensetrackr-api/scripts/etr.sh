@@ -120,6 +120,7 @@ project() {
 			       adjustment_direction}
 			      + (if .rate_source == "manual" then {to_amount} else {} end)
 			      + (if .entire_asset_sale == true then {entire_asset_sale} else {} end)
+			      + (if .close_account == true then {close_account} else {} end)
 			      | with_entries(select(.value != null))' ;;
 		/api/balances/*)
 			echo '{name, type, currency, description, balance, debt, limit} | with_entries(select(.value != null))' ;;

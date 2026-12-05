@@ -199,6 +199,12 @@
             <small class="muted">Fills in the principal with the asset’s current amount (you can still change it). The asset is hidden from your balances after saving; it can be shown again from Balances.</small>
             <small class="err" data-for="entire_asset_sale"></small>
           </div>
+          <div class="field" id="close-field" hidden>
+            <span class="field-label">Close the account</span>
+            <label class="inline-check"><input type="checkbox" id="close_account" name="close_account"> Last repayment: close this account</label>
+            <small class="muted">Fills in the principal with the remaining debt (you can still change it). The card or loan is hidden from your balances after saving; it can be shown again from Balances.</small>
+            <small class="err" data-for="close_account"></small>
+          </div>
           <label id="to-field" hidden><span id="to-label">To (destination)</span>
             <select id="to_balance_uid" name="to_balance_uid">
               <option value="">Select a balance…</option>

@@ -36,6 +36,7 @@ Transactions are stored in the Postgres table **`transactions`**, with index
 | fees          | `fee_amount`, `fee_amount_minor` | `fee_amount_minor bigint` (at `amount_scale`, in `currency`); optional, repay_debt only. Other fees paid with the repayment |
 | gain / loss   | `gain_loss`, `gain_loss_minor` | `gain_loss_minor bigint` (at `amount_scale`, in `currency`; positive = gain, negative = loss); optional, asset_sale only (else `NULL`/`null`). See "Asset sale gain or loss" |
 | entire sale   | `entire_asset_sale` | `boolean NOT NULL DEFAULT false`; asset_sale only: the whole asset was sold, so saving hid the asset balance |
+| close account | `close_account` | `boolean NOT NULL DEFAULT false`; repay_debt only: the last repayment, so saving hid the repaid card or loan. See "Closing the account with the last repayment" |
 | conversion    | `conversion_rates` | **not stored**: computed on every response for cross-currency transfers (both directions, from `amount` and `to_amount`); `null` otherwise. Read-only. See [docs/exchange-rates.md](exchange-rates.md) |
 | splits        | `splits`       | `jsonb` array of `{amount_minor, category_uid, note}` (amounts at `amount_scale`), expense / income only, else `NULL`/`null`. In JSON each split is `{amount, amount_minor, category_uid, note}`. See "Split transactions" |
 | last edited   | `updated_at`   | `timestamptz`, `NULL` (JSON `null`) until the transaction is edited; JSON RFC 3339 in UTC |
@@ -124,6 +125,22 @@ service charge, ...) it paid from the **principal**, e.g. a loan instalment of
   reported under it (under "no category" when there is none).
 - PUT is a full replace: omitting them clears them (and then a category must
   be omitted too).
+
+### Closing the account with the last repayment
+
+The last repayment of a card or loan can close it: send `"close_account": true`
+on the `repay_debt`.
+
+- Saving the transaction (create or replace) hides the repaid balance
+  (`to_balance_uid`), as `POST /api/balances/{uid}/hide` would: it leaves the
+  balance list and the pickers, and keeps its transactions. The payment
+  account is not touched.
+- The amount is not checked against the remaining debt: the flag only closes
+  the account. (The web form fills in the principal with the remaining debt
+  when the box is ticked.)
+- Only allowed on a `repay_debt` (422 on `close_account` otherwise).
+  Omitting it means `false`; a PUT without it, or deleting the transaction,
+  does not show the balance again (`POST /api/balances/{uid}/unhide` does).
 
 ### Asset sale gain or loss
 
@@ -311,7 +328,7 @@ adjusts its balances automatically:
 | `asset_purchase` ("Asset Purchase") | like an expense: asset `balance −= amount`; card `debt += amount` | the `other_asset` bought: `balance += amount` |
 | `return_on_investment` ("Return on Investment") | like income: account `balance += amount`; card `debt −= amount` (may go negative = in credit) | the linked `other_asset`: **unchanged** (link only) |
 | `asset_sale` ("Asset Sale") | like income: account `balance += amount + gain_loss`; card `debt −= amount + gain_loss` | the `other_asset` sold: `balance −= amount` (the principal); hidden when `entire_asset_sale` |
-| `repay_debt` ("Repay Debt") | the `payment_account` paid from: `balance −= amount + interest_amount + fee_amount` | the `credit_card` / `other_liability` repaid: `debt −= amount` (may go negative = in credit) |
+| `repay_debt` ("Repay Debt") | the `payment_account` paid from: `balance −= amount + interest_amount + fee_amount` | the `credit_card` / `other_liability` repaid: `debt −= amount` (may go negative = in credit); hidden when `close_account` |
 | `balance_adjustment` ("Balance Adjustment") | any balance: `increase` raises an asset's `balance` or a liability's `debt` by `amount`, `decrease` lowers it. Recorded by a manual balance edit that already set the value, so this applies only when the adjustment is edited or deleted | n/a |
 | `beginning_balance` ("Beginning Balance") | its own balance: like a balance adjustment from zero (`decrease` = the balance started below zero; `amount` may be 0). Recorded with the balance, which already holds the amount, so this applies only when it is edited | n/a |
 
@@ -394,7 +411,8 @@ types each transaction type accepts:
   from the account on top and counted as expenses, with an optional expense
   category (see "Debt repayment interest and fees"). Both balances must be in
   the transaction's currency (`to_amount` / `to_currency` are not allowed);
-  use a transfer for a cross-currency repayment.
+  use a transfer for a cross-currency repayment. With `close_account` the
+  card or loan is hidden (closed) when the repayment is saved.
 
 - Omitting `type` on POST or PUT means `expense`, so older clients keep working.
   A PUT is a full replace, so a PUT of a transfer must send `"type":"transfer"`.
@@ -488,6 +506,7 @@ versioning lives in `pkg/store/migrate.go`.
 | 9       | transaction type `beginning_balance`: widens `transactions_type_check`, lets `transactions_amount_minor_check` accept 0 on it, replaces the baseline direction check with `transactions_direction_check`, adds `transactions_beginning_balance_check` (no destination, category or import ref) and the unique index `transactions_beginning_balance_uq` (one per balance), and records one for every existing balance: its current amount minus what its transactions did, dated at its earliest transaction (or its creation) |
 | 10      | encryption at rest (since removed): adds the table `encryption_state` and lets `user_categories_categories_check` accept a jsonb string. Kept so databases already at v10 open; the table stays empty, and startup refuses a database where it has a row (data encrypted by the removed feature) |
 | 11      | split transactions: adds `transactions.splits jsonb` (an array of at least 2 splits, or `NULL`), `transactions_split_rules_check` (expense or income only, and no `category_uid` of its own) and the partial GIN index `transactions_splits_idx` (category lookups by containment) |
+| 12      | close the account with the last repayment: adds `transactions.close_account boolean NOT NULL DEFAULT false` and `transactions_close_account_check` (repay_debt only) |
 
 **Coming from SQLite?** Earlier versions stored everything in
 `data/expenses.db`. That data is **not migrated**: the Postgres version starts
