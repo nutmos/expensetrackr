@@ -92,6 +92,35 @@
     return sec;
   }
 
+  // Where rates came from, for the notes under converted amounts.
+  const RATE_SOURCES = { frankfurter: "European Central Bank via Frankfurter", currency_api: "currency-api" };
+
+  // "1 USD = 33.615 THB (2026-10-06)" per pair; a pair converted at several
+  // daily rates is summarized as its range ("1 USD = 33.1–34.0 THB, 12
+  // daily rates from 2026-10-01 to 2026-10-31"). Then the sources.
+  function ratesText(rates) {
+    const pairs = new Map();
+    for (const r of rates) {
+      const k = `${r.from} ${r.to}`;
+      if (!pairs.has(k)) pairs.set(k, []);
+      pairs.get(k).push(r);
+    }
+    const parts = [];
+    for (const list of pairs.values()) {
+      const { from, to } = list[0];
+      if (list.length === 1) {
+        parts.push(`1 ${from} = ${list[0].rate} ${to} (${list[0].date})`);
+        continue;
+      }
+      const byRate = [...list].sort((a, b) => Number(a.rate) - Number(b.rate));
+      const dates = list.map((r) => r.date).sort();
+      const lo = byRate[0].rate, hi = byRate[byRate.length - 1].rate;
+      parts.push(`1 ${from} = ${lo === hi ? lo : `${lo}–${hi}`} ${to} (${list.length} daily rates from ${dates[0]} to ${dates[dates.length - 1]})`);
+    }
+    const sources = [...new Set(rates.map((r) => RATE_SOURCES[r.source] || r.source))];
+    return `${parts.join(" · ")}. Source: ${sources.join(", ")}.`;
+  }
+
   // The "All currencies" section (issue #245): body.combined is every
   // currency converted into body.conversion.currency. Shown only when the
   // report has more than one currency, or one other than the target. When a
@@ -106,9 +135,9 @@
       sec.append(el("p", "muted", "Can't combine currencies: " + (conv.error || "exchange rates unavailable") + "."));
       return { sec, data: null };
     }
-    const rates = (conv.rates || []).map((r) => `1 ${r.from} = ${r.rate} ${r.to} (${r.date})`);
+    const rates = conv.rates || [];
     const note = el("p", "muted small report-rates",
-      (rates.length ? `Converted at ${rateWhen} (European Central Bank via Frankfurter): ${rates.join(" · ")}. ` : "") +
+      (rates.length ? `Converted at ${rateWhen}: ${ratesText(rates)} ` : "") +
       "The base currency can be changed in Settings.");
     return { sec, data: body.combined, note };
   }
@@ -196,7 +225,7 @@
     }
     const heading = el("p", "report-range muted", `Period: ${rangeText(from, to)}`);
     bodyEl.append(heading);
-    const comb = combinedSection(body, to && to < ymd(new Date()) ? `the exchange rates of ${to}` : "the latest exchange rates");
+    const comb = combinedSection(body, "the exchange rate of each day");
     if (comb) {
       if (comb.data) {
         fillFlow(comb.sec, comb.data);
@@ -579,8 +608,7 @@
     const over = list.filter((b) => b.over_budget).length;
     if (over) bodyEl.append(el("p", "report-net neg-text", `${over} categor${over === 1 ? "y is" : "ies are"} over budget.`));
     if (body.rates && body.rates.length) {
-      bodyEl.append(el("p", "muted small report-rates", "Converted at (European Central Bank via Frankfurter): " +
-        body.rates.map((r) => `1 ${r.from} = ${r.rate} ${r.to} (${r.date})`).join(" · ") + "."));
+      bodyEl.append(el("p", "muted small report-rates", "Converted at the exchange rate of each day: " + ratesText(body.rates)));
     }
   }
 

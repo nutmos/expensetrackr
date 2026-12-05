@@ -108,7 +108,7 @@ func TestOwnAccountAPI(t *testing.T) {
 	if rec.Code != 200 || got["status"] != "active" || got["has_password"] != true || got["uid"] != uid || got["updated_at"] == nil {
 		t.Errorf("patch: %d %v", rec.Code, got)
 	}
-	if p := got["preferences"].(map[string]any); len(p) != 1 || p["base_currency"] != "EUR" {
+	if p := got["preferences"].(map[string]any); len(p) != 2 || p["base_currency"] != "EUR" || len(p["currencies"].([]any)) != 0 {
 		t.Errorf("patch replaces preferences: %v", p)
 	}
 	noSecrets(t, "patch", rec.Body.String())

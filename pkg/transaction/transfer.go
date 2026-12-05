@@ -81,7 +81,7 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 	if err != nil {
 		return fieldError("amount", err.Error())
 	}
-	amt, r, source, date := money.FormatAmount(m, toScale), q.Rate, fx.Source, q.Date
+	amt, r, source, date := money.FormatAmount(m, toScale), q.Rate, q.Source, q.Date
 	e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource, e.RateDate = &m, &amt, &r, &source, &date
 	return nil
 }

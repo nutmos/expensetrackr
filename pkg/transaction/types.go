@@ -78,7 +78,7 @@ type Transaction struct {
 	ToAmountMinor *int64  `json:"to_amount_minor"` // to_amount in minor units of to_currency
 	ToCurrency    *string `json:"to_currency"`     // destination balance currency
 	ExchangeRate  *string `json:"exchange_rate"`   // decimal string, to_currency per 1 currency
-	RateSource    *string `json:"rate_source"`     // "frankfurter" | "manual"
+	RateSource    *string `json:"rate_source"`     // "frankfurter" | "currency_api" | "manual"
 	RateDate      *string `json:"rate_date"`       // YYYY-MM-DD of the Frankfurter rate; null for manual
 	// ImportRef is an optional client-chosen idempotency key (e.g. a bank
 	// reference, or a hash of date+amount+description made by an importing

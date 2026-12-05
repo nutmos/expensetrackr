@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"math/big"
 	"net/http"
 	"slices"
@@ -43,7 +44,7 @@ func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 // expense category with a budget, and what was spent in it in that month
 // (the current month by default) in the time zone tz (UTC by default).
 // Expenses in other currencies are converted into the budget's currency at
-// the rates of the month's last day (the latest while it is not yet past).
+// the rate of the day they were spent on.
 func (s *Server) budgetsReport(c *gin.Context) {
 	fields := map[string]string{}
 	loc := time.UTC
@@ -100,13 +101,14 @@ func (s *Server) budgetsReport(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	rates := map[string]map[string]*big.Rat{}
-	for target, curs := range report.BudgetCurrencies(cats, rows) {
-		conv, r := s.reportRates(c, curs, target, end.Format(time.DateOnly), loc)
+	rates := map[string]report.DayRates{}
+	defer s.reportMemo(c)() // one time budget for every budget currency
+	for target, days := range report.BudgetDays(cats, rows) {
+		conv, r := s.dayRates(c, days, target, loc)
 		out.Rates = append(out.Rates, conv.Rates...)
 		rates[target] = r
 	}
-	slices.SortFunc(out.Rates, func(a, b fx.Quote) int {
+	slices.SortStableFunc(out.Rates, func(a, b fx.Quote) int {
 		return strings.Compare(a.To+" "+a.From, b.To+" "+b.From)
 	})
 	out.Budgets = report.BuildBudgets(cats, rows, rates)
@@ -117,8 +119,8 @@ func (s *Server) budgetsReport(c *gin.Context) {
 // GET /api/reports/income-expense?from=&to=&tz=&currency= (all optional;
 // dates or RFC 3339 date-times, inclusive, like the transaction list filter:
 // see parseTimeRange). currency is the currency of the combined section (the
-// user's base currency by default); its rates are those of the to date (the
-// latest when to is not set or not yet past).
+// user's base currency by default); each day's amounts are converted at
+// that day's rate (the latest for today and later).
 func (s *Server) incomeExpenseReport(c *gin.Context) {
 	fields := map[string]string{}
 	from, to := parseTimeRange(c, fields)
@@ -149,12 +151,14 @@ func (s *Server) incomeExpenseReport(c *gin.Context) {
 		Currencies: report.BuildIncomeExpense(rows, names),
 	}
 	if len(out.Currencies) > 0 {
-		date, loc := "", time.UTC
+		loc := time.UTC
 		if to != nil {
-			date, loc = to.Format(time.DateOnly), to.Location()
+			loc = to.Location()
+		} else if from != nil {
+			loc = from.Location()
 		}
-		var rates map[string]*big.Rat
-		out.Conversion, rates = s.reportRates(c, report.FlowCurrencies(rows), target, date, loc)
+		var rates report.DayRates
+		out.Conversion, rates = s.dayRates(c, report.FlowDays(rows, target), target, loc)
 		if out.Conversion.Error == nil {
 			var err error
 			if out.Combined, err = report.CombineIncomeExpense(rows, names, target, rates); err != nil {
@@ -167,8 +171,11 @@ func (s *Server) incomeExpenseReport(c *gin.Context) {
 }
 
 // DefaultReportFXTimeout bounds the time one report request spends fetching
-// exchange rates for its combined section.
-const DefaultReportFXTimeout = 10 * time.Second
+// exchange rates for its combined section. Daily rates not yet cached may
+// take a request per day for a currency the ECB does not publish; once
+// fetched they are cached for good, so later reports are fast. The HTTP
+// server's WriteTimeout must stay well above it (cmd/server).
+const DefaultReportFXTimeout = 30 * time.Second
 
 // reportCurrency is the ?currency= of a report (upper-cased) or, when it is
 // not set, the user's base currency. A code that is not a supported
@@ -192,12 +199,8 @@ func (s *Server) reportCurrency(c *gin.Context, fields map[string]string) string
 // Lookups share one memo (see s.rate), so an unreachable Frankfurter costs
 // one attempt, and rates already cached keep working.
 func (s *Server) reportRates(c *gin.Context, curs []string, target, date string, loc *time.Location) (*report.Conversion, map[string]*big.Rat) {
-	conv := &report.Conversion{Currency: target, Rates: []fx.Quote{}}
-	if _, ok := c.Get(fxMemoKey); !ok {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), DefaultReportFXTimeout)
-		defer cancel()
-		c.Set(fxMemoKey, newFXMemo(ctx))
-	}
+	conv := &report.Conversion{Currency: target, Method: report.MethodLatest, Rates: []fx.Quote{}}
+	defer s.reportMemo(c)()
 	var missing []string
 	for _, cur := range curs {
 		if cur == target {
@@ -222,6 +225,64 @@ func (s *Server) reportRates(c *gin.Context, curs []string, target, date string,
 		conv.Error = &msg
 	}
 	return conv, rates
+}
+
+// reportMemo gives the request the rate memo of s.rate, bounded by
+// DefaultReportFXTimeout, unless it has one. Call the returned func when
+// done looking rates up.
+func (s *Server) reportMemo(c *gin.Context) (done func()) {
+	if _, ok := c.Get(fxMemoKey); ok {
+		return func() {}
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), DefaultReportFXTimeout)
+	c.Set(fxMemoKey, newFXMemo(ctx))
+	return cancel
+}
+
+// dayRates looks up the rate into target of every currency in need on each
+// of its days (YYYY-MM-DD; today and later in loc get the latest rate). On a
+// failed lookup the returned Conversion has Error set and the rates are
+// incomplete. Like reportRates, the lookups share the request's memo: once
+// the rate service is found to be down, only cached rates are used.
+func (s *Server) dayRates(c *gin.Context, need map[string][]string, target string, loc *time.Location) (*report.Conversion, report.DayRates) {
+	conv := &report.Conversion{Currency: target, Method: report.MethodDaily, Rates: []fx.Quote{}}
+	defer s.reportMemo(c)()
+	memo := mustMemo(c)
+	quotes := map[string]map[string]fx.Quote{}
+	var missing []string
+	for _, cur := range slices.Sorted(maps.Keys(need)) {
+		if s.FX == nil {
+			missing = append(missing, cur)
+			continue
+		}
+		got, err := s.FX.RatesOn(memo.ctx, cur, target, need[cur], loc, memo.down == nil)
+		if err != nil {
+			if errors.Is(err, fx.ErrUnavailable) || errors.Is(err, fx.ErrBadUpstream) {
+				if memo.down == nil {
+					memo.down = err
+				}
+				log.Printf("report exchange rates %s->%s: %v", cur, target, err)
+			}
+			missing = append(missing, cur)
+			continue
+		}
+		quotes[cur] = got
+	}
+	rates, used, err := report.ParseDayRates(quotes)
+	conv.Rates = append(conv.Rates, used...)
+	if len(missing) > 0 || err != nil {
+		msg := "no exchange rate to " + target + " for " + strings.Join(missing, ", ") + "; amounts are shown per currency only"
+		if len(missing) == 0 {
+			msg = err.Error()
+		}
+		conv.Error = &msg
+	}
+	return conv, rates
+}
+
+func mustMemo(c *gin.Context) *fxMemo {
+	v, _ := c.Get(fxMemoKey)
+	return v.(*fxMemo)
 }
 
 // echoTime is the ?name= filter as sent, or nil when t (its parsed value)

@@ -21,10 +21,10 @@ var errNoFX = fmt.Errorf("%w: no exchange-rate service configured", fx.ErrUnavai
 
 func fxMessage(err error) string {
 	if errors.Is(err, fx.ErrUnsupported) {
-		return "Frankfurter has no exchange rate for this currency pair; provide to_amount (the amount received) manually"
+		return "no exchange rate is available for this currency pair; provide to_amount (the amount received) manually"
 	}
 	log.Printf("exchange rate lookup failed: %v", err)
-	return "the exchange-rate service (Frankfurter) is unavailable; try again later or provide to_amount (the amount received) manually"
+	return "the exchange-rate service is unavailable; try again later or provide to_amount (the amount received) manually"
 }
 
 const fxMemoKey = "fx_memo"

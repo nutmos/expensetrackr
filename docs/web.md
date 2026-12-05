@@ -59,7 +59,10 @@ the submitted value is always the plain code. On the
 transaction form, choosing (or changing) the account sets the currency to that
 balance's currency; it can still be changed, and the server's mismatch error is
 shown. A new balance defaults to your base currency from the **Settings** page
-(`USD` until you choose one).
+(`USD` until you choose one). When you list **Currencies you use** in Settings
+(`preferences.currencies`), the balance, transaction and budget currency
+dropdowns offer only those and your base currency (an existing record keeps
+its own currency); with the list empty they offer every currency.
 
 **Currency flags.** Each currency in `GET /api/currencies` carries a `flag`
 emoji (`pkg/money/flags.go`), shown before the code in the currency dropdowns,

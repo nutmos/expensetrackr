@@ -34,37 +34,61 @@ func TestConvertMinor(t *testing.T) {
 
 func TestCombineIncomeExpense(t *testing.T) {
 	rows := []FlowRow{
-		{Type: transaction.Expense, Currency: "THB", CategoryUID: uid("food"), Scale: 2, SumMinor: big.NewInt(10000), Count: 2, TxCount: 2},
-		{Type: transaction.Expense, Currency: "USD", CategoryUID: uid("food"), Scale: 2, SumMinor: big.NewInt(1000), Count: 1, TxCount: 1},
-		{Type: transaction.Expense, Currency: "USD", CategoryUID: uid("travel"), Scale: 2, SumMinor: big.NewInt(5000), Count: 1, TxCount: 1},
-		{Type: transaction.Income, Currency: "JPY", CategoryUID: uid("salary"), Scale: 0, SumMinor: big.NewInt(1000), Count: 1, TxCount: 1},
+		{Type: transaction.Expense, Currency: "THB", CategoryUID: uid("food"), Scale: 2, SumMinor: big.NewInt(10000), Count: 2, TxCount: 2, Day: "2026-03-02"},
+		{Type: transaction.Expense, Currency: "USD", CategoryUID: uid("food"), Scale: 2, SumMinor: big.NewInt(1000), Count: 1, TxCount: 1, Day: "2026-03-02"},
+		{Type: transaction.Expense, Currency: "USD", CategoryUID: uid("travel"), Scale: 2, SumMinor: big.NewInt(5000), Count: 1, TxCount: 1, Day: "2026-03-02"},
+		// The same category on another day, at that day's rate.
+		{Type: transaction.Expense, Currency: "USD", CategoryUID: uid("travel"), Scale: 2, SumMinor: big.NewInt(1000), Count: 1, TxCount: 1, Day: "2026-03-07"},
+		{Type: transaction.Income, Currency: "JPY", CategoryUID: uid("salary"), Scale: 0, SumMinor: big.NewInt(1000), Count: 1, TxCount: 1, Day: "2026-03-07"},
 	}
-	if got := FlowCurrencies(rows); len(got) != 3 || got[0] != "JPY" || got[2] != "USD" {
-		t.Fatalf("FlowCurrencies: %v", got)
+	need := FlowDays(rows, "THB")
+	if len(need) != 2 || len(need["USD"]) != 2 || need["USD"][0] != "2026-03-02" || need["USD"][1] != "2026-03-07" ||
+		len(need["JPY"]) != 1 || need["THB"] != nil {
+		t.Fatalf("FlowDays: %v", need)
 	}
-	rates, err := ParseRates([]fx.Quote{{From: "USD", To: "THB", Rate: "33.615"}, {From: "JPY", To: "THB", Rate: "0.2245"}})
+	usd2 := fx.Quote{From: "USD", To: "THB", Rate: "33.615", Date: "2026-03-02", Source: fx.Source}
+	usd6 := fx.Quote{From: "USD", To: "THB", Rate: "34", Date: "2026-03-06", Source: fx.Source} // Friday's rate for Saturday
+	jpy6 := fx.Quote{From: "JPY", To: "THB", Rate: "0.2245", Date: "2026-03-06", Source: fx.Source}
+	rates, used, err := ParseDayRates(map[string]map[string]fx.Quote{
+		"USD": {"2026-03-02": usd2, "2026-03-07": usd6},
+		"JPY": {"2026-03-07": jpy6},
+	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(used) != 3 || used[0] != jpy6 || used[1] != usd2 || used[2] != usd6 {
+		t.Errorf("used quotes: %+v", used)
 	}
 	names := map[common_type.UID]string{"food": "Food", "travel": "Travel", "salary": "Salary"}
 	got, err := CombineIncomeExpense(rows, names, "THB", rates)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Food: 100.00 + 336.15; Travel: 1680.75; Salary: 224.50.
-	if got.Currency != "THB" || got.Expense != "2116.90" || got.Income != "224.50" || got.Net != "-1892.40" ||
-		got.ExpenseCount != 4 || got.IncomeCount != 1 {
+	// Food: 100.00 + 336.15; Travel: 1680.75 + 340.00; Salary: 224.50.
+	if got.Currency != "THB" || got.Expense != "2456.90" || got.Income != "224.50" || got.Net != "-2232.40" ||
+		got.ExpenseCount != 5 || got.IncomeCount != 1 {
 		t.Errorf("combined: %+v", got)
 	}
-	if len(got.ExpenseByCategory) != 2 || got.ExpenseByCategory[0].Amount != "1680.75" || got.ExpenseByCategory[1].Amount != "436.15" ||
-		got.ExpenseByCategory[1].Count != 3 {
+	if len(got.ExpenseByCategory) != 2 || got.ExpenseByCategory[0].Amount != "2020.75" || got.ExpenseByCategory[0].Count != 2 ||
+		got.ExpenseByCategory[1].Amount != "436.15" || got.ExpenseByCategory[1].Count != 3 {
 		t.Errorf("by category: %+v", got.ExpenseByCategory)
+	}
+	// The per-currency report still sums every day.
+	if per := BuildIncomeExpense(rows, names); len(per) != 3 || per[2].Currency != "USD" || per[2].Expense != "70.00" || per[2].ExpenseCount != 3 {
+		t.Errorf("per currency: %+v", per)
 	}
 	if _, err := CombineIncomeExpense(rows, names, "SGD", rates); err == nil {
 		t.Error("missing rates: no error")
 	}
+	delete(rates["USD"], "2026-03-07")
+	if _, err := CombineIncomeExpense(rows, names, "THB", rates); err == nil {
+		t.Error("missing day: no error")
+	}
 	if got, err := CombineIncomeExpense(nil, names, "THB", nil); got != nil || err != nil {
 		t.Errorf("empty: %v %v", got, err)
+	}
+	if _, _, err := ParseDayRates(map[string]map[string]fx.Quote{"USD": {"2026-03-02": {Rate: "0"}}}); err == nil {
+		t.Error("zero rate accepted")
 	}
 }
 

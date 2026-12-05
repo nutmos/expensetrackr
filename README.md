@@ -22,7 +22,10 @@ categories are private to them.
   with every transaction, with manual corrections recorded. Retired balances
   can be hidden (history kept) or deleted together with their transactions.
 - **Multiple currencies**: exact amounts (no floats) in any ISO 4217 currency,
-  and cross-currency transfers at ECB rates or your own.
+  a base currency that reports combine everything into (income and expenses
+  at each day's rate), a short list of the currencies you use for the
+  pickers, and cross-currency transfers at ECB rates (a free fallback source
+  for currencies the ECB does not publish) or your own.
 - **Bulk import** of up to 500 transactions at once, safe to retry.
 - **Reports** with bar charts: income and expenses in a time range (by
   category), and assets and liabilities (by account); plus a statement of

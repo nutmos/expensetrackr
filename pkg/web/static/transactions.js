@@ -615,11 +615,13 @@
     fxTimer = setTimeout(() => fetchRate(p), immediate ? 0 : 300);
   }
   function fxDay() { return spentDateInput.value || ""; }
+  // "ECB" or "currency-api": who published a fetched rate (rate_source / source).
+  function rateSourceName(src) { return src === "currency_api" ? "currency-api" : "ECB"; }
   // Fill Received amount from a market quote and refresh both rate lines.
   function applyQuote(p, q) {
     const conv = convert($("#amount").value, currencyScale.get(p.from) ?? 2, q.rate, currencyScale.get(p.to) ?? 2);
     $("#to_amount").value = conv && !/^0*\.?0*$/.test(conv) ? conv : "";
-    setRateLine(`ECB market rate of ${q.date} (1 ${p.from} = ${q.rate} ${p.to}):`);
+    setRateLine(`${rateSourceName(q.source)} market rate of ${q.date} (1 ${p.from} = ${q.rate} ${p.to}):`);
     updateConversion();
   }
   async function fetchRate(p) {
@@ -825,7 +827,7 @@
     if (!params.uid) {
       $("#form-title").textContent = NEW_TITLE[currentType()] || "Add a transaction";
       $("#submit-btn").textContent = "Save transaction";
-      await Promise.all([loadBalancesList(), loadCategoriesList(), App.fillCurrencySelect($("#currency")), App.fillCurrencySelect($("#foreign_currency"))]);
+      await Promise.all([loadBalancesList(), loadCategoriesList(), App.fillCurrencySelect($("#currency"), { mine: true }), App.fillCurrencySelect($("#foreign_currency"), { mine: true })]);
       if (my !== gen) return;
       // Opened from a balance's page: preselect that balance where it fits
       // this type (it can still be changed). Otherwise the remembered
@@ -852,7 +854,7 @@
     form.hidden = true; // until loaded
     let e;
     try {
-      const [res] = await Promise.all([fetch(`/api/transactions/${params.uid}`), loadBalancesList(), loadCategoriesList(), App.fillCurrencySelect($("#currency")), App.fillCurrencySelect($("#foreign_currency"))]);
+      const [res] = await Promise.all([fetch(`/api/transactions/${params.uid}`), loadBalancesList(), loadCategoriesList(), App.fillCurrencySelect($("#currency"), { mine: true }), App.fillCurrencySelect($("#foreign_currency"), { mine: true })]);
       const body = await res.json().catch(() => ({}));
       if (my !== gen) return;
       if (!res.ok) {
@@ -914,7 +916,7 @@
       $("#to_amount").value = e.to_amount;
       $("#fx-reset").hidden = !fxManual;
       setRateLine(fxManual ? "Rates from your amounts:"
-        : `ECB market rate of ${e.rate_date} (1 ${e.currency} = ${e.exchange_rate} ${e.to_currency}); effective rates:`);
+        : `${rateSourceName(e.rate_source)} market rate of ${e.rate_date} (1 ${e.currency} = ${e.exchange_rate} ${e.to_currency}); effective rates:`);
       // Saved transaction: show the API's conversion_rates as returned.
       renderConversion(e.conversion_rates);
     }
@@ -1231,7 +1233,9 @@
         amountTd.append(box);
       }
       amountTd.title = [
-        e.rate_source === "manual" ? "Amount received entered by hand" : `ECB rate of ${e.rate_date} via Frankfurter: 1 ${e.currency} = ${e.exchange_rate} ${e.to_currency}`,
+        e.rate_source === "manual" ? "Amount received entered by hand"
+          : e.rate_source === "currency_api" ? `Rate of ${e.rate_date} from the currency-api: 1 ${e.currency} = ${e.exchange_rate} ${e.to_currency}`
+          : `ECB rate of ${e.rate_date} via Frankfurter: 1 ${e.currency} = ${e.exchange_rate} ${e.to_currency}`,
         ...lines.map((l) => l.full),
       ].join("\n");
     }

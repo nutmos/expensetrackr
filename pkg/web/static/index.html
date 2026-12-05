@@ -270,7 +270,7 @@
           <input id="note" name="note" type="text" maxlength="1000" placeholder="Lunch with team">
           <small class="err" data-for="note"></small>
         </label>
-        <p class="muted small" id="auto-adjust-note">Saving updates the selected balance(s) automatically: an expense lowers an account’s balance or raises a card’s debt, income raises a balance, a transfer moves the amount from source to destination, an asset purchase pays like an expense and raises the asset’s value, an asset sale lowers the asset’s value by the principal and credits the account with the principal plus the gain (or minus the loss), a debt repayment lowers the account’s balance by the principal plus any interest and fees, and the card’s or loan’s debt by the principal. The currency must match the (source) balance’s currency; a transfer between balances in different currencies credits the received amount, converted at the ECB reference rate from <a href="https://frankfurter.dev" target="_blank" rel="noopener">Frankfurter</a> unless you type it yourself. Editing a balance adjustment or beginning balance moves its balance by the difference.</p>
+        <p class="muted small" id="auto-adjust-note">Saving updates the selected balance(s) automatically: an expense lowers an account’s balance or raises a card’s debt, income raises a balance, a transfer moves the amount from source to destination, an asset purchase pays like an expense and raises the asset’s value, an asset sale lowers the asset’s value by the principal and credits the account with the principal plus the gain (or minus the loss), a debt repayment lowers the account’s balance by the principal plus any interest and fees, and the card’s or loan’s debt by the principal. The currency must match the (source) balance’s currency; a transfer between balances in different currencies credits the received amount, converted at the ECB reference rate from <a href="https://frankfurter.dev" target="_blank" rel="noopener">Frankfurter</a> (or, for currencies the ECB does not publish, the <a href="https://github.com/fawazahmed0/exchange-api" target="_blank" rel="noopener">currency-api</a>) unless you type it yourself. Editing a balance adjustment or beginning balance moves its balance by the difference.</p>
         <div class="conflict" id="conflict" role="alert" hidden>
           <p class="conflict-msg"></p>
           <button type="button" class="conflict-reload">Reload latest transaction</button>
@@ -458,7 +458,7 @@
             <input id="c-budget" name="budget" type="text" inputmode="decimal" autocomplete="off" placeholder="8000.00" aria-label="Monthly budget">
             <select id="c-budget-currency" name="budget_currency" aria-label="Budget currency"><option value="">Currency…</option></select>
           </div>
-          <small class="muted">How much you plan to spend in this category each calendar month. Leave it empty for no budget. Expenses in other currencies count at the ECB exchange rate. See <a href="/reports/budgets">Reports → Budgets</a>.</small>
+          <small class="muted">How much you plan to spend in this category each calendar month. Leave it empty for no budget. Expenses in other currencies count at the exchange rate of the day they were spent. See <a href="/reports/budgets">Reports → Budgets</a>.</small>
           <small class="err" data-for="budget"></small>
           <small class="err" data-for="budget_currency"></small>
         </div>
@@ -482,6 +482,12 @@
           <small class="muted">The currency you think in, used for totals and conversions.</small>
           <small class="err" data-for="base_currency"></small>
         </label>
+        <label>Currencies you use
+          <select id="s-add-currency"><option value="">Add a currency…</option></select>
+          <small class="muted">Currency pickers offer only these and your base currency. Leave the list empty to offer every currency.</small>
+          <small class="err" data-for="currencies"></small>
+        </label>
+        <ul id="s-currencies" class="currency-chips" aria-label="Currencies you use"></ul>
         <div class="actions">
           <button type="submit" id="s-submit-btn">Save settings</button>
           <span id="s-form-status" role="status"></span>

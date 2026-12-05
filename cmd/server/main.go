@@ -57,6 +57,7 @@ func main() {
 	addr := flag.String("addr", helper.EnvOr("EXPENSE_ADDR", "127.0.0.1:8080"), "listen address (env EXPENSE_ADDR); use :8080 to listen on all interfaces")
 	dbURL := flag.String("database-url", helper.EnvOr("EXPENSE_DATABASE_URL", ""), "Postgres connection URL, e.g. postgres://user:pass@host:5432/db?sslmode=disable (env EXPENSE_DATABASE_URL; required)")
 	fxURL := flag.String("fx-url", helper.EnvOr("EXPENSE_FX_URL", fx.DefaultBaseURL), "Frankfurter exchange-rate API base URL (env EXPENSE_FX_URL)")
+	fxFallbackURL := flag.String("fx-fallback-url", helper.EnvOr("EXPENSE_FX_FALLBACK_URL", fx.DefaultFallbackURL), "currency-api base URL, asked for currencies Frankfurter (ECB) has no rate for (env EXPENSE_FX_FALLBACK_URL; empty = off)")
 	trusted := flag.String("trusted-proxies", helper.EnvOr("EXPENSE_TRUSTED_PROXIES", ""), "comma-separated IPs/CIDR ranges of reverse proxies whose X-Real-IP/X-Forwarded-For and X-Forwarded-Proto headers are trusted, e.g. the Docker network Caddy runs on (env EXPENSE_TRUSTED_PROXIES; empty = none)")
 	flag.Parse()
 
@@ -74,7 +75,7 @@ func main() {
 	}
 	defer st.Close()
 
-	srv := newHTTPServer(*addr, (&api.Server{Store: st, Static: web.Static(), FX: &fx.Client{BaseURL: *fxURL, Cache: st}, TrustedProxies: proxies}).Router())
+	srv := newHTTPServer(*addr, (&api.Server{Store: st, Static: web.Static(), FX: &fx.Client{BaseURL: *fxURL, FallbackURL: *fxFallbackURL, Cache: st}, TrustedProxies: proxies}).Router())
 
 	go func() {
 		log.Printf("expense-service listening on http://%s", *addr)

@@ -514,6 +514,7 @@ versioning lives in `pkg/store/migrate.go`.
 | 11      | split transactions: adds `transactions.splits jsonb` (an array of at least 2 splits, or `NULL`), `transactions_split_rules_check` (expense or income only, and no `category_uid` of its own) and the partial GIN index `transactions_splits_idx` (category lookups by containment) |
 | 12      | asset sale with a principal of 0: `transactions_amount_minor_check` also accepts `amount_minor = 0` on an `asset_sale` with a gain (`gain_loss_minor > 0`, not `NULL`) |
 | 13      | close the account with the last repayment: adds `transactions.close_account boolean NOT NULL DEFAULT false` and `transactions_close_account_check` (repay_debt only) |
+| 14      | a second exchange-rate source: adds `fx_rates.source text NOT NULL DEFAULT 'frankfurter'` with `fx_rates_source_check` (`frankfurter` or `currency_api`), and widens `transactions_rate_source_check` to accept `currency_api` |
 
 **Coming from SQLite?** Earlier versions stored everything in
 `data/expenses.db`. That data is **not migrated**: the Postgres version starts

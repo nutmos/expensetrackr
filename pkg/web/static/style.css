@@ -454,3 +454,8 @@ input[type="date"], input[type="time"] { min-width: 0; max-width: 100%; }
   /* No calendar icon on iOS, so the formatted label can use the full width. */
   .picker-field .picker-text { right: 10px; }
 }
+/* Settings: "Currencies you use" (preferences.currencies) as removable chips. */
+.currency-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; }
+.currency-chips li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); font-size: 0.9rem; }
+.currency-chips button.chip-remove { padding: 0 7px; border: 0; background: transparent; color: var(--muted); font-size: 1rem; line-height: 1.4; border-radius: 999px; }
+.currency-chips button.chip-remove:hover { background: #fef2f2; color: var(--err); }
