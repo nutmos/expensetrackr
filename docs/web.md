@@ -22,7 +22,7 @@ path, and `router.js` shows the view for `location.pathname`:
 | `/balances`, `/balances/new`, `/balances/<uid>/edit` | Balances list / add / edit. `/balances?hidden=1` also lists hidden balances (the **Show hidden** box) |
 | `/balances/<uid>`, `/balances/<uid>?from=…&to=…` | One balance's transactions (opened by clicking its name in the list); the only filter is a date range, defaulting like the transactions list |
 | `/categories`, `/categories/new`, `/categories/<uid>/edit` | Categories list / add / edit |
-| `/reports`, `/reports/income-expense?from=…&to=…`, `/reports/assets-liabilities`, `/reports/balance-transactions?balance=…&from=…&to=…`, `/reports/budgets?month=…` | Reports with bar charts (see [docs/reports.md](reports.md)); `/reports` opens Income & expenses |
+| `/reports`, `/reports/income-expense?from=…&to=…`, `/reports/assets-liabilities`, `/reports/balance-transactions?balance=…&from=…&to=…`, `/reports/balance-movement?balance=…&from=…&to=…&interval=…`, `/reports/budgets?month=…` | Reports with bar and line charts (see [docs/reports.md](reports.md)); `/reports` opens Income & expenses |
 | `/swagger/`                  | API documentation (Swagger UI; opens in a new tab from the header) |
 
 **Default date range (issue #183).** The transactions list and a balance's

@@ -58,4 +58,23 @@ test.describe("reports", () => {
     await expect(body).toContainText("42.00");
     await expect(page.locator("#rb-export")).toBeEnabled();
   });
+
+  test("balance movement draws a line of the balance over time", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const food = await api.createCategory({ name: "Food" });
+    await api.createTransaction({
+      type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "8.00", currency: "USD",
+      spent_at: new Date().toISOString(),
+    });
+
+    await page.goto(`/reports/balance-movement?balance=${wallet.uid}&interval=day`);
+    await page.getByRole("button", { name: "This month" }).click();
+    const body = page.locator("#report-body");
+    await expect(body.locator(".line-chart svg path.lc-line")).toBeVisible();
+    await expect(body).toContainText("Closing balance");
+    await expect(body).toContainText("42.00");
+    await expect(page).toHaveURL(/interval=day/);
+    await body.getByText("Show as a table").click();
+    await expect(body.locator("table")).toContainText("8.00");
+  });
 });

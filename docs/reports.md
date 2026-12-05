@@ -15,6 +15,7 @@ each. The income & expense and assets & liabilities reports also have a
 | Income & expenses | `/reports/income-expense?from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/income-expense?from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>][&currency=<code>]` |
 | Assets & liabilities | `/reports/assets-liabilities` | `GET /api/reports/assets-liabilities[?currency=<code>]` |
 | Balance transactions | `/reports/balance-transactions?balance=<uid>&from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/balance-transactions?balance_uid=<uid>&from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>]` |
+| Balance movement | `/reports/balance-movement?balance=<uid>&from=YYYY-MM-DD&to=YYYY-MM-DD[&interval=day\|week\|month]` | `GET /api/reports/balance-movement?balance_uid=<uid>[&from=…][&to=…][&tz=<zone>][&interval=auto\|day\|week\|month]` |
 | Budgets | `/reports/budgets?month=YYYY-MM` | `GET /api/reports/budgets[?month=YYYY-MM][&tz=<zone>]` |
 
 `GET /api/reports` lists the available reports (`id`, `name`, `description`,
@@ -189,6 +190,62 @@ PDF". The print stylesheet keeps only the statement (no navigation or
 filters) and the suggested file name is "<balance> transactions <from> to
 <to>". The PDF is made by the browser, so names and notes in any script
 (Thai included) print correctly without fonts on the server.
+
+## Balance movement
+
+Issue #246. How one balance moved over time, drawn as a **line graph**: the
+balance (asset) or debt (liability) at the **end** of every day, week or month
+of the range, in the balance's currency. Hidden balances can be reported on.
+
+- `balance_uid` (required): as for balance transactions (400 when missing or
+  not a UUID, 404 when it is not one of yours).
+- `from` / `to` (optional): inclusive bounds like the other reports. Without
+  `from` the range starts on the day of the balance's first transaction (its
+  beginning balance); without `to` it ends at the end of today.
+- `tz` (optional): the zone days, weeks and months are counted in (default
+  UTC, or the offset of an RFC 3339 `from` / `to` when `tz` is not set). The
+  web page sends the device's zone.
+- `interval` (optional): `day`, `week` (Monday to Sunday), `month`, or `auto`
+  (the default): days up to 62 days, weeks up to two years, months beyond.
+  The first and last periods are cut to the range (a range from a Wednesday
+  starts with a five-day week). A range of more than 1000 periods is **400**
+  (`fields.interval`).
+
+Each point has `date` and `end_date` (the period's first and last day),
+`amount` (the balance or debt at the end of it), `money_in`, `money_out` and
+`count` (transactions in it). The report also has the resolved `interval`,
+`from` / `to` (the range as used, RFC 3339 in `tz`), `opening_amount`,
+`closing_amount`, the totals `money_in`, `money_out`, `net`, `count`, the
+`low` and `high` end-of-period amounts with their `date`, and the `balance`
+(as in balance transactions). Amounts are worked back from the current
+amount like the statement, so later transactions don't skew them.
+
+```bash
+curl -s -b jar 'http://127.0.0.1:8080/api/reports/balance-movement?balance_uid=<uid>&from=2026-11-01&to=2026-11-08&tz=Asia/Bangkok&interval=week'
+```
+
+```json
+{
+  "report": "balance-movement", "interval": "week",
+  "from": "2026-11-01T00:00:00+07:00", "to": "2026-11-08T23:59:59+07:00",
+  "opening_amount": "9950.00", "closing_amount": "10250.00",
+  "money_in": "1000.00", "money_out": "700.00", "net": "300.00", "count": 3,
+  "low": { "amount": "9950.00", "date": "2026-11-01" },
+  "high": { "amount": "10250.00", "date": "2026-11-08" },
+  "points": [
+    { "date": "2026-11-01", "end_date": "2026-11-01", "amount": "9950.00", "money_in": "0.00", "money_out": "0.00", "count": 0 },
+    { "date": "2026-11-02", "end_date": "2026-11-08", "amount": "10250.00", "money_in": "1000.00", "money_out": "700.00", "count": 3 }
+  ],
+  "balance": { "uid": "…", "name": "Cash", "type": "payment_account", "kind": "asset", "currency": "THB", "hidden": false, "amount": "10140.00" }
+}
+```
+
+On the web page, pick the balance, the range (same buttons as income &
+expenses) and **Every** (Auto, Day, Week, Month); all are kept in the URL.
+The summary shows the opening and closing amounts, the change, the lowest and
+highest amounts and the transaction count, above the line graph (a debt is
+drawn in amber). Hovering over (or tapping) the graph shows the period, its
+amount and its money in / out; **Show as a table** lists every point.
 
 ## Budgets
 

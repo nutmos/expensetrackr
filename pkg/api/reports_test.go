@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -20,7 +21,7 @@ func mustTx(t *testing.T, h http.Handler, body string) {
 func TestReportCatalog(t *testing.T) {
 	h := newTestServer(t)
 	rec, body := do(t, h, "GET", "/api/reports", "")
-	if rec.Code != 200 || body["count"].(float64) != 4 {
+	if rec.Code != 200 || body["count"].(float64) != 5 {
 		t.Fatalf("catalog: %d %v", rec.Code, body)
 	}
 	first := body["reports"].([]any)[0].(map[string]any)
@@ -331,5 +332,97 @@ func TestBalanceTransactionsReportPerUser(t *testing.T) {
 	}
 	if rec, b := do(t, alice, "GET", "/api/reports/balance-transactions?balance_uid="+cash, ""); rec.Code != 200 || b["count"].(float64) != 2 { // + its beginning balance
 		t.Errorf("alice: %d %v", rec.Code, b)
+	}
+}
+
+func TestBalanceMovementReport(t *testing.T) {
+	h := newTestServer(t)
+	cash := seedPayable(t, h, "Cash", "THB") // balance 10000
+	card := seedCard(t, h, "Card", "THB")    // debt 0
+
+	mustTx(t, h, `{"type":"expense","amount":"50","currency":"THB","balance_uid":"`+cash+`","spent_at":"2026-10-31T23:59:59+07:00"}`) // before
+	mustTx(t, h, `{"type":"income","amount":"1000","currency":"THB","balance_uid":"`+cash+`","spent_at":"2026-11-01T09:00:00+07:00"}`)
+	mustTx(t, h, `{"type":"expense","amount":"200","currency":"THB","balance_uid":"`+cash+`","spent_at":"2026-11-02T00:30:00+07:00"}`)
+	mustTx(t, h, `{"type":"transfer","amount":"500","to_amount":"500","currency":"THB","balance_uid":"`+cash+`","to_balance_uid":"`+card+`","spent_at":"2026-11-03T12:00:00+07:00"}`)
+	mustTx(t, h, `{"type":"expense","amount":"300","currency":"THB","balance_uid":"`+card+`","spent_at":"2026-11-04T12:00:00+07:00"}`)
+	mustTx(t, h, `{"type":"expense","amount":"700","currency":"THB","balance_uid":"`+card+`","spent_at":"2026-11-10T12:00:00+07:00"}`)
+	mustTx(t, h, `{"type":"expense","amount":"100","currency":"THB","balance_uid":"`+cash+`","spent_at":"2026-12-01T09:00:00+07:00"}`) // after
+
+	q := url.Values{"balance_uid": {cash}, "from": {"2026-11-01"}, "to": {"2026-11-04"}, "tz": {"Asia/Bangkok"}}
+	rec, body := do(t, h, "GET", "/api/reports/balance-movement?"+q.Encode(), "")
+	if rec.Code != 200 {
+		t.Fatalf("report: %d %v", rec.Code, body)
+	}
+	if body["report"] != "balance-movement" || body["interval"] != "day" || body["from"] != "2026-11-01T00:00:00+07:00" ||
+		body["to"] != "2026-11-04T23:59:59+07:00" || body["opening_amount"] != "9950.00" || body["closing_amount"] != "10250.00" ||
+		body["money_in"] != "1000.00" || body["money_out"] != "700.00" || body["net"] != "300.00" || body["count"].(float64) != 3 {
+		t.Errorf("header: %v", body)
+	}
+	if lo, hi := body["low"].(map[string]any), body["high"].(map[string]any); lo["amount"] != "10250.00" || lo["date"] != "2026-11-03" ||
+		hi["amount"] != "10950.00" || hi["date"] != "2026-11-01" {
+		t.Errorf("low/high: %v %v", lo, hi)
+	}
+	type pt struct{ date, end, amount, in, out string }
+	str := func(v any) string { s, _ := v.(string); return s }
+	points := func(body map[string]any) []pt {
+		var out []pt
+		for _, p := range body["points"].([]any) {
+			m := p.(map[string]any)
+			out = append(out, pt{str(m["date"]), str(m["end_date"]), str(m["amount"]), str(m["money_in"]), str(m["money_out"])})
+		}
+		return out
+	}
+	want := []pt{
+		{"2026-11-01", "2026-11-01", "10950.00", "1000.00", "0.00"},
+		{"2026-11-02", "2026-11-02", "10750.00", "0.00", "200.00"}, // 00:30 in Bangkok, still 1 Nov in UTC
+		{"2026-11-03", "2026-11-03", "10250.00", "0.00", "500.00"},
+		{"2026-11-04", "2026-11-04", "10250.00", "0.00", "0.00"},
+	}
+	if got := points(body); !slices.Equal(got, want) {
+		t.Errorf("points:\n got %v\nwant %v", got, want)
+	}
+
+	// Weeks (Monday to Sunday) of the card's debt over November: 1 Nov
+	// 2026 is a Sunday, so the first week is one day long.
+	q = url.Values{"balance_uid": {card}, "from": {"2026-11-01"}, "to": {"2026-11-30"}, "tz": {"Asia/Bangkok"}, "interval": {"week"}}
+	_, body = do(t, h, "GET", "/api/reports/balance-movement?"+q.Encode(), "")
+	wantCard := []pt{
+		{"2026-11-01", "2026-11-01", "0.00", "0.00", "0.00"},
+		{"2026-11-02", "2026-11-08", "-200.00", "500.00", "300.00"},
+		{"2026-11-09", "2026-11-15", "500.00", "0.00", "700.00"},
+		{"2026-11-16", "2026-11-22", "500.00", "0.00", "0.00"},
+		{"2026-11-23", "2026-11-29", "500.00", "0.00", "0.00"},
+		{"2026-11-30", "2026-11-30", "500.00", "0.00", "0.00"},
+	}
+	if got := points(body); !slices.Equal(got, wantCard) {
+		t.Errorf("card points:\n got %v\nwant %v", got, wantCard)
+	}
+	if lo, hi := body["low"].(map[string]any), body["high"].(map[string]any); lo["amount"] != "-200.00" || hi["amount"] != "500.00" ||
+		hi["date"] != "2026-11-15" || body["balance"].(map[string]any)["kind"] != "liability" {
+		t.Errorf("card low/high: %v %v", lo, hi)
+	}
+
+	// auto: a long range is by month.
+	q = url.Values{"balance_uid": {cash}, "from": {"2026-01-01"}, "to": {"2026-12-31"}}
+	if _, body = do(t, h, "GET", "/api/reports/balance-movement?"+q.Encode(), ""); body["interval"] != "week" {
+		t.Errorf("auto, one year: %v", body["interval"])
+	}
+	q.Set("from", "2024-01-01")
+	if _, body = do(t, h, "GET", "/api/reports/balance-movement?"+q.Encode(), ""); body["interval"] != "month" || len(body["points"].([]any)) != 36 {
+		t.Errorf("auto, three years: %v %d", body["interval"], len(body["points"].([]any)))
+	}
+
+	for _, bad := range []string{"", "balance_uid=nope", "balance_uid=" + cash + "&interval=year",
+		"balance_uid=" + cash + "&from=2020-01-01&to=2026-01-01&interval=day",
+		"balance_uid=" + cash + "&from=2026-11-02T00:00:00Z&to=2026-11-01T00:00:00Z"} {
+		if rec, b := do(t, h, "GET", "/api/reports/balance-movement?"+bad, ""); rec.Code != 400 || fieldsOf(b) == nil {
+			t.Errorf("%q: %d %v", bad, rec.Code, b)
+		}
+	}
+	if rec, _ := do(t, h, "GET", "/api/reports/balance-movement?balance_uid=3525dd1f-ae96-4c71-b996-06a43679cfa2", ""); rec.Code != 404 {
+		t.Errorf("unknown balance: %d", rec.Code)
+	}
+	if rec, _ := do(t, h, "GET", "/reports/balance-movement", ""); rec.Code != 200 {
+		t.Errorf("/reports/balance-movement page: %d", rec.Code)
 	}
 }
