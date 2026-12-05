@@ -16,6 +16,7 @@
     { id: "income-expense", title: "Income & expenses", enter: enterIncomeExpense },
     { id: "assets-liabilities", title: "Assets & liabilities", enter: enterAssetsLiabilities },
     { id: "balance-transactions", title: "Balance transactions", enter: enterBalanceTransactions },
+    { id: "balance-movement", title: "Balance movement", enter: enterBalanceMovement },
     { id: "budgets", title: "Budgets", enter: enterBudgets },
   ];
 
@@ -321,16 +322,16 @@
   const rbExport = $("#rb-export");
   let rbReport = null; // last loaded report, for the PDF file name
 
-  async function fillBalanceSelect(keep) {
+  async function fillBalanceSelect(sel, keep) {
     let list = [];
     try {
       const res = await fetch("/api/balances?include_hidden=true");
       const body = await res.json();
       if (res.ok) list = body.balances || [];
     } catch (_) { /* empty list */ }
-    rbSel.replaceChildren();
+    sel.replaceChildren();
     if (!list.length) {
-      rbSel.append(Object.assign(document.createElement("option"), { value: "", textContent: "No balances yet" }));
+      sel.append(Object.assign(document.createElement("option"), { value: "", textContent: "No balances yet" }));
       return;
     }
     for (const [type, heading] of Object.entries(TYPE_GROUP)) {
@@ -343,9 +344,9 @@
           value: b.uid, textContent: `${b.name} (${b.currency})${b.hidden ? " · hidden" : ""}`,
         }));
       }
-      rbSel.append(g);
+      sel.append(g);
     }
-    rbSel.value = list.some((b) => b.uid === keep) ? keep : list[0].uid;
+    sel.value = list.some((b) => b.uid === keep) ? keep : list[0].uid;
   }
 
   async function enterBalanceTransactions(query) {
@@ -354,7 +355,7 @@
     if (!from && !to && query.get("all") !== "1") ({ from, to } = presetRange("this-month"));
     $("#rb-from").value = from;
     $("#rb-to").value = to;
-    await fillBalanceSelect(query.get("balance") || "");
+    await fillBalanceSelect(rbSel, query.get("balance") || "");
     rbQuery();
     await loadBalanceTransactions();
   }
@@ -492,6 +493,297 @@
     };
     window.addEventListener("afterprint", restore);
     window.print();
+  });
+
+  // ---- Balance movement (issue #246) -------------------------------------------
+
+  // ?balance=<uid>&from=YYYY-MM-DD&to=YYYY-MM-DD (or &all=1)&interval=day|week|month,
+  // like balance transactions; no range = this month, no interval = auto.
+  // Drawn as an SVG line chart (built with the DOM, so the CSP needs no
+  // inline styles) with a crosshair and tooltip, plus a table of the points.
+
+  const rmSel = $("#rm-balance");
+  const rmInterval = $("#rm-interval");
+  const INTERVALS = ["auto", "day", "week", "month"];
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  let rmData = null; // last loaded report, redrawn on resize
+  let rmObserver = null;
+
+  async function enterBalanceMovement(query) {
+    let from = isYMD(query.get("from")) ? query.get("from") : "";
+    let to = isYMD(query.get("to")) ? query.get("to") : "";
+    if (!from && !to && query.get("all") !== "1") ({ from, to } = presetRange("this-month"));
+    $("#rm-from").value = from;
+    $("#rm-to").value = to;
+    rmInterval.value = INTERVALS.includes(query.get("interval")) ? query.get("interval") : "auto";
+    await fillBalanceSelect(rmSel, query.get("balance") || "");
+    rmQuery();
+    await loadBalanceMovement();
+  }
+
+  function rmQuery() {
+    const extra = {};
+    if (rmSel.value) extra.balance = rmSel.value;
+    if (rmInterval.value !== "auto") extra.interval = rmInterval.value;
+    setRangeQuery($("#rm-from").value, $("#rm-to").value, extra);
+  }
+
+  // "5 Nov 2026" from "2026-11-05" (no time zone shift).
+  function dayText(s, withYear = true) {
+    const [y, m, d] = s.split("-").map(Number);
+    return `${d} ${MONTHS[m - 1]}${withYear ? " " + y : ""}`;
+  }
+
+  // The label of one point: its day, week or month.
+  function periodText(p, interval) {
+    if (interval === "day" || p.date === p.end_date) return dayText(p.date);
+    if (interval === "month" && p.date.endsWith("-01")) {
+      const [y, m] = p.date.split("-").map(Number);
+      const last = new Date(y, m, 0).getDate();
+      if (Number(p.end_date.slice(8)) === last) return `${MONTHS[m - 1]} ${y}`;
+    }
+    const sameYear = p.date.slice(0, 4) === p.end_date.slice(0, 4);
+    return `${dayText(p.date, !sameYear)} – ${dayText(p.end_date)}`;
+  }
+
+  async function loadBalanceMovement() {
+    const myGen = ++gen;
+    rmData = null;
+    const uid = rmSel.value;
+    if (!uid) {
+      bodyEl.replaceChildren();
+      statusEl.textContent = "Add a balance first.";
+      return;
+    }
+    const from = $("#rm-from").value, to = $("#rm-to").value;
+    const params = new URLSearchParams({ balance_uid: uid, interval: rmInterval.value, tz: deviceTZ() });
+    App.setDateRange(params, from, to); // whole days in this device's time zone
+    await App.loadCurrencies();
+    const body = await fetchReport("/api/reports/balance-movement?" + params, myGen);
+    if (!body) return;
+
+    const b = body.balance;
+    const liability = b.kind === "liability";
+    const what = liability ? "Debt" : "Balance";
+    const points = body.points || [];
+    const head = el("div", "report-statement-head");
+    head.append(el("h3", "report-cur", `${b.name} · ${App.currencyText(b.currency)}`));
+    const first = points[0], last = points[points.length - 1];
+    const span = first ? `${dayText(first.date)} to ${dayText(last.end_date)}` : rangeText(from, to);
+    head.append(el("p", "report-range muted",
+      `${TYPE_LABEL[b.type] || b.type}${b.hidden ? " (hidden)" : ""} · Period: ${span} · ` +
+      `${points.length} ${body.interval}${points.length === 1 ? "" : "s"}`));
+    bodyEl.append(head);
+
+    const summary = el("dl", "report-summary");
+    const item = (label, value, cls) => {
+      const d = el("div", "");
+      d.append(el("dt", "muted", label), el("dd", cls || "", value));
+      summary.append(d);
+    };
+    item(`Opening ${what.toLowerCase()}`, fmtNeg(body.opening_amount));
+    item(`Closing ${what.toLowerCase()}`, fmtNeg(body.closing_amount));
+    item("Change", liability ? signed(negate(body.net)) : signed(body.net),
+      isZero(body.net) ? "" : isNeg(body.net) ? "neg-text" : "pos-text");
+    item("Lowest", `${fmtNeg(body.low.amount)} (${dayText(body.low.date)})`);
+    item("Highest", `${fmtNeg(body.high.amount)} (${dayText(body.high.date)})`);
+    item("Transactions", String(body.count));
+    bodyEl.append(summary);
+
+    const box = el("div", "line-chart");
+    bodyEl.append(box);
+    rmData = { body, box };
+    drawMovement();
+    if (rmObserver) rmObserver.disconnect();
+    if (window.ResizeObserver) {
+      let w = box.clientWidth;
+      rmObserver = new ResizeObserver(() => {
+        if (!rmData || rmData.box !== box || !box.isConnected) return;
+        if (Math.abs(box.clientWidth - w) < 4) return;
+        w = box.clientWidth;
+        drawMovement();
+      });
+      rmObserver.observe(box);
+    }
+
+    // Table view of the same points (accessible, and exact amounts).
+    const det = el("details", "movement-table");
+    det.append(el("summary", "", "Show as a table"));
+    const wrap = el("div", "table-wrap");
+    const table = el("table", "statement stack-table");
+    const thead = el("thead");
+    const hr = el("tr");
+    for (const [t, cls] of [[body.interval === "day" ? "Day" : body.interval === "week" ? "Week" : "Month", ""],
+      ["In", "num"], ["Out", "num"], ["Transactions", "num"], [what, "num"]]) {
+      hr.append(el("th", cls, t));
+    }
+    thead.append(hr);
+    const tbody = el("tbody");
+    for (const p of points) {
+      const tr = el("tr");
+      tr.append(el("td", "time", periodText(p, body.interval)));
+      tr.append(el("td", "num pos-text", isZero(p.money_in) ? "" : fmtAmount(p.money_in)));
+      tr.append(el("td", "num neg-text", isZero(p.money_out) ? "" : fmtAmount(p.money_out)));
+      tr.append(el("td", "num", p.count ? String(p.count) : ""));
+      tr.append(el("td", "num", fmtNeg(p.amount)));
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    App.labelCells(table);
+    wrap.append(table);
+    det.append(wrap);
+    bodyEl.append(det);
+  }
+
+  const negate = (s) => (isNeg(s) ? String(s).slice(1) : isZero(s) ? s : "-" + s);
+
+  // About n "nice" tick values (1, 2 or 5 × 10^k apart) covering [lo, hi].
+  function niceTicks(lo, hi, n) {
+    if (lo === hi) {
+      const pad = Math.abs(lo) / 10 || 1;
+      lo -= pad;
+      hi += pad;
+    }
+    const raw = (hi - lo) / n;
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) || 10 * mag;
+    const start = Math.floor(lo / step) * step, end = Math.ceil(hi / step) * step;
+    const ticks = [];
+    for (let v = start; v <= end + step / 2; v += step) ticks.push(Math.round(v / step) * step);
+    return { ticks, min: start, max: end, step };
+  }
+
+  // Compact axis labels: 1,250 · 12.5K · 3.2M.
+  function axisText(v, step) {
+    const a = Math.abs(v);
+    const fmt = (x, d) => new Intl.NumberFormat(undefined, { maximumFractionDigits: d }).format(x);
+    const sign = v < 0 ? "−" : "";
+    if (a >= 1e9) return sign + fmt(a / 1e9, step < 1e9 ? 2 : 0) + "B";
+    if (a >= 1e6) return sign + fmt(a / 1e6, step < 1e6 ? 2 : 0) + "M";
+    if (a >= 1e4) return sign + fmt(a / 1e3, step < 1e3 ? 1 : 0) + "K";
+    return sign + fmt(a, step < 1 ? 2 : 0);
+  }
+
+  function svgEl(tag, attrs, text) {
+    const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, String(v));
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function drawMovement() {
+    if (!rmData) return;
+    const { body, box } = rmData;
+    const points = body.points || [];
+    box.replaceChildren();
+    const liability = body.balance.kind === "liability";
+    const what = liability ? "Debt" : "Balance";
+    const W = Math.max(280, box.clientWidth || 640), H = W < 500 ? 220 : 280;
+    const M = { top: 12, right: 16, bottom: 28, left: 58 };
+    const iw = W - M.left - M.right, ih = H - M.top - M.bottom;
+    const vals = points.map((p) => Number(p.amount) || 0);
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    if (lo > 0 && lo > hi * 0.5) { /* keep the line readable: don't force 0 in */ } else { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+    const yt = niceTicks(lo, hi, W < 500 ? 4 : 5);
+    const x = (i) => M.left + (points.length === 1 ? iw / 2 : (i / (points.length - 1)) * iw);
+    const y = (v) => M.top + ih - ((v - yt.min) / (yt.max - yt.min || 1)) * ih;
+
+    const svg = svgEl("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img",
+      "aria-label": `${what} of ${body.balance.name} from ${points.length ? points[0].date : ""} to ${points.length ? points[points.length - 1].end_date : ""}: ` +
+        `${body.opening_amount} to ${body.closing_amount} ${body.balance.currency}` });
+
+    // Grid and y axis.
+    for (const v of yt.ticks) {
+      svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: y(v), y2: y(v), class: v === 0 ? "lc-zero" : "lc-grid" }));
+      svg.append(svgEl("text", { x: M.left - 8, y: y(v), class: "lc-axis", "text-anchor": "end", "dominant-baseline": "middle" }, axisText(v, yt.step)));
+    }
+    // X labels: up to ~W/90 of them, evenly spread, never overlapping.
+    const maxLabels = Math.max(2, Math.floor(iw / 72));
+    const every = Math.max(1, Math.ceil(points.length / maxLabels));
+    const label = (p) => body.interval === "month" ? `${MONTHS[Number(p.date.slice(5, 7)) - 1]} ${p.date.slice(2, 4)}` : dayText(p.date, false);
+    for (let i = 0; i < points.length; i += every) {
+      const anchor = points.length === 1 ? "middle" : x(i) < M.left + 24 ? "start" : x(i) > W - M.right - 24 ? "end" : "middle";
+      svg.append(svgEl("text", { x: x(i), y: H - 8, class: "lc-axis", "text-anchor": anchor }, label(points[i])));
+    }
+
+    if (points.length) {
+      const coords = points.map((p, i) => [x(i), y(vals[i])]);
+      const line = coords.map(([px, py], i) => `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`).join("");
+      const base = y(Math.max(yt.min, Math.min(0, yt.max)));
+      if (points.length > 1) {
+        svg.append(svgEl("path", { d: `${line}L${coords[coords.length - 1][0].toFixed(1)},${base.toFixed(1)}L${coords[0][0].toFixed(1)},${base.toFixed(1)}Z`, class: "lc-area" + (liability ? " lc-debt" : "") }));
+      }
+      svg.append(svgEl("path", { d: line, class: "lc-line" + (liability ? " lc-debt" : "") }));
+      if (points.length === 1 || iw / (points.length - 1) >= 14) { // markers only when they don't crowd
+        for (const [px, py] of coords) svg.append(svgEl("circle", { cx: px, cy: py, r: 3, class: "lc-dot" + (liability ? " lc-debt" : "") }));
+      }
+    }
+
+    // Hover / touch: a crosshair on the nearest point and a tooltip.
+    const cross = svgEl("line", { y1: M.top, y2: M.top + ih, class: "lc-cross", visibility: "hidden" });
+    const focus = svgEl("circle", { r: 5, class: "lc-focus" + (liability ? " lc-debt" : ""), visibility: "hidden" });
+    const hit = svgEl("rect", { x: M.left - 6, y: M.top, width: iw + 12, height: ih, class: "lc-hit" });
+    svg.append(cross, focus, hit);
+    const tip = el("div", "lc-tip");
+    tip.hidden = true;
+    box.append(svg, tip);
+
+    const show = (ev) => {
+      if (!points.length) return;
+      const r = svg.getBoundingClientRect();
+      const px = ((ev.clientX - r.left) / r.width) * W;
+      const i = points.length === 1 ? 0 : Math.max(0, Math.min(points.length - 1, Math.round(((px - M.left) / iw) * (points.length - 1))));
+      const p = points[i], cx = x(i), cy = y(vals[i]);
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx);
+      cross.setAttribute("visibility", "visible");
+      focus.setAttribute("cx", cx); focus.setAttribute("cy", cy);
+      focus.setAttribute("visibility", "visible");
+      tip.replaceChildren();
+      tip.append(el("div", "lc-tip-when", periodText(p, body.interval)));
+      tip.append(el("div", "lc-tip-amt", `${what} ${fmtNeg(p.amount)} ${body.balance.currency}`));
+      const moves = [];
+      if (!isZero(p.money_in)) moves.push(`In ${fmtAmount(p.money_in)}`);
+      if (!isZero(p.money_out)) moves.push(`Out ${fmtAmount(p.money_out)}`);
+      moves.push(`${p.count} transaction${p.count === 1 ? "" : "s"}`);
+      tip.append(el("div", "muted", moves.join(" · ")));
+      tip.hidden = false;
+      const tw = tip.offsetWidth, scale = r.width / W;
+      let left = cx * scale + 12;
+      if (left + tw > r.width) left = cx * scale - tw - 12;
+      tip.style.left = Math.max(0, left) + "px";
+      tip.style.top = Math.max(0, cy * scale - tip.offsetHeight - 8) + "px";
+    };
+    const hide = () => {
+      tip.hidden = true;
+      cross.setAttribute("visibility", "hidden");
+      focus.setAttribute("visibility", "hidden");
+    };
+    hit.addEventListener("pointermove", show);
+    hit.addEventListener("pointerdown", show);
+    hit.addEventListener("pointerleave", hide);
+  }
+
+  $("#rm-filter-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const from = $("#rm-from").value, to = $("#rm-to").value;
+    if (from && to && from > to) {
+      statusEl.textContent = "“To” must not be earlier than “From”.";
+      return;
+    }
+    rmQuery();
+    loadBalanceMovement();
+  });
+  rmSel.addEventListener("change", () => { rmQuery(); loadBalanceMovement(); });
+  rmInterval.addEventListener("change", () => { rmQuery(); loadBalanceMovement(); });
+
+  document.querySelectorAll("#rm-filter-form [data-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const { from, to } = presetRange(btn.dataset.preset);
+      $("#rm-from").value = from;
+      $("#rm-to").value = to;
+      rmQuery();
+      loadBalanceMovement();
+    });
   });
 
   // ---- Budgets (issue #250) ----------------------------------------------------

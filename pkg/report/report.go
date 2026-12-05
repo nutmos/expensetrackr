@@ -28,6 +28,7 @@ const (
 	AssetsLiabilitiesID   = "assets-liabilities"
 	BalanceTransactionsID = "balance-transactions"
 	BudgetsID             = "budgets"
+	BalanceMovementID     = "balance-movement"
 )
 
 // Info describes one available report (GET /api/reports).
@@ -57,6 +58,12 @@ var Catalog = []Info{
 		Name:        "Balance transactions",
 		Description: "Every transaction of one balance in a time range, with money in and out and the running amount (a statement).",
 		Path:        "/api/reports/" + BalanceTransactionsID,
+	},
+	{
+		ID:          BalanceMovementID,
+		Name:        "Balance movement",
+		Description: "How one balance (or debt) moved over a time range, at the end of every day, week or month, for a line graph.",
+		Path:        "/api/reports/" + BalanceMovementID,
 	},
 	{
 		ID:          BudgetsID,
