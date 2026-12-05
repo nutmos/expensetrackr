@@ -80,7 +80,7 @@ info:
     | `transfer` | any balance | **required**, any balance ≠ source | source −amount, destination +amount (debt moves the other way) |
     | `asset_purchase` | `payment_account` or `credit_card` | **required**, an `other_asset` ≠ source | source like an expense (balance −amount / card debt +amount), destination asset balance +amount |
     | `return_on_investment` | `payment_account` or `credit_card` | **required**, the `other_asset` it came from ≠ source | like income (balance +amount / card debt −amount, may go negative); the linked asset is **not** changed (dividend / interest) |
-    | `asset_sale` | `payment_account` or `credit_card` (receives the proceeds) | **required**, the `other_asset` sold ≠ source | account balance +(amount + `gain_loss`) / card debt −(amount + `gain_loss`); asset balance −amount (the principal); same currency only. Category only for the gain (income category) or loss (expense category), optional. `entire_asset_sale: true` hides the asset when saved |
+    | `asset_sale` | `payment_account` or `credit_card` (receives the proceeds) | **required**, the `other_asset` sold ≠ source | account balance +(amount + `gain_loss`) / card debt −(amount + `gain_loss`); asset balance −amount (the principal, may be `0` with a gain: everything received is profit); same currency only. Category only for the gain (income category) or loss (expense category), optional. `entire_asset_sale: true` hides the asset when saved |
     | `repay_debt` | `payment_account` | **required**, a `credit_card` or `other_liability` | account balance −(amount + `interest_amount` + `fee_amount`), destination debt −amount (the principal; may go negative = in credit); same currency only. Category only for the interest/fees (optional, expense category). `close_account: true` hides the repaid card or loan when saved |
     | `balance_adjustment` | the edited balance (any type) | — | server-created; its change is already in the balance. Editing or deleting it moves the balance: `increase` = balance / debt +amount, `decrease` = −amount |
     | `beginning_balance` | its balance (any type; fixed) | — | server-created with the balance, one per balance: the amount it started with (`decrease` = below zero; may be `0`). Editing it moves the balance by the difference; it cannot be deleted |
@@ -1966,12 +1966,12 @@ components:
         uid: { $ref: '#/components/schemas/Uid' }
         amount:
           type: string
-          description: Positive decimal string in the currency's scale. For a transfer this is the amount leaving the source balance (source currency).
+          description: Positive decimal string in the currency's scale. For a transfer this is the amount leaving the source balance (source currency). May be `0` only on a `beginning_balance` and on an `asset_sale` with a gain (principal already recovered).
           example: '120.50'
         amount_minor:
           type: integer
           format: int64
-          minimum: 1
+          minimum: 0
           description: The amount in integer minor units (`120.50` THB → 12050).
           example: 12050
         currency:
@@ -2249,6 +2249,8 @@ components:
           description: |
             Positive amount (> 0) as a decimal string or number. Required, except with `splits`: then
             it may be omitted (it is the sum of the splits) and, if sent, must equal that sum (422).
+            On an `asset_sale` (the principal) it may be `0` when the asset's principal was already
+            recovered; `gain_loss` must then be a gain (> 0), and the whole proceeds are profit (422 otherwise).
         currency: { $ref: '#/components/schemas/Currency' }
         type: { $ref: '#/components/schemas/TransactionWriteType' }
         balance_uid:
@@ -2324,7 +2326,8 @@ components:
             `asset_sale` only (422 otherwise): the gain (positive) or loss (negative, e.g. `"-12.50"`)
             of the sale, in `currency`; empty or 0 means neither. `amount` is the principal, taken off
             the asset; the receiving account gets `amount` + `gain_loss`, so a loss may not exceed
-            `amount` (422). PUT is a full replace: omitting it clears it.
+            `amount` (422). With an `amount` of 0 it is required and must be a gain (422). PUT is a
+            full replace: omitting it clears it.
           example: '50.00'
         entire_asset_sale:
           type: boolean

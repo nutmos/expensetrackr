@@ -88,10 +88,10 @@ func TestCloseAccountInvariants(t *testing.T) {
 	f.want(f.pay, "1000.00", 1)
 }
 
-// TestMigrateV11ToV12: a v11 database gains close_account (false on existing
+// TestMigrateV12ToV13: a v12 database gains close_account (false on existing
 // rows, allowed only on a repay_debt) and ends up with the same schema as a
 // fresh one.
-func TestMigrateV11ToV12(t *testing.T) {
+func TestMigrateV12ToV13(t *testing.T) {
 	url := testURL(t)
 	buildV1(t, url)
 	db := rawDB(t, url)
@@ -100,7 +100,7 @@ func TestMigrateV11ToV12(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[1:11] {
+	for _, m := range migrations[1:12] {
 		if err := m(ctx, tx); err != nil {
 			t.Fatal(err)
 		}
@@ -108,7 +108,7 @@ func TestMigrateV11ToV12(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO schema_migrations (version) VALUES (2), (3), (4), (5), (6), (7), (8), (9), (10), (11)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO schema_migrations (version) VALUES (2), (3), (4), (5), (6), (7), (8), (9), (10), (11), (12)`); err != nil {
 		t.Fatal(err)
 	}
 	const owner = "00000000-0000-4000-8000-000000000001"
@@ -126,7 +126,7 @@ func TestMigrateV11ToV12(t *testing.T) {
 
 	st, err := Open(url)
 	if err != nil {
-		t.Fatalf("open v11: %v", err)
+		t.Fatalf("open v12: %v", err)
 	}
 	defer st.Close()
 	if v := schemaVersion(t, url); v != SchemaVersion {

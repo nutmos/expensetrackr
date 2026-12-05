@@ -157,6 +157,12 @@ bought for 500.00 THB sold for 465.00 THB (a loss of 35.00):
 - `amount` is the **principal**: the asset's balance goes down by it (what
   the sold part was worth in the books). The receiving account gets the
   proceeds, `amount + gain_loss` (465.00 above).
+- `amount` may be **0** when the asset's principal was already recovered
+  (e.g. earlier partial sales returned all of it, so the asset's balance is
+  0 while it still pays income). The asset's balance does not move and the
+  whole proceeds are profit: `gain_loss` is then required and must be a gain
+  (> 0; 422 otherwise), e.g. `{"amount": "0", "gain_loss": "120"}` puts
+  120.00 into the account and counts 120.00 as income.
 - `gain_loss` is optional, a signed decimal in the transaction currency with
   at most its minor digits: positive for a **gain**, negative for a **loss**;
   empty or 0 means neither (stored as `null`). A loss may not be larger than
@@ -506,7 +512,8 @@ versioning lives in `pkg/store/migrate.go`.
 | 9       | transaction type `beginning_balance`: widens `transactions_type_check`, lets `transactions_amount_minor_check` accept 0 on it, replaces the baseline direction check with `transactions_direction_check`, adds `transactions_beginning_balance_check` (no destination, category or import ref) and the unique index `transactions_beginning_balance_uq` (one per balance), and records one for every existing balance: its current amount minus what its transactions did, dated at its earliest transaction (or its creation) |
 | 10      | encryption at rest (since removed): adds the table `encryption_state` and lets `user_categories_categories_check` accept a jsonb string. Kept so databases already at v10 open; the table stays empty, and startup refuses a database where it has a row (data encrypted by the removed feature) |
 | 11      | split transactions: adds `transactions.splits jsonb` (an array of at least 2 splits, or `NULL`), `transactions_split_rules_check` (expense or income only, and no `category_uid` of its own) and the partial GIN index `transactions_splits_idx` (category lookups by containment) |
-| 12      | close the account with the last repayment: adds `transactions.close_account boolean NOT NULL DEFAULT false` and `transactions_close_account_check` (repay_debt only) |
+| 12      | asset sale with a principal of 0: `transactions_amount_minor_check` also accepts `amount_minor = 0` on an `asset_sale` with a gain (`gain_loss_minor > 0`, not `NULL`) |
+| 13      | close the account with the last repayment: adds `transactions.close_account boolean NOT NULL DEFAULT false` and `transactions_close_account_check` (repay_debt only) |
 
 **Coming from SQLite?** Earlier versions stored everything in
 `data/expenses.db`. That data is **not migrated**: the Postgres version starts

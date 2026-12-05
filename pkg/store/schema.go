@@ -75,7 +75,7 @@ package store
 //     or income as a jsonb array of {amount_minor, category_uid, note}
 //     (amount_scale, transaction currency); amount_minor is their sum and
 //     category_uid is NULL. NULL when the transaction is not split.
-//   - close_account (added in v12, migrate_v12.go): a repay_debt was the
+//   - close_account (added in v13, migrate_v13.go): a repay_debt was the
 //     last repayment of its debt, so the repaid balance was hidden.
 //   - import_ref: optional client reference for bulk-import idempotency,
 //     unique per balance (docs/bulk-import.md).

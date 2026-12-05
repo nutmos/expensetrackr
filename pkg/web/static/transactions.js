@@ -231,12 +231,14 @@
   }
   // Entire asset sale: switching it on (or picking another asset while it is
   // on) fills in the principal with the asset's current balance (what is
-  // left to sell); the user can still change it afterwards.
+  // left to sell); the user can still change it afterwards. A balance of 0
+  // (the principal was already recovered) fills in 0: everything received
+  // is then a gain (issue #257).
   function principalFromAsset() {
     if (currentType() !== "asset_sale" || !$("#entire_asset_sale").checked) return;
     const b = balanceByUID($("#to_balance_uid").value);
     const v = b ? String(b.balance ?? "").trim() : "";
-    if (/^\d+(\.\d+)?$/.test(v) && /[1-9]/.test(v)) {
+    if (/^\d+(\.\d+)?$/.test(v)) {
       $("#amount").value = v;
       syncSale();
     }
