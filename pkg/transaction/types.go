@@ -102,6 +102,10 @@ type Transaction struct {
 	InterestAmountMinor *int64  `json:"interest_amount_minor"` // interest_amount in minor units
 	FeeAmount           *string `json:"fee_amount"`            // decimal string in currency
 	FeeAmountMinor      *int64  `json:"fee_amount_minor"`      // fee_amount in minor units
+	// CloseAccount (repay_debt only, false otherwise) records that this was
+	// the last repayment of the debt: saving such a transaction hides the
+	// repaid balance (to_balance_uid), like a closed account.
+	CloseAccount bool `json:"close_account"`
 	// Asset sale result (asset_sale only, null / false otherwise). amount is
 	// the principal: what the sold asset's value goes down by. gain_loss is
 	// the signed result of the sale in the transaction currency (positive =
@@ -163,6 +167,11 @@ type CreateInput struct {
 	// replace).
 	InterestAmount DecimalInput `json:"interest_amount"`
 	FeeAmount      DecimalInput `json:"fee_amount"`
+	// CloseAccount (repay_debt only) marks the last repayment of the debt:
+	// saving the transaction hides the repaid card or loan (to_balance_uid).
+	// On PUT, omitted means false; un-setting it does not show the balance
+	// again (POST /api/balances/:uid/unhide does).
+	CloseAccount bool `json:"close_account"`
 	// GainLoss (asset_sale only) is the signed gain (positive) or loss
 	// (negative) of the sale, in the transaction currency; amount is the
 	// principal. Empty or 0 means neither. The receiving account gets
@@ -236,7 +245,8 @@ const (
 	// payment_account (balance_uid, balance down) and the debt of a
 	// credit_card or other_liability (to_balance_uid) goes down by the same
 	// amount, in the same currency. Like a transfer it has no category and is
-	// not counted as an expense or income.
+	// not counted as an expense or income. With close_account the repaid
+	// balance is hidden when the transaction is saved.
 	RepayDebt Type = "repay_debt"
 	// AssetSale ("Asset Sale") sells all or part of an other_asset
 	// (to_balance_uid): its value goes down by amount (the principal). The
@@ -298,7 +308,7 @@ func (t Type) AllowsForeignAmount() bool {
 func (t Type) AllowsSplits() bool { return t == Expense || t == Income }
 
 // AllowsCharges reports whether a transaction of this type may record debt
-// charges (interest_amount / fee_amount): repay_debt only.
+// charges (interest_amount / fee_amount) and close_account: repay_debt only.
 func (t Type) AllowsCharges() bool { return t == RepayDebt }
 
 // AllowsSaleResult reports whether a transaction of this type may record a

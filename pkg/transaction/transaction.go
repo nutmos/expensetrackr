@@ -510,9 +510,14 @@ const errChargesTypes = "is only allowed when type is repay_debt"
 // validateCharges checks the optional interest_amount and fee_amount of a
 // debt repayment: plain decimals of 0 or more in the transaction currency
 // (exponent; known is false for an unknown currency, already reported).
-// Empty or 0 means none. Problems are added to fields; positive values are
-// set on exp.
+// Empty or 0 means none. close_account is allowed only on a repay_debt too.
+// Problems are added to fields; positive values are set on exp.
 func validateCharges(in CreateInput, tt Type, exponent int, known bool, fields map[string]string, exp *Transaction) {
+	if tt.AllowsCharges() {
+		exp.CloseAccount = in.CloseAccount
+	} else if in.CloseAccount {
+		fields["close_account"] = errChargesTypes
+	}
 	for _, c := range []struct {
 		field  string
 		raw    DecimalInput

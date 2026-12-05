@@ -223,6 +223,33 @@ func TestEndToEndAssetSale(t *testing.T) {
 	}
 }
 
+// TestEndToEndCloseAccount: close_account goes through create as a
+// boolean and hides the repaid loan.
+func TestEndToEndCloseAccount(t *testing.T) {
+	base, writeTok, _ := liveAPI(t)
+	wallet, _, _ := setupRecords(t, base, writeTok)
+	loan := postRecord(t, base, writeTok, "/api/balances", `{"name":"Loan","type":"other_liability","currency":"THB","debt":"300","limit":"300"}`)
+	s := &Server{Tools: Tools(&Client{BaseURL: base, Token: writeTok}, false)}
+
+	tx := mustCall(t, s, "create_transaction", map[string]any{
+		"type": "repay_debt", "amount": "300", "currency": "THB", "balance_uid": wallet, "to_balance_uid": loan,
+		"close_account": true, "spent_at": "2026-10-06T12:30:00+08:00",
+	})
+	if tx["close_account"] != true {
+		t.Fatalf("created: %v", tx)
+	}
+	// A note-only change keeps the flag.
+	if upd := mustCall(t, s, "update_transaction", map[string]any{"uid": tx["uid"], "note": "paid off"}); upd["close_account"] != true {
+		t.Fatalf("update: %v", upd)
+	}
+	all := mustCall(t, s, "list_balances", map[string]any{"include_hidden": true})
+	for _, b := range all["balances"].([]any) {
+		if m := b.(map[string]any); m["uid"] == loan && (m["hidden"] != true || m["debt"] != "0.00") {
+			t.Errorf("loan after closing repayment: %v", m)
+		}
+	}
+}
+
 // TestEndToEndSplits: a split expense goes through create (amount from the
 // splits), a note-only update keeps the splits, new splits replace them (the
 // amount follows) and an empty list with a category makes it plain again.

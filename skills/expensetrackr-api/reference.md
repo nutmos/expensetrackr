@@ -166,7 +166,7 @@ spent_at, note, created_at, updated_at, version, adjusts_balances,
 adjustment_direction, to_amount, to_amount_minor, to_currency,
 exchange_rate, rate_source, rate_date, import_ref, foreign_amount,
 foreign_amount_minor, foreign_currency, interest_amount, interest_amount_minor,
-fee_amount, fee_amount_minor, gain_loss, gain_loss_minor, entire_asset_sale,
+fee_amount, fee_amount_minor, close_account, gain_loss, gain_loss_minor, entire_asset_sale,
 splits, conversion_rates`.
 
 `splits` (expense and income only; `null` otherwise) are the parts of a split
@@ -190,7 +190,7 @@ types. It is read-only: never send it back (400 unknown field).
 **Input fields** (POST and PUT): `type, amount, currency, balance_uid,
 to_balance_uid, category_uid, spent_at, note, to_amount, to_currency, import_ref,
 foreign_amount, foreign_currency, interest_amount, fee_amount, gain_loss,
-entire_asset_sale, splits` (+ optional `version` instead of `If-Match` on PUT). `import_ref` (≤ 200 chars) is
+entire_asset_sale, close_account, splits` (+ optional `version` instead of `If-Match` on PUT). `import_ref` (≤ 200 chars) is
 unique per balance: 409 `duplicate_import_ref` on POST/PUT. On PUT, omitting it keeps it
 and `""` clears it.
 
@@ -212,7 +212,7 @@ Balance effects (automatic):
 | asset_purchase | like expense | `other_asset` +amount (same currency required) |
 | return_on_investment | like income (account +amount / card debt −amount) | linked `other_asset`: unchanged (any currency) |
 | asset_sale | like income, by the proceeds: account +(amount + gain_loss) / card debt −(amount + gain_loss) | sold `other_asset` −amount (the principal; same currency required); hidden when `entire_asset_sale` |
-| repay_debt | `payment_account` −(amount + interest_amount + fee_amount) | `credit_card` / `other_liability` debt −amount (the principal; same currency required) |
+| repay_debt | `payment_account` −(amount + interest_amount + fee_amount) | `credit_card` / `other_liability` debt −amount (the principal; same currency required); hidden when `close_account` |
 | balance_adjustment | any balance: `increase` raises an asset's balance / a liability's debt by amount, `decrease` lowers it (server-created record of a manual edit; applied only when the adjustment is edited or deleted) | – |
 | beginning_balance | its balance: like balance_adjustment from 0 (`decrease` = started below zero; amount may be 0). Server-created with each balance; applied only when edited; never deleted | – |
 
@@ -257,8 +257,8 @@ curl -sS -b "$JAR" -c "$JAR" "$BASE/api/transactions?type=expense" \
 Same body rules as POST, plus the version (SKILL.md "Edit"). Notes:
 
 - Omitted optional fields are cleared: `note`, `to_balance_uid`,
-  `interest_amount`, `fee_amount`, `gain_loss`; `entire_asset_sale` becomes
-  false (an asset it hid stays hidden). Always send `category_uid` (required
+  `interest_amount`, `fee_amount`, `gain_loss`; `entire_asset_sale` and
+  `close_account` become false (a balance they hid stays hidden). Always send `category_uid` (required
   except on transfers, repay_debt and asset_sale; on repay_debt only with
   interest/fees, on asset_sale only with a gain_loss). Omitted `type` means
   `expense`, so always send `type`.

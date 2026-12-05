@@ -99,8 +99,8 @@ The API's `PUT` is a full replace, which is easy for a model to get wrong
    agent) is not overwritten unnoticed.
 3. Copy the editable fields (`type`, `amount`, `currency`, `balance_uid`,
    `to_balance_uid`, `category_uid`, `spent_at`, `note`, `foreign_amount`,
-   `foreign_currency`, `interest_amount`, `fee_amount`, `gain_loss`,
-   `entire_asset_sale`) and apply the given changes. `splits` given replace
+   `foreign_currency`, `interest_amount`, `fee_amount`, `close_account`,
+   `gain_loss`, `entire_asset_sale`) and apply the given changes. `splits` given replace
    all current splits (the stored `amount` and `category_uid` are then left
    out unless sent, so the amount follows the splits); `splits: []` removes
    them (send `category_uid` too). Left out, the current splits are kept,
@@ -110,7 +110,7 @@ The API's `PUT` is a full replace, which is easy for a model to get wrong
 4. Clean up for the resulting type: `to_balance_uid` is dropped for types
    without a destination, `category_uid` for a transfer (and for a repay_debt
    left without interest or fees, or an asset_sale left without `gain_loss`),
-   and `foreign_amount` / `foreign_currency`, `interest_amount` / `fee_amount`
+   and `foreign_amount` / `foreign_currency`, `interest_amount` / `fee_amount` / `close_account`
    and `gain_loss` / `entire_asset_sale` for types that don't allow them, unless sent
    explicitly. A type change still needs the new type's own fields
    (e.g. `category_uid` when a transfer becomes an expense: 422 otherwise).

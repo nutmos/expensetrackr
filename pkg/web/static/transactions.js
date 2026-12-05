@@ -243,6 +243,18 @@
       syncSale();
     }
   }
+  // Closing repayment: switching it on (or picking another card or loan
+  // while it is on) fills in the principal with the remaining debt; the user
+  // can still change it afterwards.
+  function principalFromDebt() {
+    if (currentType() !== "repay_debt" || !$("#close_account").checked) return;
+    const b = balanceByUID($("#to_balance_uid").value);
+    const v = b ? String(b.debt ?? "").trim() : "";
+    if (/^\d+(\.\d+)?$/.test(v) && /[1-9]/.test(v)) {
+      $("#amount").value = v;
+      updateChargesTotal();
+    }
+  }
   // Interest / fees typed into the form (debt repayments only).
   function hasCharges() { return /[1-9]/.test($("#interest_amount").value) || /[1-9]/.test($("#fee_amount").value); }
   // "Total paid" line under the interest/fee inputs, exact via BigInt.
@@ -652,12 +664,13 @@
     $("#sale-field").hidden = t !== "asset_sale";
     $("#received-field").hidden = t !== "asset_sale";
     $("#entire-field").hidden = t !== "asset_sale";
+    $("#close-field").hidden = t !== "repay_debt";
     // An asset sale starts from the asset: "Asset sold" and the "Entire
     // asset sale" switch come before the principal they fill in. Every other
     // type keeps the destination after the currency.
     const amountField = $("#amount").closest("label"), currencyField = $("#currency").closest("label");
     if (t === "asset_sale") amountField.before($("#to-field"), $("#entire-field"));
-    else currencyField.after($("#to-field"), $("#entire-field"));
+    else currencyField.after($("#to-field"), $("#entire-field"), $("#close-field"));
     // A repayment's (optional) category belongs to its interest and fees,
     // and a sale's to its gain or loss, so it goes after them; that also
     // keeps the fields above from moving when it appears.
@@ -803,6 +816,7 @@
     $("#sale_received").value = "";
     saleFrom = "gain";
     $("#entire_asset_sale").checked = false;
+    $("#close_account").checked = false;
     setSplitting(false);
     Calc.reset(form);
     fxManual = false;
@@ -881,6 +895,7 @@
     $("#gain_loss").value = e.gain_loss || "";
     saleFrom = "gain";
     $("#entire_asset_sale").checked = !!e.entire_asset_sale;
+    $("#close_account").checked = !!e.close_account;
     applyType(e.balance_uid, e.to_balance_uid || "");
     fillCategories(currentType(), e.category_uid || "");
     if (e.splits && e.splits.length) setSplitting(true, e.splits);
@@ -927,12 +942,13 @@
       delete payload.amount;
       payload.splits = splitPayload();
     } else if (categoryShown(type) && $("#category_uid").value) payload.category_uid = $("#category_uid").value;
-    // Interest and fees of a debt repayment; omitting them on an edit clears
-    // them (PUT is a full replace).
+    // Interest, fees and the close-account flag of a debt repayment;
+    // omitting them on an edit means none / false (PUT is a full replace).
     if (type === "repay_debt") {
       const ia = $("#interest_amount").value.trim(), fa = $("#fee_amount").value.trim();
       if (ia) payload.interest_amount = ia;
       if (fa) payload.fee_amount = fa;
+      if ($("#close_account").checked) payload.close_account = true;
     }
     // Gain / loss and the entire-asset flag of an asset sale; omitted on an
     // edit means none / false (PUT is a full replace).
@@ -1238,6 +1254,13 @@
       ch.title = `Principal ${e.amount} ${e.currency}, paid on top: ${parts.join(", ")} (counted as spent)`;
       amountTd.append(ch);
     }
+    if (e.close_account) {
+      const cl = document.createElement("span");
+      cl.className = "foreign-amt";
+      cl.textContent = "account closed";
+      cl.title = "Last repayment: the card or loan was closed (hidden from balances)";
+      amountTd.append(cl);
+    }
     if (e.gain_loss || e.entire_asset_sale) {
       // Asset sale: the principal is the amount; the gain or loss changes
       // what the account received.
@@ -1422,6 +1445,8 @@
   $("#sale_received").addEventListener("input", () => { saleFrom = "received"; syncSale(); });
   $("#entire_asset_sale").addEventListener("change", principalFromAsset);
   $("#to_balance_uid").addEventListener("change", principalFromAsset);
+  $("#close_account").addEventListener("change", principalFromDebt);
+  $("#to_balance_uid").addEventListener("change", principalFromDebt);
   $("#currency").addEventListener("change", updateChargesTotal);
   $("#currency").addEventListener("change", syncSale);
   $("#amount").addEventListener("input", () => { if (fxManual) { const p = fxPair(); if (p) showManualRate(p); } else updateFx(); });

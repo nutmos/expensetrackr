@@ -180,7 +180,12 @@ to the user; it is still never rendered on the page.
   liabilities only; paid from a payment account).
 - For a debt repayment the amount is labelled **Principal**, and an optional
   **Interest and fees** pair of inputs is shown, with the total paid from the
-  account underneath. Only the principal lowers the debt.
+  account underneath. Only the principal lowers the debt. A **Close the
+  account** box ("Last repayment: close this account") comes after **Debt
+  repaid**: ticking it (or picking another card or loan while it is ticked)
+  fills in the **Principal** with the remaining debt, which can still be
+  changed; saving hides the card or loan (see [Balances](balances.md)). The
+  list shows "account closed" under the amount.
 - For an asset sale the money is received into a payment account or credit
   card only (other assets and liabilities are not offered). **Asset sold**
   and an **Entire asset sale** switch come right after it, before the amount:

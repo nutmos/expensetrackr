@@ -35,7 +35,7 @@ is always > 0.
 | `asset_sale` (receiver) | `balance_uid` (payment_account / credit_card) | `balance += amount + gain_loss` | `debt −= amount + gain_loss` (may go negative = in credit) | the proceeds of selling gold or shares paid into an account |
 | `asset_sale` (sold asset) | `to_balance_uid` (other_asset only) | `balance −= amount` (the principal only); hidden when `entire_asset_sale` | n/a (not allowed) | the asset sold loses the principal's value |
 | `repay_debt` (source) | `balance_uid` (payment_account only) | `balance −= amount + interest_amount + fee_amount` | n/a (not allowed) | paying a card bill or a loan instalment from a bank account |
-| `repay_debt` (destination) | `to_balance_uid` (credit_card / other_liability) | n/a (not allowed) | `debt −= amount` (the principal only; may go negative = in credit) | the card or loan repaid |
+| `repay_debt` (destination) | `to_balance_uid` (credit_card / other_liability) | n/a (not allowed) | `debt −= amount` (the principal only; may go negative = in credit); hidden when `close_account` | the card or loan repaid |
 | `balance_adjustment` | `balance_uid` (any type) | `increase`: `balance += amount`; `decrease`: `balance −= amount` | `increase`: `debt += amount`; `decrease`: `debt −= amount` | recorded by a manual balance edit, which already set the value; applied only when the adjustment is later edited or deleted (§2) |
 | `beginning_balance` | `balance_uid` (any type; its own balance) | like `balance_adjustment` from 0: `increase`: `balance += amount`; `decrease`: `balance −= amount` | `increase`: `debt += amount`; `decrease`: `debt −= amount` | recorded when the balance is created, which already set the value; applied only when it is later edited (§2a) |
 

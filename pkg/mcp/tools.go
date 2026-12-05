@@ -167,6 +167,7 @@ const (
 	descFee        = "Optional, repay_debt only: other fees paid together with the repayment (late fee, service charge), in currency. Paid from the account like interest_amount; the debt is not reduced by it."
 	descGainLoss   = `Optional, asset_sale only: the gain (positive, e.g. "50") or loss (negative, e.g. "-20") of the sale, in currency. amount is then the principal (what the asset goes down by); the receiving account gets amount + gain_loss, so a loss may not exceed amount, and with an amount of 0 a gain is required. Counted as income (gain) or expense (loss) in reports. Only when the user gives it.`
 	descEntireSale = "Optional, asset_sale only: true when the user sold the whole asset. Saving the transaction then hides the asset balance (it stays in the ledger and can be shown again)."
+	descCloseAcct  = "Optional, repay_debt only: true when this is the last repayment and the user is closing the card or loan. Saving the transaction then hides the repaid balance (it stays in the ledger and can be shown again)."
 	descImportRef  = "Optional idempotency key (at most 200 characters, unique per balance), e.g. a bank statement line id. Usually omit."
 	descType       = "Transaction type. expense (spending), income (money in), transfer (between the user's own balances, incl. paying a credit card), asset_purchase (buying a tracked asset), return_on_investment (dividend/interest from a tracked asset), asset_sale (selling all or part of a tracked asset, with an optional gain or loss), repay_debt (paying down a credit card or loan from a payment account)."
 )
@@ -390,6 +391,7 @@ type txFields struct {
 	// Optional interest and fees of a debt repayment.
 	InterestAmount *decimal `json:"interest_amount"`
 	FeeAmount      *decimal `json:"fee_amount"`
+	CloseAccount   *bool    `json:"close_account"`
 	// Optional result of an asset sale.
 	GainLoss        *decimal `json:"gain_loss"`
 	EntireAssetSale *bool    `json:"entire_asset_sale"`
@@ -450,6 +452,9 @@ func (f txFields) given() map[string]string {
 	if f.EntireAssetSale != nil {
 		m["entire_asset_sale"] = strconv.FormatBool(*f.EntireAssetSale)
 	}
+	if f.CloseAccount != nil {
+		m["close_account"] = strconv.FormatBool(*f.CloseAccount)
+	}
 	return m
 }
 
@@ -472,16 +477,18 @@ func txProperties() map[string]any {
 		"fee_amount":        decimalSchema(descFee),
 		"gain_loss":         decimalSchema(descGainLoss),
 		"entire_asset_sale": map[string]any{"type": "boolean", "description": descEntireSale},
+		"close_account":     map[string]any{"type": "boolean", "description": descCloseAcct},
 		"splits":            splitsSchema(descSplits),
 	}
 }
 
 // apiBody is the JSON body for a transaction write: the string fields as
-// they are, entire_asset_sale as a boolean (omitted unless "true").
+// they are, entire_asset_sale and close_account as booleans (omitted unless
+// "true").
 func apiBody(m map[string]string) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {
-		if k == "entire_asset_sale" {
+		if k == "entire_asset_sale" || k == "close_account" {
 			if b, _ := strconv.ParseBool(strings.TrimSpace(v)); b {
 				out[k] = true
 			}
@@ -547,7 +554,7 @@ func updateTransactionTool(c *Client) Tool {
 		Description: "Change some fields of a transaction; fields you leave out keep their current values. " +
 			"Balances are corrected automatically (the old effect is reversed, the new one applied). " +
 			"When the type changes, send the fields the new type needs (e.g. category_uid when changing a transfer to an expense, to_balance_uid when changing to a transfer); " +
-			"to_balance_uid is dropped automatically for types without a destination, category_uid for a transfer (and for a repay_debt left without interest or fees, or an asset_sale left without gain_loss), foreign_amount/foreign_currency, interest_amount/fee_amount and gain_loss/entire_asset_sale for types that do not allow them. " +
+			"to_balance_uid is dropped automatically for types without a destination, category_uid for a transfer (and for a repay_debt left without interest or fees, or an asset_sale left without gain_loss), foreign_amount/foreign_currency, interest_amount/fee_amount/close_account and gain_loss/entire_asset_sale for types that do not allow them. " +
 			"A balance_adjustment can be edited too (amount, adjustment_direction, balance_uid — any balance type —, spent_at, note) but stays a balance adjustment; its balance moves by the difference. " +
 			"A beginning_balance (the amount a balance started with) can be edited the same way except balance_uid; its amount may be 0 and its spent_at may not be later than the balance's other transactions. Returns the updated transaction.",
 		InputSchema: obj(props, "uid"),
@@ -633,7 +640,7 @@ func mergeSplits(cur map[string]any, changes map[string]string, given *[]splitAr
 // editable are the stored fields a PUT body carries over from the current
 // record (to_amount, to_currency and import_ref are handled separately;
 // adjustment_direction is set only on balance adjustments).
-var editable = []string{"type", "amount", "currency", "balance_uid", "to_balance_uid", "category_uid", "spent_at", "note", "foreign_amount", "foreign_currency", "interest_amount", "fee_amount", "gain_loss", "entire_asset_sale", "adjustment_direction"}
+var editable = []string{"type", "amount", "currency", "balance_uid", "to_balance_uid", "category_uid", "spent_at", "note", "foreign_amount", "foreign_currency", "interest_amount", "fee_amount", "close_account", "gain_loss", "entire_asset_sale", "adjustment_direction"}
 
 // mergeUpdate builds the PUT body: the current record's editable fields with
 // changes applied, cleaned up for the resulting type.
@@ -666,7 +673,7 @@ func mergeUpdate(cur map[string]any, changes map[string]string) (map[string]stri
 		delete(body, "to_balance_uid")
 	}
 	if typ != "repay_debt" {
-		for _, k := range []string{"interest_amount", "fee_amount"} {
+		for _, k := range []string{"interest_amount", "fee_amount", "close_account"} {
 			if _, explicit := changes[k]; !explicit {
 				delete(body, k)
 			}
@@ -684,8 +691,10 @@ func mergeUpdate(cur map[string]any, changes map[string]string) (map[string]stri
 			delete(body, k)
 		}
 	}
-	if v, ok := body["entire_asset_sale"]; ok && strings.TrimSpace(v) == "false" {
-		delete(body, "entire_asset_sale") // omitted means false
+	for _, k := range []string{"entire_asset_sale", "close_account"} {
+		if v, ok := body[k]; ok && strings.TrimSpace(v) == "false" {
+			delete(body, k) // omitted means false
+		}
 	}
 	// A repay_debt may keep its category only while it has interest or fees.
 	_, hasCharges := body["interest_amount"]

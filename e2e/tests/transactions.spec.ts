@@ -151,6 +151,33 @@ test.describe("transactions", () => {
     await expect(rowWith(table, "Pizza night")).toHaveCount(0);
   });
 
+  test("repay a debt with close account; the card is paid off and hidden", async ({ page, api }) => {
+    const { wallet } = await setup(api);
+    const card = await api.createBalance({ name: "Old card", type: "credit_card", currency: "USD", debt: "40.00", limit: "500" });
+
+    await page.goto("/transactions/new?type=repay_debt");
+    await expect(page.locator("#close-field")).toBeVisible();
+    await choose(combo(page, "balance_uid"), "Wallet", /Wallet/);
+    await choose(combo(page, "to_balance_uid"), "Old card", /Old card/);
+    // Ticking the box fills in the principal with the remaining debt.
+    await page.getByLabel("Last repayment: close this account").check();
+    await expect(page.locator("#amount")).toHaveValue("40.00");
+    await page.locator("#note").fill("Closing the old card");
+    await form(page).getByRole("button", { name: "Save transaction" }).click();
+
+    const row = rowWith(page.locator("#transaction-table"), "Closing the old card");
+    await expect(row).toContainText("Repay Debt");
+    await expect(row).toContainText("account closed");
+    const closed = (await api.getBalance(card.uid)) as { debt?: string; hidden?: boolean };
+    expect(closed.debt).toBe("0.00");
+    expect(closed.hidden).toBe(true);
+    expect((await api.getBalance(wallet.uid)).balance).toBe("60.00");
+
+    // The box is only offered for a debt repayment.
+    await page.goto("/transactions/new?type=transfer");
+    await expect(page.locator("#close-field")).toBeHidden();
+  });
+
   test("browser back and forward move between the list and the form", async ({ page, api }) => {
     await setup(api);
     await page.goto("/transactions");

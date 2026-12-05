@@ -130,6 +130,7 @@ The balances move automatically in the same DB transaction.
 | `splits` | expense / income only, optional: 2–50 parts `[{"amount":"120.50","category_uid":"…","note":"…"}, …]`, each with its own category (expense categories on an expense, income on income). Then omit `amount` (it is the sum; if sent it must equal it) and omit `category_uid`. Reports count each split under its category. Only when the user gives the parts |
 | `gain_loss` | asset_sale only, optional: the gain (`"50"`) or loss (`"-20"`) of the sale, in `currency`. `amount` is the principal taken off the asset; the account receives amount + gain_loss (a loss can't exceed amount). Counted as income / expense. Only when the user gives it |
 | `entire_asset_sale` | asset_sale only, optional boolean: the whole asset was sold; saving hides the asset balance |
+| `close_account` | repay_debt only, optional boolean: the last repayment, which closes the card or loan; saving hides the repaid balance |
 | `interest_amount`, `fee_amount` | repay_debt only, optional: interest and other fees paid on top of the principal (`amount`), in `currency`. The account pays amount + interest + fees; the debt goes down by `amount` only. Counted as expenses. Only when the user separates them |
 | `spent_at` | RFC 3339 **with offset**: `2026-10-06T21:06:00+08:00` (no date-only, no naive times) |
 | `note` | optional, ≤ 1000 chars |
@@ -284,6 +285,7 @@ echo "$TX" \
          adjustment_direction}
         + (if .rate_source == "manual" then {to_amount} else {} end)
         + (if .entire_asset_sale == true then {entire_asset_sale} else {} end)
+        + (if .close_account == true then {close_account} else {} end)
         | with_entries(select(.value != null))
         | .note = "Lunch with team"' \
   | curl -sS -b "$JAR" -c "$JAR" -X PUT "$BASE/api/transactions/$TX_UID" \

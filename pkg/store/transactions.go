@@ -75,11 +75,11 @@ func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Tra
 			`INSERT INTO transactions (uid, user_uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, spent_at_utc, note, created_at, version, balance_applied,
 			                           to_amount_minor, to_amount_scale, to_currency, exchange_rate, rate_source, rate_date, import_ref,
 			                           foreign_amount_minor, foreign_amount_scale, foreign_currency, interest_amount_minor, fee_amount_minor,
-			                           gain_loss_minor, entire_asset_sale, splits)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, true, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
+			                           gain_loss_minor, entire_asset_sale, splits, close_account)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, true, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
 			 RETURNING id`,
 			append(append(append(append([]any{next.UID, userUID, string(next.Type), next.AmountMinor, scale, next.Currency, next.BalanceUID, next.Account, next.ToBalanceUID, next.ToAccount, next.CategoryUID, next.SpentAt, spentUTC(next), next.Note, next.CreatedAt},
-				fxArgs(next)...), next.ImportRef), foreignArgs(next)...), next.InterestAmountMinor, next.FeeAmountMinor, next.GainLossMinor, next.EntireAssetSale, splitsArg(next))...).Scan(&id)
+				fxArgs(next)...), next.ImportRef), foreignArgs(next)...), next.InterestAmountMinor, next.FeeAmountMinor, next.GainLossMinor, next.EntireAssetSale, splitsArg(next), next.CloseAccount)...).Scan(&id)
 	})
 	if err != nil {
 		return e, err
@@ -88,7 +88,7 @@ func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Tra
 	if err := applyBalanceEffects(ctx, tx, userUID, nil, &next, now); err != nil {
 		return e, err
 	}
-	if err := hideSoldAsset(ctx, tx, userUID, next, now); err != nil {
+	if err := hideClosedBalance(ctx, tx, userUID, next, now); err != nil {
 		return e, err
 	}
 	if err := pullBeginningBalances(ctx, tx, userUID, next, now); err != nil {
@@ -161,7 +161,7 @@ func cursorOf(e transaction.Transaction) ListCursor {
 const selectCols = `id, uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, note, created_at, updated_at, version, balance_applied, adjustment_direction,
 	to_amount_minor, to_amount_scale, to_currency, exchange_rate, rate_source, rate_date, import_ref,
 	foreign_amount_minor, foreign_amount_scale, foreign_currency, interest_amount_minor, fee_amount_minor,
-	gain_loss_minor, entire_asset_sale, splits`
+	gain_loss_minor, entire_asset_sale, splits, close_account`
 
 // List returns rows from transactions owned by userUID, newest first (by spend
 // time, then ID).
@@ -423,11 +423,11 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 			        to_amount_minor = $15, to_amount_scale = $16, to_currency = $17, exchange_rate = $18, rate_source = $19, rate_date = $20, import_ref = $21,
 			        foreign_amount_minor = $22, foreign_amount_scale = $23, foreign_currency = $24,
 			        interest_amount_minor = $25, fee_amount_minor = $26, adjustment_direction = $27,
-			        gain_loss_minor = $28, entire_asset_sale = $29, splits = $30
-			 WHERE id = $31 AND version = $32`,
+			        gain_loss_minor = $28, entire_asset_sale = $29, splits = $30, close_account = $31
+			 WHERE id = $32 AND version = $33`,
 				append(append(append(append([]any{string(next.Type), next.AmountMinor, scale, next.Currency, next.BalanceUID, next.Account, next.ToBalanceUID, next.ToAccount, next.CategoryUID,
 					next.SpentAt, spentUTC(next), next.Note, now, next.Version}, fxArgs(next)...), next.ImportRef), foreignArgs(next)...), next.InterestAmountMinor, next.FeeAmountMinor, directionArg(next),
-					next.GainLossMinor, next.EntireAssetSale, splitsArg(next), id, cur.Version)...)
+					next.GainLossMinor, next.EntireAssetSale, splitsArg(next), next.CloseAccount, id, cur.Version)...)
 			if err != nil {
 				return err
 			}
@@ -443,7 +443,7 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if err := applyBalanceEffects(ctx, tx, userUID, &cur, &next, now); err != nil {
 			return err
 		}
-		if err := hideSoldAsset(ctx, tx, userUID, next, now); err != nil {
+		if err := hideClosedBalance(ctx, tx, userUID, next, now); err != nil {
 			return err
 		}
 		if err := pullBeginningBalances(ctx, tx, userUID, next, now); err != nil {
@@ -554,9 +554,12 @@ func foreignArgs(e transaction.Transaction) []any {
 }
 
 // checkCharges enforces the debt-charge invariants: interest and fees are
-// positive when set, only on a repay_debt, and a repay_debt has a category
-// only when it has charges.
+// positive when set, interest, fees and close_account only on a repay_debt,
+// and a repay_debt has a category only when it has charges.
 func checkCharges(e transaction.Transaction) error {
+	if e.CloseAccount && !e.Type.AllowsCharges() {
+		return fmt.Errorf("close_account on a %s transaction", e.Type)
+	}
 	for _, m := range []*int64{e.InterestAmountMinor, e.FeeAmountMinor} {
 		if m != nil && (*m <= 0 || !e.Type.AllowsCharges()) {
 			return fmt.Errorf("invalid interest/fee fields on a %s transaction", e.Type)
@@ -592,17 +595,19 @@ func checkSaleResult(e transaction.Transaction) error {
 	return nil
 }
 
-// hideSoldAsset hides the asset sold by e (to_balance_uid) when e is an
-// entire asset sale and the balance is not hidden yet (version +1). The
-// balance is never shown again automatically.
-func hideSoldAsset(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) error {
-	if e.Type != transaction.AssetSale || !e.EntireAssetSale || e.ToBalanceUID == nil {
+// hideClosedBalance hides the destination balance of e (to_balance_uid)
+// when e closes it: an entire asset sale (the asset sold) or a repay_debt
+// with close_account (the card or loan repaid). Only a balance not hidden
+// yet changes (version +1). The balance is never shown again automatically.
+func hideClosedBalance(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) error {
+	closes := (e.Type == transaction.AssetSale && e.EntireAssetSale) || (e.Type == transaction.RepayDebt && e.CloseAccount)
+	if !closes || e.ToBalanceUID == nil {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE balances SET hidden = true, updated_at = $1, version = version + 1 WHERE user_uid = $2 AND uid = $3 AND NOT hidden`,
 		now, userUID, *e.ToBalanceUID); err != nil {
-		return fmt.Errorf("hide sold asset: %w", err)
+		return fmt.Errorf("hide closed balance: %w", err)
 	}
 	return nil
 }
@@ -628,7 +633,7 @@ func scan(r scanner) (transaction.Transaction, error) {
 	var splits []byte
 	if err := r.Scan(&e.ID, &e.UID, &typ, &e.AmountMinor, &scale, &e.Currency, &e.BalanceUID, &e.Account, &toUID, &toName, &catUID, &e.SpentAt, &e.Note, &created, &updated,
 		&e.Version, &e.AdjustsBalances, &dir, &toMinor, &toScale, &toCur, &rate, &rateSrc, &rateDate, &importRef,
-		&fMinor, &fScale, &fCur, &interest, &fee, &gainLoss, &e.EntireAssetSale, &splits); err != nil {
+		&fMinor, &fScale, &fCur, &interest, &fee, &gainLoss, &e.EntireAssetSale, &splits, &e.CloseAccount); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return e, err
 		}
