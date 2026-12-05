@@ -115,7 +115,6 @@ h3 { margin: 18px 0 6px; font-size: 1rem; }
 .type-income, .type-return_on_investment { color: #1a7f37; }
 .type-transfer, .type-asset_purchase, .type-asset_sale, .type-repay_debt { color: #555; font-style: italic; }
 .type-balance_adjustment, .type-beginning_balance { color: #6d28d9; font-weight: 600; }
-tr.row-adjustment td { background: #f5f3ff; }
 #b-form-status.ok, #c-form-status.ok, #s-form-status.ok, #t-form-status.ok { color: #15803d; }
 .conflict { border: 1px solid #fcd34d; background: #fffbeb; color: #92400e; border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
 .conflict p { margin: 0 0 8px; }
