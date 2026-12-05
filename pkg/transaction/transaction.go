@@ -203,6 +203,11 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		parse := money.ParseAmount
 		if fixed == BeginningBalance {
 			parse = money.ParseNonNegative // a balance may start at 0
+		} else if fixed == "" && normalizeType(in.Type) == AssetSale {
+			// The principal of an asset sale may be 0 (issue #257): the
+			// whole principal was already recovered, so all of the
+			// proceeds are a gain (checked in validateSaleResult).
+			parse = money.ParseNonNegative
 		}
 		minor, err := parse(string(in.Amount), exponent)
 		if err != nil {
@@ -549,11 +554,17 @@ const errSaleCategory = "is only allowed for an asset sale with a gain_loss othe
 // type other than asset_sale.
 const errSaleTypes = "is only allowed when type is asset_sale"
 
+// errSaleZeroPrincipal is the gain_loss message for an asset_sale with a
+// principal (amount) of 0 and no gain.
+const errSaleZeroPrincipal = "must be a gain (greater than 0) when the principal (amount) is 0: the whole proceeds are then profit"
+
 // validateSaleResult checks the optional gain_loss and entire_asset_sale of
 // an asset sale: gain_loss is a signed plain decimal in the transaction
 // currency (exponent; known is false for an unknown currency, already
 // reported), empty or 0 meaning neither gain nor loss, and the proceeds
 // (amount + gain_loss) may not be negative: a loss is at most the principal.
+// A principal of 0 (the asset's principal was already recovered) needs a
+// gain: the whole proceeds are then profit (issue #257).
 // Problems are added to fields; valid values are set on exp.
 func validateSaleResult(in CreateInput, tt Type, exponent int, known bool, fields map[string]string, exp *Transaction) {
 	raw := strings.TrimSpace(string(in.GainLoss))
@@ -567,7 +578,12 @@ func validateSaleResult(in CreateInput, tt Type, exponent int, known bool, field
 		return
 	}
 	exp.EntireAssetSale = in.EntireAssetSale
+	_, badAmount := fields["amount"]
+	zeroPrincipal := !badAmount && known && strings.TrimSpace(string(in.Amount)) != "" && exp.AmountMinor == 0
 	if raw == "" || !known {
+		if zeroPrincipal {
+			fields["gain_loss"] = errSaleZeroPrincipal
+		}
 		return
 	}
 	minor, err := money.ParseSigned(raw, exponent)
@@ -575,10 +591,14 @@ func validateSaleResult(in CreateInput, tt Type, exponent int, known bool, field
 		fields["gain_loss"] = err.Error()
 		return
 	}
+	if zeroPrincipal && minor <= 0 {
+		fields["gain_loss"] = errSaleZeroPrincipal
+		return
+	}
 	if minor == 0 {
 		return
 	}
-	if _, bad := fields["amount"]; !bad && minor < 0 && -minor > exp.AmountMinor {
+	if !badAmount && minor < 0 && -minor > exp.AmountMinor {
 		fields["gain_loss"] = "a loss may not be larger than the principal (amount): the account cannot receive less than 0"
 		return
 	}

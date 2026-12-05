@@ -89,6 +89,34 @@ func TestAssetSaleNoResult(t *testing.T) {
 	}
 }
 
+// TestAssetSaleZeroPrincipal: a principal of 0 (already recovered) is
+// accepted with a gain; the asset does not move and the account receives
+// the whole gain (issue #257).
+func TestAssetSaleZeroPrincipal(t *testing.T) {
+	in := saleInput()
+	in.Amount, in.GainLoss, in.CategoryUID, in.EntireAssetSale = "0.00", "120", roiCatUID, true
+	e, err := in.Validate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.AmountMinor != 0 || e.Amount != "0.00" || e.GainLossValue() != 12000 || e.CategoryUID == nil {
+		t.Fatalf("sale = amount %q/%d gain %v", e.Amount, e.AmountMinor, e.GainLoss)
+	}
+	effects := e.Effects()
+	if len(effects) != 2 || effects[0].Delta != 12000 || effects[1].Delta != 0 {
+		t.Errorf("effects = %+v, want account +gain, asset unchanged", effects)
+	}
+	// 0 is still refused for every other type.
+	for _, typ := range []string{"expense", "income", "transfer", "asset_purchase", "return_on_investment", "repay_debt"} {
+		in := saleInput()
+		in.Type, in.Amount, in.GainLoss = typ, "0", ""
+		_, err := in.Validate()
+		if msg := fieldMsg(t, err, "amount"); !strings.Contains(msg, "greater than zero") {
+			t.Errorf("%s: amount = %q, want greater than zero", typ, msg)
+		}
+	}
+}
+
 func TestAssetSaleRejects(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -98,6 +126,10 @@ func TestAssetSaleRejects(t *testing.T) {
 	}{
 		{"bad gain_loss", func(in *CreateInput) { in.GainLoss = "1,00" }, "gain_loss", "plain decimal"},
 		{"loss above principal", func(in *CreateInput) { in.GainLoss = "-250.01" }, "gain_loss", "larger than the principal"},
+		{"zero principal without gain", func(in *CreateInput) { in.Amount = "0" }, "gain_loss", "must be a gain"},
+		{"zero principal at cost", func(in *CreateInput) { in.Amount, in.GainLoss = "0", "0" }, "gain_loss", "must be a gain"},
+		{"zero principal with loss", func(in *CreateInput) { in.Amount, in.GainLoss = "0", "-1" }, "gain_loss", "must be a gain"},
+		{"negative principal", func(in *CreateInput) { in.Amount, in.GainLoss = "-1", "5" }, "amount", ""},
 		{"no asset", func(in *CreateInput) { in.ToBalanceUID = "" }, "to_balance_uid", "is required for an asset sale"},
 		{"category without result", func(in *CreateInput) { in.CategoryUID = roiCatUID }, "category_uid", "only allowed for an asset sale with"},
 		{"foreign amount", func(in *CreateInput) { in.ForeignAmount, in.ForeignCurrency = "10", "USD" }, "foreign_amount", "only allowed"},

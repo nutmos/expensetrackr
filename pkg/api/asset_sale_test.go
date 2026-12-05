@@ -103,3 +103,42 @@ func TestAssetSaleReceiverTypes(t *testing.T) {
 		}
 	}
 }
+
+// TestAssetSaleZeroPrincipalAPI: an asset whose principal was already
+// recovered (balance 0) can be sold with a principal of 0; the whole
+// proceeds are a gain (issue #257). Without a gain, 0 is a 422.
+func TestAssetSaleZeroPrincipalAPI(t *testing.T) {
+	h := newTestServer(t)
+	wallet := seedBal(t, h, "Wallet", "payment_account")
+	gold := seedBal(t, h, "Gold", "other_asset")
+	body := func(extra string) string {
+		return `{"type":"asset_sale","amount":"0","currency":"THB","balance_uid":"` + wallet + `","to_balance_uid":"` + gold + `","spent_at":"2026-10-07T10:00:00+08:00"` + extra + `}`
+	}
+	bal := func(uid string) any {
+		_, b := do(t, h, http.MethodGet, "/api/balances/"+uid, "")
+		return b["balance"]
+	}
+
+	rec, r := do(t, h, http.MethodPost, "/api/transactions", body(`,"gain_loss":"80","entire_asset_sale":true`))
+	if rec.Code != http.StatusCreated || r["amount"] != "0.00" || r["amount_minor"] != 0.0 || r["gain_loss"] != "80.00" {
+		t.Fatalf("create: %d %v", rec.Code, r)
+	}
+	if bal(wallet) != "80.00" || bal(gold) != "0.00" {
+		t.Errorf("after create: wallet %v gold %v", bal(wallet), bal(gold))
+	}
+	_, rep := do(t, h, http.MethodGet, "/api/reports/income-expense", "")
+	if curs, _ := rep["currencies"].([]any); len(curs) != 1 || curs[0].(map[string]any)["income"] != "80.00" {
+		t.Errorf("report: %v", rep)
+	}
+
+	for name, extra := range map[string]string{"no gain": ``, "at cost": `,"gain_loss":"0"`, "loss": `,"gain_loss":"-1"`} {
+		rec, b := do(t, h, http.MethodPost, "/api/transactions", body(extra))
+		if f, _ := b["fields"].(map[string]any); rec.Code != http.StatusUnprocessableEntity || f["gain_loss"] == nil {
+			t.Errorf("%s: %d %v", name, rec.Code, b)
+		}
+	}
+	rec, b := do(t, h, http.MethodPost, "/api/transactions", `{"type":"income","amount":"0","currency":"THB","balance_uid":"`+wallet+`","spent_at":"2026-10-07T10:00:00+08:00"}`)
+	if f, _ := b["fields"].(map[string]any); rec.Code != http.StatusUnprocessableEntity || f["amount"] == nil {
+		t.Errorf("zero income: %d %v", rec.Code, b)
+	}
+}

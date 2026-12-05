@@ -570,8 +570,9 @@ func checkCharges(e transaction.Transaction) error {
 
 // checkSaleResult enforces the asset-sale invariants: gain_loss and
 // entire_asset_sale only on an asset_sale, gain_loss non-zero when set and
-// never a loss larger than the principal, and a category on an asset_sale
-// only when it has a gain or loss.
+// never a loss larger than the principal, a principal of 0 only with a gain
+// (issue #257), and a category on an asset_sale only when it has a gain or
+// loss.
 func checkSaleResult(e transaction.Transaction) error {
 	if !e.Type.AllowsSaleResult() {
 		if e.GainLossMinor != nil || e.EntireAssetSale {
@@ -581,6 +582,9 @@ func checkSaleResult(e transaction.Transaction) error {
 	}
 	if g := e.GainLossMinor; g != nil && (*g == 0 || e.AmountMinor+*g < 0) {
 		return errors.New("invalid gain_loss on an asset_sale")
+	}
+	if e.AmountMinor == 0 && e.GainLossValue() <= 0 {
+		return errors.New("asset_sale with a principal of 0 needs a gain")
 	}
 	if e.CategoryUID != nil && e.GainLossValue() == 0 {
 		return errors.New("asset_sale category without a gain or loss")

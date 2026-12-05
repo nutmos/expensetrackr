@@ -108,8 +108,8 @@ func TestFreshDatabaseGetsBaseline(t *testing.T) {
 	}
 	st.Close()
 
-	if SchemaVersion != 11 {
-		t.Errorf("SchemaVersion = %d, want 11", SchemaVersion)
+	if SchemaVersion != 12 {
+		t.Errorf("SchemaVersion = %d, want 12", SchemaVersion)
 	}
 	if v := schemaVersion(t, url); v != SchemaVersion {
 		t.Errorf("schema version = %d, want %d", v, SchemaVersion)

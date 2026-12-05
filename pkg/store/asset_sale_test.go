@@ -84,6 +84,51 @@ func TestAssetSale(t *testing.T) {
 	}
 }
 
+// zeroPrincipal sets e's amount (the principal of a sale) to 0.
+func zeroPrincipal(e transaction.Transaction) transaction.Transaction {
+	e.AmountMinor, e.Amount = 0, "0.00"
+	return e
+}
+
+// TestAssetSaleZeroPrincipal: an asset sale with a principal of 0 and a gain
+// leaves the asset as it is, puts the whole gain into the account and counts
+// it as income (issue #257); an edit to a principal and a delete reverse it.
+func TestAssetSaleZeroPrincipal(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	e := f.create(withSale(zeroPrincipal(f.tx("asset_sale", "1", "THB", f.pay, &f.gold)), 12000, false, true))
+	f.want(f.pay, "1120.00", 2) // 1000 + 120
+	f.want(f.gold, "500.00", 1) // not moved
+
+	got, err := f.st.GetByUID(ctx, f.userUID, e.UID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AmountMinor != 0 || got.Amount != "0.00" || got.GainLossValue() != 12000 {
+		t.Fatalf("stored = amount %q/%d gain %v", got.Amount, got.AmountMinor, got.GainLoss)
+	}
+	rows, err := f.st.SumFlows(ctx, f.userUID, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Type != transaction.Income || rows[0].SumMinor.Int64() != 12000 {
+		t.Errorf("SumFlows = %+v, want one income row of 12000", rows)
+	}
+
+	if _, err := f.st.UpdateWith(ctx, f.userUID, e.ID, WriteOptions{}, func(transaction.Transaction) (transaction.Transaction, error) {
+		return withSale(f.tx("asset_sale", "100", "THB", f.pay, &f.gold), 2000, false, false), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.want(f.pay, "1120.00", 2) // 1000 + 100 + 20: no net change
+	f.want(f.gold, "400.00", 2)
+	if err := f.st.DeleteWith(ctx, f.userUID, e.ID, WriteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.want(f.pay, "1000.00", 3)
+	f.want(f.gold, "500.00", 3)
+}
+
 // TestAssetSaleEntireHidesAsset: an entire asset sale hides the asset, on
 // create and on an edit that sets the flag; deleting it does not show it.
 func TestAssetSaleEntireHidesAsset(t *testing.T) {
@@ -146,6 +191,9 @@ func TestAssetSaleInvariants(t *testing.T) {
 		"zero gain_loss":             zero,
 		"loss above principal":       withSale(f.tx("asset_sale", "10", "THB", f.pay, &f.gold), -1001, false, false),
 		"category without gain/loss": withSale(f.tx("asset_sale", "10", "THB", f.pay, &f.gold), 0, false, true),
+		"zero principal, no gain":    zeroPrincipal(f.tx("asset_sale", "10", "THB", f.pay, &f.gold)),
+		"zero principal, loss":       withSale(zeroPrincipal(f.tx("asset_sale", "10", "THB", f.pay, &f.gold)), -100, false, false),
+		"zero principal expense":     zeroPrincipal(f.tx("expense", "10", "THB", f.pay, nil)),
 	}
 	for name, e := range cases {
 		if err := f.st.Create(context.Background(), f.userUID, &e); err == nil {
