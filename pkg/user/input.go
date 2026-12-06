@@ -3,7 +3,6 @@ package user
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -34,39 +33,31 @@ type Input struct {
 // Validate checks the input and returns a normalized User (no IDs/times;
 // Status active). Username/email "" or null are stored as NULL.
 func (in Input) Validate() (User, error) {
-	fieldsErr := map[string]string{}
+	fields := validate.Fields{}
 	var u User
 
 	if err := u.SetDisplayName(in.DisplayName); err != nil {
-		fieldsErr["display_name"] = err.Error()
+		fields["display_name"] = err.Error()
 	}
 
 	if err := u.SetUsername(in.Username); err != nil {
-		fieldsErr["username"] = err.Error()
+		fields["username"] = err.Error()
 	}
 
 	if err := u.SetEmail(in.Email); err != nil {
-		fieldsErr["email"] = err.Error()
+		fields["email"] = err.Error()
 	}
 
-	if err := u.SetPreferences(in.Preferences); err != nil {
-		var ve *validate.ValidationError
-		if errors.As(err, &ve) {
-			for k, v := range ve.Fields {
-				if k != "preferences" {
-					k = "preferences." + k
-				}
-				fieldsErr[k] = v
-			}
-		} else {
-			return User{}, err
-		}
+	// Preference problems are reported as "preferences.<name>" (or
+	// "preferences" for the shape of the value).
+	if err := fields.Merge("preferences", u.SetPreferences(in.Preferences)); err != nil {
+		return User{}, err
 	}
 
 	u.SetStatus(StatusActive)
 
-	if len(fieldsErr) > 0 {
-		return User{}, &validate.ValidationError{Fields: fieldsErr}
+	if err := fields.Err(); err != nil {
+		return User{}, err
 	}
 	return u, nil
 }
@@ -109,7 +100,7 @@ func (in *Input) ApplyPatch(patch map[string]json.RawMessage) error {
 
 	if raw, ok := patch["display_name"]; ok {
 		if isNull(raw) {
-			return &validate.ValidationError{Fields: map[string]string{"display_name": "cannot be null"}}
+			return validate.Field("display_name", "cannot be null")
 		}
 		if err := json.Unmarshal(raw, &in.DisplayName); err != nil {
 			return &validate.RequestError{Msg: `field "display_name" must be a string`}

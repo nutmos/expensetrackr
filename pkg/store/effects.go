@@ -91,20 +91,20 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 			uid := string(ef.BalanceUID)
 			b, ok := locked[uid]
 			if !ok {
-				return &validate.ValidationError{Fields: map[string]string{ef.Field: "does not match any balance"}}
+				return validate.Field(ef.Field, "does not match any balance")
 			}
 			if want := effectCurrency(*next, ef); b.Currency != want {
 				msg := fmt.Sprintf("balance %q is in %s but the transaction is in %s; the currencies must match", b.Name, b.Currency, want)
 				if ef.Field == "to_balance_uid" && next.Type == transaction.Transfer {
 					msg = fmt.Sprintf("balance %q is in %s but to_currency is %s", b.Name, b.Currency, want)
 				}
-				return &validate.ValidationError{Fields: map[string]string{ef.Field: msg}}
+				return validate.Field(ef.Field, msg)
 			}
 			add(uid, ef.ValueDelta(b.Type.IsLiability()))
 		}
 	}
 	if overflow {
-		return &validate.ValidationError{Fields: map[string]string{"amount": "the combined change is out of range"}}
+		return validate.Field("amount", "the combined change is out of range")
 	}
 	for _, uid := range order {
 		d := deltas[uid]
@@ -122,7 +122,7 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 		}
 		if err := b.ApplyValueDelta(d); err != nil {
 			if errors.Is(err, balance.ErrOverflow) {
-				return &validate.ValidationError{Fields: map[string]string{"amount": fmt.Sprintf("would put balance %q out of range", b.Name)}}
+				return validate.Field("amount", fmt.Sprintf("would put balance %q out of range", b.Name))
 			}
 			return err
 		}

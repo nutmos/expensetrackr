@@ -7,13 +7,13 @@ import (
 	"math"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/helper"
 	"github.com/nutmos/expensetrackr/pkg/money"
+	"github.com/nutmos/expensetrackr/pkg/validate"
 )
 
 // ParseTimestamp parses a strict RFC 3339 / ISO 8601 date-time that carries an
@@ -32,11 +32,6 @@ func ParseTimestamp(s string) (time.Time, error) {
 
 // normalizeType trims and lower-cases a type as sent by a client.
 func normalizeType(s string) Type { return Type(helper.Normalize(s)) }
-
-// fieldError is a ValidationError for a single field.
-func fieldError(field, msg string) error {
-	return &ValidationError{Fields: map[string]string{field: msg}}
-}
 
 // ParseType normalizes a type a client may write; empty means Expense
 // (backward compat). balance_adjustment and beginning_balance are not
@@ -161,7 +156,7 @@ func (in CreateInput) Validate() (Transaction, error) {
 // import_ref are not allowed.
 func (in CreateInput) ValidateAdjustment() (Transaction, error) {
 	if t := normalizeType(in.Type); t != "" && t != BalanceAdjustment {
-		return Transaction{}, fieldError("type", ErrAdjustmentTypeChange)
+		return Transaction{}, validate.Field("type", ErrAdjustmentTypeChange)
 	}
 	in.Type = string(BalanceAdjustment)
 	return in.validate(BalanceAdjustment)
@@ -174,7 +169,7 @@ func (in CreateInput) ValidateAdjustment() (Transaction, error) {
 // which knows the stored row.
 func (in CreateInput) ValidateBeginningBalance() (Transaction, error) {
 	if t := normalizeType(in.Type); t != "" && t != BeginningBalance {
-		return Transaction{}, fieldError("type", ErrBeginningBalanceTypeChange)
+		return Transaction{}, validate.Field("type", ErrBeginningBalanceTypeChange)
 	}
 	in.Type = string(BeginningBalance)
 	return in.validate(BeginningBalance)
@@ -184,7 +179,7 @@ func (in CreateInput) ValidateBeginningBalance() (Transaction, error) {
 // may not be a server-recorded type), or the server-recorded type of the
 // transaction being edited (BalanceAdjustment, BeginningBalance).
 func (in CreateInput) validate(fixed Type) (Transaction, error) {
-	fields := map[string]string{}
+	fields := validate.Fields{}
 	var exp Transaction
 
 	cur := strings.ToUpper(strings.TrimSpace(in.Currency))
@@ -286,13 +281,13 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 			fields["category_uid"] = "is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
 		}
 	} else if okType && tt == RepayDebt && exp.ChargesMinor() == 0 {
-		if _, bad := fields["interest_amount"]; !bad {
-			if _, bad := fields["fee_amount"]; !bad {
+		if !fields.Has("interest_amount") {
+			if !fields.Has("fee_amount") {
 				fields["category_uid"] = errRepayCategory
 			}
 		}
 	} else if okType && tt == AssetSale && exp.GainLossValue() == 0 {
-		if _, bad := fields["gain_loss"]; !bad {
+		if !fields.Has("gain_loss") {
 			fields["category_uid"] = errSaleCategory
 		}
 	} else if okType && !tt.NeedsCategory() && tt != RepayDebt && tt != AssetSale {
@@ -340,19 +335,17 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		exp.AdjustmentDirection = &d
 	}
 
-	note := strings.TrimSpace(in.Note)
-	if utf8.RuneCountInString(note) > MaxNoteLen {
-		fields["note"] = fmt.Sprintf("must be at most %d characters", MaxNoteLen)
-	}
-	exp.Note = note
+	var msg string
+	exp.Note, msg = validate.Text(in.Note, false, MaxNoteLen)
+	fields.Add("note", msg)
 
 	// A nil ImportRef means none (create) / keep the stored ref (PUT).
 	if in.ImportRef != nil {
 		if ref := strings.TrimSpace(*in.ImportRef); ref != "" {
 			if tt.ServerRecorded() {
 				fields["import_ref"] = "is not allowed for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
-			} else if utf8.RuneCountInString(ref) > MaxImportRefLen {
-				fields["import_ref"] = fmt.Sprintf("must be at most %d characters", MaxImportRefLen)
+			} else if msg := validate.TooLong(ref, MaxImportRefLen); msg != "" {
+				fields["import_ref"] = msg
 			} else if strings.ContainsFunc(ref, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 				fields["import_ref"] = "must not contain control characters"
 			} else {
@@ -361,8 +354,8 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		}
 	}
 
-	if len(fields) > 0 {
-		return Transaction{}, &ValidationError{Fields: fields}
+	if err := fields.Err(); err != nil {
+		return Transaction{}, err
 	}
 	return exp, nil
 }
@@ -375,7 +368,7 @@ const errForeignTypes = "is only allowed when type is expense, income, asset_pur
 // neither, a known currency other than the transaction currency, and an
 // amount > 0 with at most that currency's minor digits. Problems are added to
 // fields; a valid pair is set on exp.
-func validateForeign(in CreateInput, tt Type, cur string, fields map[string]string, exp *Transaction) {
+func validateForeign(in CreateInput, tt Type, cur string, fields validate.Fields, exp *Transaction) {
 	rawAmt := strings.TrimSpace(string(in.ForeignAmount))
 	fc := strings.ToUpper(strings.TrimSpace(in.ForeignCurrency))
 	if rawAmt == "" && fc == "" {
@@ -432,7 +425,7 @@ const errSplitTypes = "are only allowed when type is expense or income"
 // their sum: when it was omitted (splitAmount) it is set from them, else it
 // must equal it. Problems are added to fields under "splits" or
 // "splits[i].<field>"; valid splits are set on exp.
-func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, splitAmount bool, fields map[string]string, exp *Transaction) {
+func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, splitAmount bool, fields validate.Fields, exp *Transaction) {
 	if len(in.Splits) == 0 {
 		return
 	}
@@ -479,9 +472,9 @@ func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, s
 			ok = false
 		}
 		splits[i].CategoryUID = cat
-		note := strings.TrimSpace(sp.Note)
-		if utf8.RuneCountInString(note) > MaxSplitNoteLen {
-			fields[key("note")] = fmt.Sprintf("must be at most %d characters", MaxSplitNoteLen)
+		note, msg := validate.Text(sp.Note, false, MaxSplitNoteLen)
+		if msg != "" {
+			fields[key("note")] = msg
 			ok = false
 		}
 		splits[i].Note = note
@@ -492,7 +485,7 @@ func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, s
 	if splitAmount {
 		exp.AmountMinor = sum
 		exp.Amount = money.FormatAmount(sum, exponent)
-	} else if _, bad := fields["amount"]; !bad && exp.AmountMinor != sum {
+	} else if !fields.Has("amount") && exp.AmountMinor != sum {
 		fields["amount"] = fmt.Sprintf("must equal the sum of the split amounts (%s), or be omitted", money.FormatAmount(sum, exponent))
 		return
 	}
@@ -512,7 +505,7 @@ const errChargesTypes = "is only allowed when type is repay_debt"
 // (exponent; known is false for an unknown currency, already reported).
 // Empty or 0 means none. close_account is allowed only on a repay_debt too.
 // Problems are added to fields; positive values are set on exp.
-func validateCharges(in CreateInput, tt Type, exponent int, known bool, fields map[string]string, exp *Transaction) {
+func validateCharges(in CreateInput, tt Type, exponent int, known bool, fields validate.Fields, exp *Transaction) {
 	if tt.AllowsCharges() {
 		exp.CloseAccount = in.CloseAccount
 	} else if in.CloseAccount {
@@ -571,7 +564,7 @@ const errSaleZeroPrincipal = "must be a gain (greater than 0) when the principal
 // A principal of 0 (the asset's principal was already recovered) needs a
 // gain: the whole proceeds are then profit (issue #257).
 // Problems are added to fields; valid values are set on exp.
-func validateSaleResult(in CreateInput, tt Type, exponent int, known bool, fields map[string]string, exp *Transaction) {
+func validateSaleResult(in CreateInput, tt Type, exponent int, known bool, fields validate.Fields, exp *Transaction) {
 	raw := strings.TrimSpace(string(in.GainLoss))
 	if !tt.AllowsSaleResult() {
 		if raw != "" {
@@ -583,7 +576,7 @@ func validateSaleResult(in CreateInput, tt Type, exponent int, known bool, field
 		return
 	}
 	exp.EntireAssetSale = in.EntireAssetSale
-	_, badAmount := fields["amount"]
+	badAmount := fields.Has("amount")
 	zeroPrincipal := !badAmount && known && strings.TrimSpace(string(in.Amount)) != "" && exp.AmountMinor == 0
 	if raw == "" || !known {
 		if zeroPrincipal {
@@ -624,10 +617,10 @@ func (e *Transaction) AttachPaymentBalance(b balance.Balance) error {
 		tt = Expense
 	}
 	if b.UID == "" || !SourceAllowed(tt, b.Type) {
-		return fieldError("balance_uid", sourceRule(tt))
+		return validate.Field("balance_uid", sourceRule(tt))
 	}
 	if e.BalanceUID != "" && !e.BalanceUID.Matches(b.UID.String()) {
-		return fieldError("balance_uid", "does not match the resolved balance")
+		return validate.Field("balance_uid", "does not match the resolved balance")
 	}
 	e.BalanceUID = b.UID
 	e.Account = b.Name
@@ -666,13 +659,13 @@ const errDestTypes = "is only allowed when type is transfer, asset_purchase, ret
 // e.Type (see DestinationAllowed) and sets the destination snapshot.
 func (e *Transaction) AttachDestinationBalance(b balance.Balance) error {
 	if !e.Type.HasDestination() || e.ToBalanceUID == nil {
-		return fieldError("to_balance_uid", errDestTypes)
+		return validate.Field("to_balance_uid", errDestTypes)
 	}
 	if b.UID == "" || !e.ToBalanceUID.Matches(b.UID.String()) {
-		return fieldError("to_balance_uid", "does not match any balance")
+		return validate.Field("to_balance_uid", "does not match any balance")
 	}
 	if !DestinationAllowed(e.Type, b.Type) {
-		return fieldError("to_balance_uid", destinationRule(e.Type))
+		return validate.Field("to_balance_uid", destinationRule(e.Type))
 	}
 	uid, name := b.UID, b.Name
 	e.ToBalanceUID, e.ToAccount = &uid, &name
@@ -720,7 +713,7 @@ func (e Transaction) categoryType() string {
 // (expense categories for an expense, income categories for income).
 // Problems are reported as "splits[i].category_uid".
 func (e *Transaction) AttachSplitCategories(cats map[UID]category.Category) error {
-	fields := map[string]string{}
+	fields := validate.Fields{}
 	want := e.categoryType()
 	for i, sp := range e.Splits {
 		key := fmt.Sprintf("splits[%d].category_uid", i)
@@ -733,10 +726,7 @@ func (e *Transaction) AttachSplitCategories(cats map[UID]category.Category) erro
 			e.Splits[i].CategoryUID = c.UID
 		}
 	}
-	if len(fields) > 0 {
-		return &ValidationError{Fields: fields}
-	}
-	return nil
+	return fields.Err()
 }
 
 // AttachCategory checks that c is the referenced category and matches the
@@ -747,11 +737,11 @@ func (e *Transaction) AttachSplitCategories(cats map[UID]category.Category) erro
 // when needed.
 func (e *Transaction) AttachCategory(c category.Category) error {
 	if e.CategoryUID == nil || c.UID == "" || !e.CategoryUID.Matches(c.UID.String()) {
-		return fieldError("category_uid", "does not match any category")
+		return validate.Field("category_uid", "does not match any category")
 	}
 	want := e.categoryType()
 	if string(c.Type) != want {
-		return fieldError("category_uid", fmt.Sprintf("must be an %s category (this one is %s)", want, c.Type))
+		return validate.Field("category_uid", fmt.Sprintf("must be an %s category (this one is %s)", want, c.Type))
 	}
 	uid := c.UID
 	e.CategoryUID = &uid

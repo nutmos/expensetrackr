@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/helper"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/user"
+	"github.com/nutmos/expensetrackr/pkg/validate"
 
 	"github.com/gin-gonic/gin"
 )
@@ -274,8 +274,8 @@ func (s *Server) register(c *gin.Context) {
 	if in.DisplayName != nil && strings.TrimSpace(*in.DisplayName) != "" {
 		display = strings.TrimSpace(*in.DisplayName)
 	}
-	if len(display) > user.MaxDisplayNameLen {
-		fields["display_name"] = fmt.Sprintf("must be at most %d characters", user.MaxDisplayNameLen)
+	if msg := validate.TooLong(display, user.MaxDisplayNameLen); msg != "" {
+		fields["display_name"] = msg
 	}
 	_, loggedIn := currentUser(c)
 	s.auth.regMu.Lock()
