@@ -233,5 +233,203 @@
     return sel._combo;
   }
 
-  window.Combobox = { enhance };
+  // Searchable multi-select (issue: balance movement of several balances).
+  // Renders chips for the chosen items and a type-to-filter list with
+  // checkboxes. Usage:
+  //   const m = Combobox.multi(container, { placeholder, label, onChange });
+  //   m.setItems([{ group: "Cash", items: [{ value, text }] }]);
+  //   m.values = ["uid", ...];  // or read it
+  // onChange(values) fires after the user adds or removes an item.
+  function multi(container, opts = {}) {
+    const id = "ms-" + (container.id || ++seq);
+    let groups = [];
+    let chosen = [];
+    let shown = [];
+    let active = -1;
+
+    container.classList.add("combo", "msel");
+    const box = document.createElement("div");
+    box.className = "msel-box";
+    const chips = document.createElement("span");
+    chips.className = "msel-chips";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = id + "-input";
+    input.className = "msel-input";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = opts.placeholder || "Search…";
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-controls", id + "-list");
+    if (opts.label) input.setAttribute("aria-label", opts.label);
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "combo-toggle";
+    toggle.tabIndex = -1;
+    toggle.setAttribute("aria-label", "Show options");
+    toggle.textContent = "▾";
+    const list = document.createElement("ul");
+    list.id = id + "-list";
+    list.className = "combo-list";
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-multiselectable", "true");
+    list.hidden = true;
+    box.append(chips, input);
+    container.replaceChildren(box, toggle, list);
+
+    const all = () => groups.flatMap((g) => g.items);
+    const textOf = (v) => (all().find((i) => i.value === v) || {}).text || v;
+    const emit = () => { if (opts.onChange) opts.onChange(chosen.slice()); };
+
+    function drawChips() {
+      chips.replaceChildren();
+      for (const v of chosen) {
+        const c = document.createElement("span");
+        c.className = "msel-chip";
+        c.append(document.createTextNode(textOf(v)));
+        const x = document.createElement("button");
+        x.type = "button";
+        x.className = "msel-chip-x";
+        x.setAttribute("aria-label", "Remove " + textOf(v));
+        x.textContent = "×";
+        x.addEventListener("mousedown", (ev) => ev.preventDefault());
+        x.addEventListener("click", (ev) => { ev.stopPropagation(); toggleValue(v); });
+        c.append(x);
+        chips.append(c);
+      }
+      input.placeholder = chosen.length ? "" : (opts.placeholder || "Search…");
+    }
+
+    function setActive(i) {
+      shown.forEach((s, j) => s.el.classList.toggle("active", j === i));
+      active = i;
+      if (i >= 0 && shown[i]) {
+        input.setAttribute("aria-activedescendant", shown[i].el.id);
+        shown[i].el.scrollIntoView({ block: "nearest" });
+      } else input.removeAttribute("aria-activedescendant");
+    }
+
+    function render() {
+      const q = input.value.trim().toLowerCase();
+      list.replaceChildren();
+      shown = [];
+      let idx = 0;
+      for (const g of groups) {
+        const gm = (g.group || "").toLowerCase().includes(q);
+        const items = g.items.filter((i) => !q || gm || i.text.toLowerCase().includes(q));
+        if (!items.length) continue;
+        if (g.group) {
+          const h = document.createElement("li");
+          h.className = "combo-group";
+          h.setAttribute("role", "presentation");
+          h.textContent = g.group;
+          list.append(h);
+        }
+        for (const it of items) {
+          const li = document.createElement("li");
+          li.id = `${id}-opt-${idx++}`;
+          li.className = "combo-option msel-option" + (g.group ? " combo-grouped" : "");
+          li.setAttribute("role", "option");
+          const on = chosen.includes(it.value);
+          li.setAttribute("aria-selected", on ? "true" : "false");
+          const mark = document.createElement("span");
+          mark.className = "msel-check";
+          mark.setAttribute("aria-hidden", "true");
+          mark.textContent = on ? "✓" : "";
+          li.append(mark, document.createTextNode(it.text));
+          li.addEventListener("mousedown", (ev) => { ev.preventDefault(); toggleValue(it.value); });
+          list.append(li);
+          shown.push({ value: it.value, el: li });
+        }
+      }
+      if (!shown.length) {
+        const li = document.createElement("li");
+        li.className = "combo-empty";
+        li.textContent = "No matches";
+        list.append(li);
+      }
+      setActive(q && shown.length ? 0 : Math.min(active, shown.length - 1));
+    }
+
+    function open() {
+      render();
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    }
+    function close() {
+      list.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+      active = -1;
+    }
+
+    function toggleValue(v) {
+      chosen = chosen.includes(v) ? chosen.filter((x) => x !== v) : [...chosen, v];
+      drawChips();
+      if (!list.hidden) {
+        const keep = active;
+        render();
+        setActive(Math.min(keep, shown.length - 1));
+      }
+      emit();
+    }
+
+    box.addEventListener("click", () => { input.focus(); if (list.hidden) open(); });
+    input.addEventListener("input", () => { active = -1; open(); });
+    input.addEventListener("keydown", (ev) => {
+      const isOpen = !list.hidden;
+      switch (ev.key) {
+        case "ArrowDown":
+          ev.preventDefault();
+          if (!isOpen) open(); else if (shown.length) setActive(Math.min(active + 1, shown.length - 1));
+          break;
+        case "ArrowUp":
+          ev.preventDefault();
+          if (!isOpen) open(); else if (shown.length) setActive(Math.max(active - 1, 0));
+          break;
+        case "Enter":
+          ev.preventDefault(); // never submit the form from here
+          if (isOpen && active >= 0 && shown[active]) toggleValue(shown[active].value);
+          break;
+        case "Backspace":
+          if (input.value === "" && chosen.length) toggleValue(chosen[chosen.length - 1]);
+          break;
+        case "Escape":
+          if (isOpen) { ev.preventDefault(); ev.stopPropagation(); close(); }
+          break;
+        case "Tab":
+          close();
+          break;
+      }
+    });
+    input.addEventListener("blur", () => { close(); input.value = ""; });
+    toggle.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      if (list.hidden) { input.focus(); open(); } else close();
+    });
+
+    const api = {
+      input,
+      setItems(g) {
+        groups = g || [];
+        const ok = new Set(all().map((i) => i.value));
+        chosen = chosen.filter((v) => ok.has(v));
+        drawChips();
+        if (!list.hidden) render();
+      },
+      get values() { return chosen.slice(); },
+      set values(v) {
+        const ok = new Set(all().map((i) => i.value));
+        chosen = [...new Set(v || [])].filter((x) => ok.has(x));
+        drawChips();
+        if (!list.hidden) render();
+      },
+    };
+    drawChips();
+    return api;
+  }
+
+  window.Combobox = { enhance, multi };
 })();

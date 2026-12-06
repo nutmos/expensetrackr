@@ -77,4 +77,27 @@ test.describe("reports", () => {
     await body.getByText("Show as a table").click();
     await expect(body.locator("table")).toContainText("8.00");
   });
+
+  test("balance movement compares several balances and leaves out hidden ones", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    await api.createBalance({ name: "Savings pot", currency: "USD", balance: "200.00" });
+    const old = await api.createBalance({ name: "Old hidden pot", currency: "USD", balance: "5.00" });
+    expect((await page.request.post(`/api/balances/${old.uid}/hide`)).ok()).toBeTruthy();
+
+    await page.goto(`/reports/balance-movement?balance=${wallet.uid}&interval=day`);
+    const body = page.locator("#report-body");
+    await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(1);
+
+    const search = page.getByRole("combobox", { name: "Balances" });
+    await search.fill("pot");
+    const list = page.locator("#ms-rm-balance-list");
+    await expect(list).toContainText("Savings pot");
+    await expect(list).not.toContainText("Old hidden pot");
+    await search.press("Enter");
+
+    await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(2);
+    await expect(body.locator(".lc-legend")).toContainText("Savings pot");
+    await expect(body).toContainText("200.00");
+    await expect(page).toHaveURL(/balance=[^&]*%2C/);
+  });
 });

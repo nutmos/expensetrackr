@@ -15,7 +15,7 @@ each. The income & expense and assets & liabilities reports also have a
 | Income & expenses | `/reports/income-expense?from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/income-expense?from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>][&currency=<code>]` |
 | Assets & liabilities | `/reports/assets-liabilities` | `GET /api/reports/assets-liabilities[?currency=<code>]` |
 | Balance transactions | `/reports/balance-transactions?balance=<uid>&from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/balance-transactions?balance_uid=<uid>&from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>]` |
-| Balance movement | `/reports/balance-movement?balance=<uid>&from=YYYY-MM-DD&to=YYYY-MM-DD[&interval=day\|week\|month]` | `GET /api/reports/balance-movement?balance_uid=<uid>[&from=…][&to=…][&tz=<zone>][&interval=auto\|day\|week\|month]` |
+| Balance movement | `/reports/balance-movement?balance=<uid>[,<uid>…]&from=YYYY-MM-DD&to=YYYY-MM-DD[&interval=day\|week\|month]` | `GET /api/reports/balance-movement?balance_uid=<uid>[&from=…][&to=…][&tz=<zone>][&interval=auto\|day\|week\|month]` |
 | Budgets | `/reports/budgets?month=YYYY-MM` | `GET /api/reports/budgets[?month=YYYY-MM][&tz=<zone>]` |
 
 `GET /api/reports` lists the available reports (`id`, `name`, `description`,
@@ -219,6 +219,12 @@ Each point has `date` and `end_date` (the period's first and last day),
 `low` and `high` end-of-period amounts with their `date`, and the `balance`
 (as in balance transactions). Amounts are worked back from the current
 amount like the statement, so later transactions don't skew them.
+
+The web page can compare **several balances** on one chart
+(`?balance=<uid>,<uid>,…`): it picks them from a searchable multi-select,
+which lists only visible (not hidden) balances, asks this endpoint once per
+balance and draws one line each, in its own currency. With no `from`, all
+lines start at the earliest balance's first transaction.
 
 ```bash
 curl -s -b jar 'http://127.0.0.1:8080/api/reports/balance-movement?balance_uid=<uid>&from=2026-11-01&to=2026-11-08&tz=Asia/Bangkok&interval=week'

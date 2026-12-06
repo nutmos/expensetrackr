@@ -502,12 +502,36 @@
   // Drawn as an SVG line chart (built with the DOM, so the CSP needs no
   // inline styles) with a crosshair and tooltip, plus a table of the points.
 
-  const rmSel = $("#rm-balance");
+  // Several balances may be picked (?balance=<uid>,<uid>,…): each gets its own
+  // line on one chart, in its own currency. Hidden balances are not offered.
   const rmInterval = $("#rm-interval");
   const INTERVALS = ["auto", "day", "week", "month"];
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const SERIES_COLORS = 8; // .lc-s0 … .lc-s7
   let rmData = null; // last loaded report, redrawn on resize
   let rmObserver = null;
+  let rmHasBalances = false;
+  const rmMulti = Combobox.multi($("#rm-balance"), {
+    placeholder: "Search balances…",
+    label: "Balances",
+    onChange: () => { rmQuery(); loadBalanceMovement(); },
+  });
+
+  async function fillMovementBalances(keep) {
+    let list = [];
+    try {
+      const res = await fetch("/api/balances");
+      const body = await res.json();
+      if (res.ok) list = (body.balances || []).filter((b) => !b.hidden);
+    } catch (_) { /* empty list */ }
+    rmHasBalances = list.length > 0;
+    rmMulti.setItems(Object.entries(TYPE_GROUP).map(([type, group]) => ({
+      group,
+      items: list.filter((b) => b.type === type).map((b) => ({ value: b.uid, text: `${b.name} (${b.currency})` })),
+    })).filter((g) => g.items.length));
+    rmMulti.values = keep;
+    if (!rmMulti.values.length && list.length) rmMulti.values = [list[0].uid];
+  }
 
   async function enterBalanceMovement(query) {
     let from = isYMD(query.get("from")) ? query.get("from") : "";
@@ -516,14 +540,16 @@
     $("#rm-from").value = from;
     $("#rm-to").value = to;
     rmInterval.value = INTERVALS.includes(query.get("interval")) ? query.get("interval") : "auto";
-    await fillBalanceSelect(rmSel, query.get("balance") || "");
+    const keep = query.getAll("balance").flatMap((v) => v.split(",")).map((v) => v.trim()).filter(Boolean);
+    await fillMovementBalances(keep);
     rmQuery();
     await loadBalanceMovement();
   }
 
   function rmQuery() {
     const extra = {};
-    if (rmSel.value) extra.balance = rmSel.value;
+    const uids = rmMulti.values;
+    if (uids.length) extra.balance = uids.join(",");
     if (rmInterval.value !== "auto") extra.interval = rmInterval.value;
     setRangeQuery($("#rm-from").value, $("#rm-to").value, extra);
   }
@@ -549,19 +575,60 @@
   async function loadBalanceMovement() {
     const myGen = ++gen;
     rmData = null;
-    const uid = rmSel.value;
-    if (!uid) {
+    const uids = rmMulti.values;
+    if (!uids.length) {
       bodyEl.replaceChildren();
-      statusEl.textContent = "Add a balance first.";
+      statusEl.textContent = rmHasBalances ? "Pick one or more balances." : "Add a balance first.";
       return;
     }
     const from = $("#rm-from").value, to = $("#rm-to").value;
-    const params = new URLSearchParams({ balance_uid: uid, interval: rmInterval.value, tz: deviceTZ() });
-    App.setDateRange(params, from, to); // whole days in this device's time zone
     await App.loadCurrencies();
-    const body = await fetchReport("/api/reports/balance-movement?" + params, myGen);
-    if (!body) return;
+    const fetchOne = (uid, f, interval) => {
+      const params = new URLSearchParams({ balance_uid: uid, interval, tz: deviceTZ() });
+      App.setDateRange(params, f, to); // whole days in this device's time zone
+      return fetchReport("/api/reports/balance-movement?" + params, myGen);
+    };
+    let bodies = await Promise.all(uids.map((uid) => fetchOne(uid, from, rmInterval.value)));
+    if (myGen !== gen || bodies.some((b) => !b)) return;
 
+    // With no "From", each balance starts at its own first transaction:
+    // line them up from the earliest one, with the interval that range gets.
+    if (!from && bodies.length > 1) {
+      const startOf = (b) => (b.points && b.points.length ? b.points[0].date : "9999-12-31");
+      const widest = bodies.reduce((a, b) => (startOf(b) < startOf(a) ? b : a));
+      const start = startOf(widest);
+      if (start !== "9999-12-31" && bodies.some((b) => startOf(b) !== start || b.interval !== widest.interval)) {
+        bodies = await Promise.all(bodies.map((b, i) => (startOf(b) === start && b.interval === widest.interval
+          ? b : fetchOne(uids[i], start, widest.interval))));
+        if (myGen !== gen || bodies.some((b) => !b)) return;
+      }
+    }
+    statusEl.textContent = "";
+    bodyEl.replaceChildren();
+
+    if (bodies.length === 1) renderOneMovement(bodies[0], from, to);
+    else renderManyMovements(bodies);
+
+    const box = el("div", "line-chart");
+    bodyEl.querySelector(bodies.length === 1 ? ".report-summary" : ".report-statement-head").after(box); // several: chart before the per-balance summary
+    rmData = { bodies, box };
+    drawMovement();
+    if (bodies.length > 1) bodyEl.querySelector(".line-chart").after(movementLegend(bodies));
+    if (rmObserver) rmObserver.disconnect();
+    if (window.ResizeObserver) {
+      let w = box.clientWidth;
+      rmObserver = new ResizeObserver(() => {
+        if (!rmData || rmData.box !== box || !box.isConnected) return;
+        if (Math.abs(box.clientWidth - w) < 4) return;
+        w = box.clientWidth;
+        drawMovement();
+      });
+      rmObserver.observe(box);
+    }
+    bodyEl.append(movementTable(bodies));
+  }
+
+  function renderOneMovement(body, from, to) {
     const b = body.balance;
     const liability = b.kind === "liability";
     const what = liability ? "Debt" : "Balance";
@@ -583,56 +650,103 @@
     };
     item(`Opening ${what.toLowerCase()}`, fmtNeg(body.opening_amount));
     item(`Closing ${what.toLowerCase()}`, fmtNeg(body.closing_amount));
-    item("Change", liability ? signed(negate(body.net)) : signed(body.net),
-      isZero(body.net) ? "" : isNeg(body.net) ? "neg-text" : "pos-text");
+    item("Change", changeText(body), changeClass(body));
     item("Lowest", `${fmtNeg(body.low.amount)} (${dayText(body.low.date)})`);
     item("Highest", `${fmtNeg(body.high.amount)} (${dayText(body.high.date)})`);
     item("Transactions", String(body.count));
     bodyEl.append(summary);
+  }
 
-    const box = el("div", "line-chart");
-    bodyEl.append(box);
-    rmData = { body, box };
-    drawMovement();
-    if (rmObserver) rmObserver.disconnect();
-    if (window.ResizeObserver) {
-      let w = box.clientWidth;
-      rmObserver = new ResizeObserver(() => {
-        if (!rmData || rmData.box !== box || !box.isConnected) return;
-        if (Math.abs(box.clientWidth - w) < 4) return;
-        w = box.clientWidth;
-        drawMovement();
-      });
-      rmObserver.observe(box);
-    }
+  const changeText = (body) => (body.balance.kind === "liability" ? signed(negate(body.net)) : signed(body.net));
+  const changeClass = (body) => (isZero(body.net) ? "" : isNeg(body.net) ? "neg-text" : "pos-text");
 
-    // Table view of the same points (accessible, and exact amounts).
+  // Several balances: a heading and one summary row per balance.
+  function renderManyMovements(bodies) {
+    const points = bodies[0].points || [];
+    const head = el("div", "report-statement-head");
+    head.append(el("h3", "report-cur", `${bodies.length} balances`));
+    const first = points[0], last = points[points.length - 1];
+    const span = first ? `${dayText(first.date)} to ${dayText(last.end_date)}` : rangeText($("#rm-from").value, $("#rm-to").value);
+    head.append(el("p", "report-range muted",
+      `Period: ${span} · every ${bodies[0].interval} · each balance in its own currency; a liability's line is its debt`));
+    bodyEl.append(head);
+
+    const wrap = el("div", "table-wrap");
+    const table = el("table", "statement stack-table");
+    const hr = el("tr");
+    for (const [t, cls] of [["Balance", ""], ["Opening", "num"], ["Closing", "num"], ["Change", "num"],
+      ["Lowest", "num"], ["Highest", "num"], ["Transactions", "num"]]) hr.append(el("th", cls, t));
+    const thead = el("thead");
+    thead.append(hr);
+    const tbody = el("tbody");
+    bodies.forEach((body, i) => {
+      const b = body.balance;
+      const tr = el("tr");
+      const name = el("td", "");
+      name.append(el("span", `lc-key lc-s${i % SERIES_COLORS}`), document.createTextNode(` ${b.name} (${b.currency})${b.kind === "liability" ? " · debt" : ""}`));
+      tr.append(name);
+      tr.append(el("td", "num", fmtNeg(body.opening_amount)));
+      tr.append(el("td", "num", fmtNeg(body.closing_amount)));
+      tr.append(el("td", "num " + changeClass(body), changeText(body)));
+      tr.append(el("td", "num", `${fmtNeg(body.low.amount)} (${dayText(body.low.date, false)})`));
+      tr.append(el("td", "num", `${fmtNeg(body.high.amount)} (${dayText(body.high.date, false)})`));
+      tr.append(el("td", "num", String(body.count)));
+      tbody.append(tr);
+    });
+    table.append(thead, tbody);
+    App.labelCells(table);
+    wrap.append(table);
+    bodyEl.append(wrap);
+  }
+
+  function movementLegend(bodies) {
+    const ul = el("ul", "lc-legend");
+    bodies.forEach((body, i) => {
+      const li = el("li");
+      li.append(el("span", `lc-key lc-s${i % SERIES_COLORS}`), document.createTextNode(`${body.balance.name} (${body.balance.currency})`));
+      ul.append(li);
+    });
+    return ul;
+  }
+
+  // Table view of the same points (accessible, and exact amounts).
+  function movementTable(bodies) {
+    const body = bodies[0];
+    const one = bodies.length === 1;
+    const what = body.balance.kind === "liability" ? "Debt" : "Balance";
     const det = el("details", "movement-table");
     det.append(el("summary", "", "Show as a table"));
     const wrap = el("div", "table-wrap");
     const table = el("table", "statement stack-table");
     const thead = el("thead");
     const hr = el("tr");
-    for (const [t, cls] of [[body.interval === "day" ? "Day" : body.interval === "week" ? "Week" : "Month", ""],
-      ["In", "num"], ["Out", "num"], ["Transactions", "num"], [what, "num"]]) {
-      hr.append(el("th", cls, t));
-    }
+    const cols = [[body.interval === "day" ? "Day" : body.interval === "week" ? "Week" : "Month", ""]];
+    if (one) cols.push(["In", "num"], ["Out", "num"], ["Transactions", "num"], [what, "num"]);
+    else for (const b of bodies) cols.push([`${b.balance.name} (${b.balance.currency})`, "num"]);
+    for (const [t, cls] of cols) hr.append(el("th", cls, t));
     thead.append(hr);
     const tbody = el("tbody");
-    for (const p of points) {
+    (body.points || []).forEach((p, i) => {
       const tr = el("tr");
       tr.append(el("td", "time", periodText(p, body.interval)));
-      tr.append(el("td", "num pos-text", isZero(p.money_in) ? "" : fmtAmount(p.money_in)));
-      tr.append(el("td", "num neg-text", isZero(p.money_out) ? "" : fmtAmount(p.money_out)));
-      tr.append(el("td", "num", p.count ? String(p.count) : ""));
-      tr.append(el("td", "num", fmtNeg(p.amount)));
+      if (one) {
+        tr.append(el("td", "num pos-text", isZero(p.money_in) ? "" : fmtAmount(p.money_in)));
+        tr.append(el("td", "num neg-text", isZero(p.money_out) ? "" : fmtAmount(p.money_out)));
+        tr.append(el("td", "num", p.count ? String(p.count) : ""));
+        tr.append(el("td", "num", fmtNeg(p.amount)));
+      } else {
+        for (const b of bodies) {
+          const q = (b.points || [])[i];
+          tr.append(el("td", "num", q ? fmtNeg(q.amount) : ""));
+        }
+      }
       tbody.append(tr);
-    }
+    });
     table.append(thead, tbody);
     App.labelCells(table);
     wrap.append(table);
     det.append(wrap);
-    bodyEl.append(det);
+    return det;
   }
 
   const negate = (s) => (isNeg(s) ? String(s).slice(1) : isZero(s) ? s : "-" + s);
@@ -673,24 +787,36 @@
 
   function drawMovement() {
     if (!rmData) return;
-    const { body, box } = rmData;
+    const { bodies, box } = rmData;
+    const body = bodies[0];
     const points = body.points || [];
+    const many = bodies.length > 1;
     box.replaceChildren();
-    const liability = body.balance.kind === "liability";
-    const what = liability ? "Debt" : "Balance";
+    const series = bodies.map((b, i) => {
+      const liability = b.balance.kind === "liability";
+      return {
+        body: b,
+        liability,
+        what: liability ? "Debt" : "Balance",
+        vals: (b.points || []).map((p) => Number(p.amount) || 0),
+        cls: many ? ` lc-s${i % SERIES_COLORS}` : liability ? " lc-debt" : "",
+      };
+    });
     const W = Math.max(280, box.clientWidth || 640), H = W < 500 ? 220 : 280;
     const M = { top: 12, right: 16, bottom: 28, left: 58 };
     const iw = W - M.left - M.right, ih = H - M.top - M.bottom;
-    const vals = points.map((p) => Number(p.amount) || 0);
-    let lo = Math.min(...vals), hi = Math.max(...vals);
+    const allVals = series.flatMap((s) => s.vals);
+    let lo = Math.min(...allVals), hi = Math.max(...allVals);
     if (lo > 0 && lo > hi * 0.5) { /* keep the line readable: don't force 0 in */ } else { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
     const yt = niceTicks(lo, hi, W < 500 ? 4 : 5);
     const x = (i) => M.left + (points.length === 1 ? iw / 2 : (i / (points.length - 1)) * iw);
     const y = (v) => M.top + ih - ((v - yt.min) / (yt.max - yt.min || 1)) * ih;
 
+    const range = `from ${points.length ? points[0].date : ""} to ${points.length ? points[points.length - 1].end_date : ""}`;
     const svg = svgEl("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img",
-      "aria-label": `${what} of ${body.balance.name} from ${points.length ? points[0].date : ""} to ${points.length ? points[points.length - 1].end_date : ""}: ` +
-        `${body.opening_amount} to ${body.closing_amount} ${body.balance.currency}` });
+      "aria-label": many
+        ? `Balances ${range}: ` + series.map((s) => `${s.body.balance.name} ${s.body.opening_amount} to ${s.body.closing_amount} ${s.body.balance.currency}`).join("; ")
+        : `${series[0].what} of ${body.balance.name} ${range}: ${body.opening_amount} to ${body.closing_amount} ${body.balance.currency}` });
 
     // Grid and y axis.
     for (const v of yt.ticks) {
@@ -706,24 +832,25 @@
       svg.append(svgEl("text", { x: x(i), y: H - 8, class: "lc-axis", "text-anchor": anchor }, label(points[i])));
     }
 
-    if (points.length) {
-      const coords = points.map((p, i) => [x(i), y(vals[i])]);
+    for (const s of series) {
+      if (!s.vals.length) continue;
+      const coords = s.vals.map((v, i) => [x(i), y(v)]);
       const line = coords.map(([px, py], i) => `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`).join("");
       const base = y(Math.max(yt.min, Math.min(0, yt.max)));
-      if (points.length > 1) {
-        svg.append(svgEl("path", { d: `${line}L${coords[coords.length - 1][0].toFixed(1)},${base.toFixed(1)}L${coords[0][0].toFixed(1)},${base.toFixed(1)}Z`, class: "lc-area" + (liability ? " lc-debt" : "") }));
+      if (!many && coords.length > 1) {
+        svg.append(svgEl("path", { d: `${line}L${coords[coords.length - 1][0].toFixed(1)},${base.toFixed(1)}L${coords[0][0].toFixed(1)},${base.toFixed(1)}Z`, class: "lc-area" + s.cls }));
       }
-      svg.append(svgEl("path", { d: line, class: "lc-line" + (liability ? " lc-debt" : "") }));
-      if (points.length === 1 || iw / (points.length - 1) >= 14) { // markers only when they don't crowd
-        for (const [px, py] of coords) svg.append(svgEl("circle", { cx: px, cy: py, r: 3, class: "lc-dot" + (liability ? " lc-debt" : "") }));
+      svg.append(svgEl("path", { d: line, class: "lc-line" + s.cls }));
+      if (coords.length === 1 || iw / (coords.length - 1) >= 14) { // markers only when they don't crowd
+        for (const [px, py] of coords) svg.append(svgEl("circle", { cx: px, cy: py, r: 3, class: "lc-dot" + s.cls }));
       }
     }
 
     // Hover / touch: a crosshair on the nearest point and a tooltip.
     const cross = svgEl("line", { y1: M.top, y2: M.top + ih, class: "lc-cross", visibility: "hidden" });
-    const focus = svgEl("circle", { r: 5, class: "lc-focus" + (liability ? " lc-debt" : ""), visibility: "hidden" });
+    const focus = series.map((s) => svgEl("circle", { r: 5, class: "lc-focus" + s.cls, visibility: "hidden" }));
     const hit = svgEl("rect", { x: M.left - 6, y: M.top, width: iw + 12, height: ih, class: "lc-hit" });
-    svg.append(cross, focus, hit);
+    svg.append(cross, ...focus, hit);
     const tip = el("div", "lc-tip");
     tip.hidden = true;
     box.append(svg, tip);
@@ -733,30 +860,43 @@
       const r = svg.getBoundingClientRect();
       const px = ((ev.clientX - r.left) / r.width) * W;
       const i = points.length === 1 ? 0 : Math.max(0, Math.min(points.length - 1, Math.round(((px - M.left) / iw) * (points.length - 1))));
-      const p = points[i], cx = x(i), cy = y(vals[i]);
+      const p = points[i], cx = x(i);
+      let top = Infinity;
       cross.setAttribute("x1", cx); cross.setAttribute("x2", cx);
       cross.setAttribute("visibility", "visible");
-      focus.setAttribute("cx", cx); focus.setAttribute("cy", cy);
-      focus.setAttribute("visibility", "visible");
       tip.replaceChildren();
       tip.append(el("div", "lc-tip-when", periodText(p, body.interval)));
-      tip.append(el("div", "lc-tip-amt", `${what} ${fmtNeg(p.amount)} ${body.balance.currency}`));
-      const moves = [];
-      if (!isZero(p.money_in)) moves.push(`In ${fmtAmount(p.money_in)}`);
-      if (!isZero(p.money_out)) moves.push(`Out ${fmtAmount(p.money_out)}`);
-      moves.push(`${p.count} transaction${p.count === 1 ? "" : "s"}`);
-      tip.append(el("div", "muted", moves.join(" · ")));
+      series.forEach((s, k) => {
+        const q = (s.body.points || [])[i];
+        if (!q) { focus[k].setAttribute("visibility", "hidden"); return; }
+        const cy = y(s.vals[i]);
+        top = Math.min(top, cy);
+        focus[k].setAttribute("cx", cx); focus[k].setAttribute("cy", cy);
+        focus[k].setAttribute("visibility", "visible");
+        if (many) {
+          const row = el("div", "lc-tip-amt");
+          row.append(el("span", "lc-key" + s.cls), document.createTextNode(`${s.body.balance.name}: ${fmtNeg(q.amount)} ${s.body.balance.currency}`));
+          tip.append(row);
+        } else {
+          tip.append(el("div", "lc-tip-amt", `${s.what} ${fmtNeg(q.amount)} ${s.body.balance.currency}`));
+          const moves = [];
+          if (!isZero(q.money_in)) moves.push(`In ${fmtAmount(q.money_in)}`);
+          if (!isZero(q.money_out)) moves.push(`Out ${fmtAmount(q.money_out)}`);
+          moves.push(`${q.count} transaction${q.count === 1 ? "" : "s"}`);
+          tip.append(el("div", "muted", moves.join(" · ")));
+        }
+      });
       tip.hidden = false;
       const tw = tip.offsetWidth, scale = r.width / W;
       let left = cx * scale + 12;
       if (left + tw > r.width) left = cx * scale - tw - 12;
       tip.style.left = Math.max(0, left) + "px";
-      tip.style.top = Math.max(0, cy * scale - tip.offsetHeight - 8) + "px";
+      tip.style.top = Math.max(0, top * scale - tip.offsetHeight - 8) + "px";
     };
     const hide = () => {
       tip.hidden = true;
       cross.setAttribute("visibility", "hidden");
-      focus.setAttribute("visibility", "hidden");
+      for (const f of focus) f.setAttribute("visibility", "hidden");
     };
     hit.addEventListener("pointermove", show);
     hit.addEventListener("pointerdown", show);
@@ -773,7 +913,6 @@
     rmQuery();
     loadBalanceMovement();
   });
-  rmSel.addEventListener("change", () => { rmQuery(); loadBalanceMovement(); });
   rmInterval.addEventListener("change", () => { rmQuery(); loadBalanceMovement(); });
 
   document.querySelectorAll("#rm-filter-form [data-preset]").forEach((btn) => {

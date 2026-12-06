@@ -149,6 +149,16 @@ tr.just-saved td { background: #ecfdf5; transition: background 2s; }
 .combo-empty { padding: 6px 10px; color: var(--muted); font-style: italic; }
 .combo-group { padding: 8px 10px 2px; font-weight: 600; color: var(--muted); cursor: default; }
 .combo-option.combo-grouped { padding-left: 20px; }
+.msel { min-width: 240px; }
+.msel-box { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 38px; padding: 4px 30px 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: #fff; cursor: text; }
+.msel-box:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
+.msel-chips { display: contents; }
+.msel-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 2px 4px 2px 8px; border-radius: 12px; background: #eff4ff; color: var(--accent); font-size: 0.85rem; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msel .msel-chip-x { background: none; border: none; color: inherit; padding: 0 4px; font-size: 1rem; line-height: 1; }
+.msel .msel-input, .msel .msel-input:focus { flex: 1 1 80px; min-width: 80px; border: none; outline: none; padding: 4px; background: transparent; }
+.msel .combo-toggle { padding: 2px 6px; }
+.filters .msel-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 100%; max-width: 640px; }
+.msel-check { display: inline-block; width: 1.2em; color: var(--accent); }
 /* Header with the signed-in user (issue #30). */
 .app-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .app-header h1 { margin: 0; }
@@ -325,6 +335,18 @@ table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--bord
 .lc-line.lc-debt { stroke: var(--debt); }
 .lc-area.lc-debt, .lc-dot.lc-debt, .lc-focus.lc-debt { fill: var(--debt); }
 .lc-cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+.lc-line.lc-s0 { stroke: #2563eb; } .lc-dot.lc-s0, .lc-focus.lc-s0, .lc-key.lc-s0 { fill: #2563eb; background: #2563eb; }
+.lc-line.lc-s1 { stroke: #d97706; } .lc-dot.lc-s1, .lc-focus.lc-s1, .lc-key.lc-s1 { fill: #d97706; background: #d97706; }
+.lc-line.lc-s2 { stroke: #059669; } .lc-dot.lc-s2, .lc-focus.lc-s2, .lc-key.lc-s2 { fill: #059669; background: #059669; }
+.lc-line.lc-s3 { stroke: #db2777; } .lc-dot.lc-s3, .lc-focus.lc-s3, .lc-key.lc-s3 { fill: #db2777; background: #db2777; }
+.lc-line.lc-s4 { stroke: #7c3aed; } .lc-dot.lc-s4, .lc-focus.lc-s4, .lc-key.lc-s4 { fill: #7c3aed; background: #7c3aed; }
+.lc-line.lc-s5 { stroke: #0891b2; } .lc-dot.lc-s5, .lc-focus.lc-s5, .lc-key.lc-s5 { fill: #0891b2; background: #0891b2; }
+.lc-line.lc-s6 { stroke: #65a30d; } .lc-dot.lc-s6, .lc-focus.lc-s6, .lc-key.lc-s6 { fill: #65a30d; background: #65a30d; }
+.lc-line.lc-s7 { stroke: #dc2626; } .lc-dot.lc-s7, .lc-focus.lc-s7, .lc-key.lc-s7 { fill: #dc2626; background: #dc2626; }
+.lc-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 0; padding: 0; list-style: none; font-size: 0.85rem; }
+.lc-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.lc-key { display: inline-block; width: 12px; height: 3px; border-radius: 2px; }
+.lc-tip .lc-key { margin-right: 4px; vertical-align: middle; }
 .lc-hit { fill: transparent; cursor: crosshair; }
 .lc-tip { position: absolute; pointer-events: none; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 0.8rem; line-height: 1.35; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .lc-tip-when { font-weight: 600; }

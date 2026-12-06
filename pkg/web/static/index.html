@@ -611,7 +611,7 @@
 
       <div id="report-balance-movement" class="report" hidden>
         <form id="rm-filter-form" class="filters report-filters">
-          <label>Balance <select id="rm-balance" required></select></label>
+          <div class="msel-field"><label for="ms-rm-balance-input">Balances</label><div id="rm-balance"></div></div>
           <label>From <input type="date" id="rm-from"></label>
           <label>To <input type="date" id="rm-to"></label>
           <label>Every <select id="rm-interval">
@@ -628,7 +628,7 @@
             <button type="button" class="secondary" data-preset="all">All time</button>
           </span>
         </form>
-        <p class="muted small">The balance at the end of each day, week (Monday to Sunday) or month, in the balance's currency. For a credit card or other liability the line is the debt. “Auto” picks days for up to two months, weeks for up to two years, then months.</p>
+        <p class="muted small">The balance at the end of each day, week (Monday to Sunday) or month, in the balance's currency. Pick several balances to compare them on one chart (each stays in its own currency); hidden balances are not listed. For a credit card or other liability the line is the debt. “Auto” picks days for up to two months, weeks for up to two years, then months.</p>
       </div>
 
       <div id="report-budgets" class="report" hidden>
