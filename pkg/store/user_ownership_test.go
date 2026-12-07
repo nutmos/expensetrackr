@@ -16,8 +16,8 @@ import (
 func TestPerUserStoreIsolation(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
-	alice := user.User{Username: ptr("alice"), DisplayName: "Alice"}
-	bob := user.User{Username: ptr("bob"), DisplayName: "Bob"}
+	alice := user.User{Username: new("alice"), DisplayName: "Alice"}
+	bob := user.User{Username: new("bob"), DisplayName: "Bob"}
 	if err := st.RegisterUser(ctx, &alice, "$2a$04$x", false); err != nil {
 		t.Fatal(err)
 	}
@@ -104,5 +104,3 @@ func TestPerUserStoreIsolation(t *testing.T) {
 		t.Errorf("balances alice=%d bob=%d", len(abal), len(bbal))
 	}
 }
-
-func ptr(s string) *string { return &s }
