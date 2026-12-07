@@ -384,7 +384,7 @@ Real responses (from a test server):
 422 {"error":"validation failed","fields":{"balance_uid":"balance \"Wallet\" is in THB but the transaction is in USD; the currencies must match"}}
 428 {"error":"this update needs the version it is based on: …","code":"version_required"}
 429 {"error":"too many failed attempts; try again later","code":"throttled"}   (header Retry-After: 300)
-503 {"error":"the exchange-rate service (Frankfurter) is unavailable; try again later or provide to_amount (the amount received) manually","code":"exchange_rate_unavailable"}
+503 {"error":"the exchange-rate service is unavailable; try again later or provide to_amount (the amount received) manually","code":"exchange_rate_unavailable"}
 ```
 
 ```bash

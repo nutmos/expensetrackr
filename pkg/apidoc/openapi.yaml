@@ -1013,10 +1013,12 @@ paths:
         `null` category. Sums are exact (arbitrary precision) per currency.
 
         `combined` adds up every currency converted into `currency` (default: the user's
-        `base_currency`) at the Frankfurter rates of the `to` date (the latest when `to` is not set
-        or not past); `conversion` lists the rates used. Each group of amounts is rounded to the
-        target's minor units once, so the combined categories add up to the combined totals. If a
-        rate is unavailable, `combined` is null and `conversion.error` says why.
+        `base_currency`), each day's amounts at the rate of that day (the date part of `spent_at`;
+        the latest rate for today and later), like a transfer on that day; `conversion.method` is
+        `daily` and `conversion.rates` lists the rates used. Each group of amounts (one currency,
+        category and day) is rounded to the target's minor units once, so the combined categories
+        add up to the combined totals. If a rate is unavailable, `combined` is null and
+        `conversion.error` says why.
       parameters:
         - $ref: '#/components/parameters/FromFilter'
         - $ref: '#/components/parameters/ToFilter'
@@ -1050,8 +1052,9 @@ paths:
         `other_liability`) and net worth, then totals per balance type and every account
         (assets first, then liabilities, each largest first). An amount may be negative (an
         overdrawn account, a card in credit). `combined` adds up every balance converted into
-        `currency` (default: the user's `base_currency`) at the latest Frankfurter rates, listed in
-        `conversion`; null with `conversion.error` set when a rate is unavailable.
+        `currency` (default: the user's `base_currency`) at the latest rates (`conversion.method`
+        `latest`), listed in `conversion`; null with `conversion.error` set when a rate is
+        unavailable.
       parameters:
         - $ref: '#/components/parameters/ReportCurrency'
       responses:
@@ -1077,9 +1080,9 @@ paths:
         Every expense category of the logged-in user that has a `budget`, by name, with what was
         spent in it in one calendar month: its expenses counted like the income & expense report
         (each split part under its own category, debt repayment interest and fees, asset sale
-        losses). Expenses in another currency are converted into the budget's currency at the
-        Frankfurter rate of the month's last day (the latest one while that day is not past), listed
-        in `rates`; when a rate is unavailable, that budget's `spent`, `remaining` and `percent` are
+        losses). Expenses in another currency are converted into the budget's currency at the rate
+        of the day they were spent on (like the combined income & expense report), listed in
+        `rates`; when a rate is unavailable, that budget's `spent`, `remaining` and `percent` are
         null and `error` says why.
       parameters:
         - name: month
@@ -1221,12 +1224,15 @@ paths:
     get:
       tags: [meta]
       operationId: getExchangeRate
-      summary: Look up an exchange rate (Frankfurter / ECB)
+      summary: Look up an exchange rate (Frankfurter / ECB, currency-api fallback)
       description: |
         Rate preview for cross-currency transfers (the web form uses it). Rates come from
         [Frankfurter](https://frankfurter.dev) (European Central Bank reference rates, working days
-        only; a weekend/holiday returns the previous working day — see `date`). Cached in the
-        database. `from` = `to` answers rate `1` with source `same_currency`.
+        only; a weekend/holiday returns the previous working day — see `date`). A pair the ECB does
+        not publish (e.g. VND) comes from the open-source
+        [currency-api](https://github.com/fawazahmed0/exchange-api) instead (`source`
+        `currency_api`), unless the server turned that fallback off. Cached in the database.
+        `from` = `to` answers rate `1` with source `same_currency`.
       parameters:
         - { name: from, in: query, required: true, schema: { type: string, example: USD } }
         - { name: to, in: query, required: true, schema: { type: string, example: THB } }
@@ -1819,7 +1825,7 @@ components:
             code: duplicate_import_ref
             fields: { import_ref: is already used on this balance by transaction ea67cb7c-9cef-4323-9b16-59a5139cb582 }
     FXUnavailable:
-      description: The exchange-rate service (Frankfurter) is unreachable or timed out (`code` exchange_rate_unavailable). Retry later or send `to_amount`.
+      description: The exchange-rate service (Frankfurter, or the currency-api for non-ECB currencies) is unreachable or timed out (`code` exchange_rate_unavailable). Retry later or send `to_amount`.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -2110,14 +2116,14 @@ components:
         rate_source:
           type: string
           nullable: true
-          enum: [frankfurter, manual, null]
-          description: '`frankfurter` (ECB reference rate fetched by the server) or `manual` (client sent `to_amount`); `null` unless cross-currency.'
+          enum: [frankfurter, currency_api, manual, null]
+          description: '`frankfurter` (ECB reference rate fetched by the server), `currency_api` (rate fetched from the currency-api, for currencies the ECB does not publish) or `manual` (client sent `to_amount`); `null` unless cross-currency.'
           example: null
         rate_date:
           type: string
           format: date
           nullable: true
-          description: Date of the Frankfurter rate used (the previous working day for weekends/holidays); `null` for manual rates and non-cross-currency rows.
+          description: Date of the fetched rate used (for Frankfurter, the previous working day for weekends/holidays); `null` for manual rates and non-cross-currency rows.
           example: null
         import_ref:
           type: string
@@ -2282,11 +2288,12 @@ components:
         date:
           type: string
           format: date
-          description: Date the rate applies to (ECB working day; may be earlier than the requested date).
+          description: Date the rate applies to (for Frankfurter an ECB working day, which may be earlier than the requested date).
           example: '2026-10-12'
         source:
           type: string
-          enum: [frankfurter, same_currency]
+          enum: [frankfurter, currency_api, same_currency]
+          description: '`frankfurter` (ECB reference rates) or `currency_api` (the fallback source, for currencies the ECB does not publish); `same_currency` when `from` = `to`.'
           example: frankfurter
     TransactionInput:
       type: object
@@ -2735,12 +2742,17 @@ components:
           allOf: [{ $ref: '#/components/schemas/ReportConversion' }]
     ReportConversion:
       type: object
-      required: [currency, rates, error]
+      required: [currency, method, rates, error]
       properties:
         currency: { type: string, description: The currency of the combined section., example: THB }
+        method:
+          type: string
+          enum: [daily, latest]
+          description: '`daily` (income & expenses): each day''s amounts are converted at the rate of that day (the latest for today and later). `latest` (assets & liabilities): every balance at the latest rate.'
+          example: daily
         rates:
           type: array
-          description: The rate into `currency` of each other currency in the report, alphabetical by `from`.
+          description: The rates into `currency` that were used, alphabetical by `from` and then by `date`. With `latest`, one per other currency; with `daily`, one per distinct rate date of each other currency.
           items: { $ref: '#/components/schemas/ExchangeRate' }
         error:
           type: string
@@ -2982,14 +2994,25 @@ components:
         contain every key with its effective value (defaults filled in). On input every key is
         optional (omitted = default) and unknown keys are rejected; more keys will be added over time.
       additionalProperties: false
-      required: [base_currency]
+      required: [base_currency, currencies]
       properties:
         base_currency:
           type: string
           description: ISO 4217 code from `GET /api/currencies` (trimmed and upper-cased on input). Default `USD`; `""` also means the default.
           pattern: '^[A-Za-z]{3}$'
           example: THB
-      example: { base_currency: THB }
+        currencies:
+          type: array
+          description: |
+            The currencies the user works with: the web page offers only these and `base_currency`
+            in its currency pickers (an existing record keeps its own currency). Empty (the default)
+            means every currency. The API still accepts any supported currency. Codes from
+            `GET /api/currencies`, trimmed and upper-cased on input, returned sorted without
+            duplicates; at most 50.
+          maxItems: 50
+          items: { type: string, pattern: '^[A-Za-z]{3}$' }
+          example: [SGD, THB, USD]
+      example: { base_currency: THB, currencies: [SGD, THB, USD] }
     User:
       type: object
       description: A user profile. The password hash is never returned; `has_password` says whether one is set.

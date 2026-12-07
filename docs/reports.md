@@ -117,14 +117,26 @@ every currency in one target currency:
   [exchange rate](exchange-rates.md) per other currency, as
   `GET /api/exchange-rates` returns it) and `error`.
 
-Rates come from Frankfurter (ECB reference rates) through the same cache as
-cross-currency transfers. Income & expenses uses the rate of the `to` date
-(the previous working day on a weekend or holiday), or the latest one when
-`to` is not set or not yet past; assets & liabilities always uses the latest.
-Each aggregated group (one currency and category, or one account) is
+Rates come from Frankfurter (ECB reference rates) or, for currencies the
+ECB does not publish, the currency-api ([rate sources](exchange-rates.md#rate-sources)),
+through the same cache as cross-currency transfers.
+
+- **Income & expenses** converts each day's amounts at **that day's rate**
+  (`conversion.method`: `daily`): the day is the date part of `spent_at`, in
+  the offset it was entered with, and the rate is the one a transfer on that
+  day would use (the previous working day's on a weekend or holiday; the
+  latest for today and later). So a month of travel spending is converted at
+  the rates of the days it was spent, not at one rate for the whole range.
+  `conversion.rates` lists every rate used, by currency and then date.
+- **Assets & liabilities** are balances as of now, so they use the latest
+  rates (`conversion.method`: `latest`, one rate per currency).
+
+Each aggregated group (one currency, category and day, or one account) is
 converted and rounded half away from zero to the target's minor units once,
 then summed, so the combined categories and accounts add up to the combined
-totals; the per-currency sections stay exact.
+totals; the per-currency sections stay exact. How the dates' rates are
+fetched (one time-series request per currency where possible) is in
+[exchange-rates.md](exchange-rates.md#daily-rates-for-reports).
 
 If any rate cannot be looked up (Frankfurter has no rate for the currency,
 or is unreachable and the rate is not cached), `combined` is `null` and
@@ -136,14 +148,21 @@ report has no data.
 "combined": { "currency": "THB", "income": "81807.50", "expense": "16242.25", "net": "65565.25", "…": "…" },
 "conversion": {
   "currency": "THB",
-  "rates": [{ "from": "USD", "to": "THB", "rate": "33.615", "date": "2026-11-28", "source": "frankfurter" }],
+  "method": "daily",
+  "rates": [
+    { "from": "USD", "to": "THB", "rate": "33.58", "date": "2026-11-03", "source": "frankfurter" },
+    { "from": "USD", "to": "THB", "rate": "33.615", "date": "2026-11-28", "source": "frankfurter" },
+    { "from": "VND", "to": "THB", "rate": "0.0013", "date": "2026-11-14", "source": "currency_api" }
+  ],
   "error": null
 }
 ```
 
 On the web page the combined section, **All currencies · in <base
-currency>**, comes first, with the rates used under it; it is left out when
-the report has only one currency and it is the base currency.
+currency>**, comes first, with the rates used under it (a currency converted
+at several daily rates is summarized as its range, the number of rates and
+the dates they span); it is left out when the report has only one currency
+and it is the base currency.
 
 ## Balance transactions
 
@@ -260,8 +279,9 @@ by name, with what was spent in it in one calendar month.
   [Income & expenses](#income--expenses): each split part under its own
   category, the interest and fees of debt repayments, losses on asset sales.
 - Expenses in a currency other than the budget's are converted into it at the
-  Frankfurter rate of the month's last day (the latest while it is not past),
-  rounded per currency like the combined section; the rates are in `rates`.
+  rate of the day they were spent on, like the combined income & expense
+  section (so a month's budget and that month's combined report agree),
+  rounded per currency and day; the rates are in `rates`.
   When a rate is unavailable, that budget's `spent`, `remaining` and `percent`
   are `null` and `error` says why; the other budgets are unaffected.
 

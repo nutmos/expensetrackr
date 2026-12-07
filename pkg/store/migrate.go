@@ -27,6 +27,7 @@ import (
 //	v11 split transactions: transactions.splits (migrate_v11.go)
 //	v12 asset sale with a principal of 0 and a gain (migrate_v12.go)
 //	v13 repay_debt can close the repaid account: close_account (migrate_v13.go)
+//	v14 second exchange-rate source: fx_rates.source, rate_source 'currency_api' (migrate_v14.go)
 //
 // All pending steps run in one SQL transaction (Postgres DDL is
 // transactional), so a failed upgrade leaves the database as it was. The
@@ -81,6 +82,8 @@ var migrations = []migration{
 	allowZeroPrincipalSale,
 	// 12 -> 13: transactions.close_account (repay_debt closes the account).
 	addCloseAccount,
+	// 13 -> 14: fx_rates.source; rate_source may be 'currency_api'.
+	addRateSources,
 }
 
 // SchemaVersion is the version a fully migrated database has.

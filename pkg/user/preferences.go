@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nutmos/expensetrackr/pkg/money"
@@ -28,7 +29,15 @@ type UserPreferences struct {
 	// BaseCurrency is an ISO 4217 code from money.Currencies (the list served
 	// by /api/currencies). Empty means "not set" (DefaultBaseCurrency).
 	BaseCurrency string `json:"base_currency,omitempty"`
+	// Currencies are the currencies the user works with (ISO 4217 codes,
+	// alphabetical, no duplicates). The web page offers only these and the
+	// base currency in its currency pickers; empty means every currency.
+	// The API itself still accepts any supported currency.
+	Currencies []string `json:"currencies,omitempty"`
 }
+
+// MaxCurrencies is the most codes the currencies preference may hold.
+const MaxCurrencies = 50
 
 // WithDefaults returns p with unset keys filled in. API responses use it so
 // clients always see the effective value.
@@ -39,13 +48,33 @@ func (p UserPreferences) WithDefaults() UserPreferences {
 	return p
 }
 
-// Normalize upper-cases and trims codes and checks every key. Field errors
-// are keyed by preference name (e.g. "base_currency").
+// Normalize upper-cases and trims codes, sorts and de-duplicates the
+// currencies list, and checks every key. Field errors are keyed by
+// preference name (e.g. "base_currency").
 func (p UserPreferences) Normalize() (UserPreferences, error) {
 	fields := validate.Fields{}
 	p.BaseCurrency = strings.ToUpper(strings.TrimSpace(p.BaseCurrency))
 	if _, ok := money.MinorUnits(p.BaseCurrency); p.BaseCurrency != "" && !ok {
 		fields["base_currency"] = "must be a supported ISO 4217 currency code (see /api/currencies)"
+	}
+	if len(p.Currencies) > 0 {
+		codes := make([]string, 0, len(p.Currencies))
+		for _, c := range p.Currencies {
+			c = strings.ToUpper(strings.TrimSpace(c))
+			if _, ok := money.MinorUnits(c); !ok {
+				fields["currencies"] = fmt.Sprintf("%q is not a supported ISO 4217 currency code (see /api/currencies)", c)
+				break
+			}
+			codes = append(codes, c)
+		}
+		slices.Sort(codes)
+		codes = slices.Compact(codes)
+		if len(codes) > MaxCurrencies {
+			fields["currencies"] = fmt.Sprintf("must list at most %d currencies", MaxCurrencies)
+		}
+		p.Currencies = codes
+	} else {
+		p.Currencies = nil
 	}
 	if err := fields.Err(); err != nil {
 		return UserPreferences{}, err
@@ -103,14 +132,22 @@ func shapeErr(msg string) error {
 type storedPreferences UserPreferences
 
 // MarshalJSON writes the effective preferences (defaults filled in), which is
-// what API clients see.
+// what API clients see: every key, currencies as [] when none are chosen.
 func (p UserPreferences) MarshalJSON() ([]byte, error) {
-	return json.Marshal(storedPreferences(p.WithDefaults()))
+	p = p.WithDefaults()
+	curs := p.Currencies
+	if curs == nil {
+		curs = []string{}
+	}
+	return json.Marshal(struct {
+		BaseCurrency string   `json:"base_currency"`
+		Currencies   []string `json:"currencies"`
+	}{p.BaseCurrency, curs})
 }
 
 // StoredJSON is the value written to users.preferences: a JSON object with
 // only the keys the user set ("{}" if none).
 func (p UserPreferences) StoredJSON() string {
-	b, _ := json.Marshal(storedPreferences(p)) // a struct of strings cannot fail
+	b, _ := json.Marshal(storedPreferences(p)) // strings only: cannot fail
 	return string(b)
 }

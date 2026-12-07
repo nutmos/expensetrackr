@@ -199,8 +199,10 @@ When source and destination balances have different currencies, `amount` /
 `currency` are the **source** side. Then either:
 
 - **omit `to_amount`**: the server converts with the ECB reference rate
-  (Frankfurter) for the date of `spent_at` and stores `to_amount`,
-  `exchange_rate`, `rate_source: "frankfurter"`, `rate_date`; or
+  (Frankfurter) for the date of `spent_at`, or the currency-api rate for a
+  currency the ECB does not publish, and stores `to_amount`,
+  `exchange_rate`, `rate_source` (`"frankfurter"` or `"currency_api"`),
+  `rate_date`; or
 - **send `to_amount`** (amount received, in the destination currency) when the
   user knows it (bank statement): `rate_source: "manual"`. Prefer this when
   the user gives the received amount; never make one up.

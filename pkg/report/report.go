@@ -86,10 +86,15 @@ func Known(id string) bool {
 // ---- Income & expenses ------------------------------------------------------
 
 // FlowRow is one aggregated group of transactions from the store: the sum and
-// count of transactions sharing type, currency, category and stored scale.
+// count of transactions sharing type, currency, category, stored scale and
+// day.
 type FlowRow struct {
-	Type        transaction.Type
-	Currency    string
+	Type     transaction.Type
+	Currency string
+	// Day is the date (YYYY-MM-DD) the transactions were spent on, in the
+	// offset they were entered with; the combined section converts each
+	// day at its own exchange rate. "" when the store did not group by day.
+	Day         string
 	CategoryUID *common_type.UID // nil = no category (older rows)
 	Scale       int              // amount_scale the rows were stored with
 	SumMinor    *big.Int

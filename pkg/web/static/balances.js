@@ -73,7 +73,7 @@
     if (!params.uid) {
       $("#b-form-title").textContent = "Add a balance";
       $("#b-submit-btn").textContent = "Save balance";
-      await Promise.all([App.fillCurrencySelect($("#b-currency")), defaultCurrency()]).then(([, cur]) => {
+      await Promise.all([App.fillCurrencySelect($("#b-currency"), { mine: true }), defaultCurrency()]).then(([, cur]) => {
         if (my === gen && cur && !$("#b-currency").value) App.setCurrency($("#b-currency"), cur);
       });
       if (my !== gen) return;
@@ -84,7 +84,7 @@
     $("#b-submit-btn").textContent = "Save changes";
     form.hidden = true; // until loaded
     try {
-      const [res] = await Promise.all([fetch(`/api/balances/${params.uid}`), App.fillCurrencySelect($("#b-currency"))]);
+      const [res] = await Promise.all([fetch(`/api/balances/${params.uid}`), App.fillCurrencySelect($("#b-currency"), { mine: true })]);
       const b = await res.json().catch(() => ({}));
       if (my !== gen) return;
       if (!res.ok) {

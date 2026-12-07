@@ -27,23 +27,24 @@ func TestBuildBudgets(t *testing.T) {
 	}
 	rows := []FlowRow{
 		{Type: transaction.Expense, Currency: "THB", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(30000), Count: 2},
-		{Type: transaction.Expense, Currency: "USD", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(1000), Count: 1}, // 10 USD = 336.15 THB
-		{Type: transaction.Income, Currency: "THB", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(99999), Count: 1}, // ignored
+		{Type: transaction.Expense, Currency: "USD", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(600), Count: 1, Day: "2026-03-02"}, // 6 USD = 201.69 THB
+		{Type: transaction.Expense, Currency: "USD", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(400), Count: 1, Day: "2026-03-03"}, // 4 USD = 134.46 THB
+		{Type: transaction.Income, Currency: "THB", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(99999), Count: 1},                   // ignored
 		{Type: transaction.Expense, Currency: "USD", CategoryUID: &rent, Scale: 2, SumMinor: big.NewInt(400), Count: 1},
-		{Type: transaction.Expense, Currency: "SGD", CategoryUID: &fun, Scale: 2, SumMinor: big.NewInt(100), Count: 1},
+		{Type: transaction.Expense, Currency: "SGD", CategoryUID: &fun, Scale: 2, SumMinor: big.NewInt(100), Count: 1, Day: "2026-03-02"},
 		{Type: transaction.Expense, Currency: "THB", CategoryUID: &plain, Scale: 2, SumMinor: big.NewInt(100), Count: 1},
 	}
-	need := BudgetCurrencies(cats, rows)
-	if len(need) != 1 || len(need["THB"]) != 2 || need["THB"][0] != "SGD" || need["THB"][1] != "USD" {
-		t.Fatalf("BudgetCurrencies = %v", need)
+	need := BudgetDays(cats, rows)
+	if len(need) != 1 || len(need["THB"]) != 2 || len(need["THB"]["SGD"]) != 1 || len(need["THB"]["USD"]) != 2 || need["THB"]["USD"][1] != "2026-03-03" {
+		t.Fatalf("BudgetDays = %v", need)
 	}
-	rates := map[string]map[string]*big.Rat{"THB": {"USD": big.NewRat(33615, 1000)}}
+	rates := map[string]DayRates{"THB": {"USD": {"2026-03-02": big.NewRat(33615, 1000), "2026-03-03": big.NewRat(33615, 1000)}}}
 	got := BuildBudgets(cats, rows, rates)
 	if len(got) != 3 {
 		t.Fatalf("budgets: %+v", got)
 	}
 	f := got[0]
-	if f.CategoryName != "Food" || *f.Spent != "636.15" || *f.Remaining != "-136.15" || !f.OverBudget || *f.Percent != 127 || f.Count != 3 ||
+	if f.CategoryName != "Food" || *f.Spent != "636.15" || *f.Remaining != "-136.15" || !f.OverBudget || *f.Percent != 127 || f.Count != 4 ||
 		f.Budget != "500.00" || len(f.OtherCurrencies) != 1 || f.Error != nil {
 		t.Errorf("food: %+v", f)
 	}

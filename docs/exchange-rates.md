@@ -13,8 +13,8 @@ to equal its balance(s)' currency.
 | `to_amount`, `to_amount_minor` | Amount credited to `to_balance_uid`, in `to_currency`, at that currency's scale. |
 | `to_currency` | Destination balance's currency (server-derived; a client may send it, but it must match). |
 | `exchange_rate` | `to_currency` units per 1 `currency` unit, decimal string, up to 10 significant digits. |
-| `rate_source` | `frankfurter` (server fetched the ECB rate) or `manual` (client sent `to_amount`). |
-| `rate_date` | `YYYY-MM-DD` the Frankfurter rate applies to; `null` for manual. |
+| `rate_source` | `frankfurter` (server fetched the ECB rate), `currency_api` (server fetched the rate from the [fallback source](#rate-sources), for a currency the ECB does not publish) or `manual` (client sent `to_amount`). |
+| `rate_date` | `YYYY-MM-DD` the fetched rate applies to; `null` for manual. |
 
 All six are `null` for same-currency transfers and every other type. In the
 database they are `to_amount_minor`, `to_amount_scale`, `to_currency`,
@@ -63,12 +63,13 @@ Source and destination currencies **differ**:
 
 - `to_amount` sent → manual: `exchange_rate = to_amount / amount`,
   `rate_source = "manual"`, `rate_date = null`. No network call.
-- `to_amount` omitted → the server looks up the Frankfurter rate for the
-  **local date of `spent_at`** (the date in the offset it was entered with;
-  today or a future date uses the latest rate), computes
-  `to_amount = amount × rate` rounded **half-up** to the destination
-  currency's minor unit (e.g. 0 decimals for JPY), and stores the rate, source
-  and the date Frankfurter reported.
+- `to_amount` omitted → the server looks up the rate (Frankfurter, or the
+  fallback source for a pair the ECB does not publish; see
+  [Rate sources](#rate-sources)) for the **local date of `spent_at`** (the
+  date in the offset it was entered with; today or a future date uses the
+  latest rate), computes `to_amount = amount × rate` rounded **half-up** to
+  the destination currency's minor unit (e.g. 0 decimals for JPY), and stores
+  the rate, its source and the date the source reported.
 - On PUT, omitting `to_amount` keeps the stored conversion when amount,
   currency, local date and both balances are unchanged (e.g. a note edit);
   otherwise the rate is fetched again. Sending `to_amount` makes it manual.
@@ -80,9 +81,9 @@ omitted or equal `amount` (422 otherwise); nothing extra is stored.
 
 | Situation | Response |
 |-----------|----------|
-| Frankfurter has no rate for the pair (unsupported currency) | **422**, `code: exchange_rate_unsupported`, `fields.to_amount` — send `to_amount` manually |
-| Frankfurter unreachable / timed out (5 s) / HTTP 5xx | **503**, `code: exchange_rate_unavailable` — retry or send `to_amount` |
-| Frankfurter answered with something unexpected | **502**, `code: exchange_rate_unavailable` |
+| No source has a rate for the pair (neither Frankfurter nor, when enabled, the fallback) | **422**, `code: exchange_rate_unsupported`, `fields.to_amount` — send `to_amount` manually |
+| The source asked is unreachable / timed out (5 s) / HTTP 5xx | **503**, `code: exchange_rate_unavailable` — retry or send `to_amount` |
+| The source answered with something unexpected | **502**, `code: exchange_rate_unavailable` |
 | `to_currency` ≠ destination currency, `to_amount` invalid / zero / wrong decimals | **422** on that field |
 
 Nothing is written on any failure.
@@ -111,11 +112,39 @@ GET /api/exchange-rates?from=USD&to=THB&date=2026-10-10
 in the table above (400 for a bad query). The web form uses it for the
 "Received amount" preview.
 
+## Rate sources
+
+Rates come from two free, key-less sources, asked in this order:
+
+1. **[Frankfurter](https://frankfurter.dev)**: the European Central Bank
+   reference rates for about 30 currencies (below). `source` /
+   `rate_source`: `frankfurter`.
+2. **The [currency-api](https://github.com/fawazahmed0/exchange-api)**
+   (fallback): daily rates for well over 150 currencies, published as static
+   JSON files on the jsDelivr CDN. It is asked **only** for a pair Frankfurter
+   has no rate for (e.g. VND, AED, TWD), and it quotes every pair directly.
+   `source` / `rate_source`: `currency_api`.
+
+The fallback covers missing *currencies*, not outages: when Frankfurter is
+unreachable for a pair it does publish, the lookup fails (503) as before
+instead of switching sources, so the same pair never silently mixes the two.
+Once Frankfurter has answered "no rate" for a pair, the server goes straight
+to the fallback for that pair for an hour.
+
+The fallback is on by default. Turn it off with `-fx-fallback-url ""` (or
+`EXPENSE_FX_FALLBACK_URL=`); only ECB currencies then convert automatically,
+as before. Its base URL defaults to
+`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api`; requests are
+`GET {base}@{YYYY-MM-DD|latest}/v1/currencies/{from}.json` (lower-case codes),
+answered with `{"date": "...", "{from}": {"{to}": rate, ...}}`. Its history
+starts in March 2024: an earlier date is "no rate" (send `to_amount`). Like
+Frankfurter, these are reference rates, not what a bank charged.
+
 ## Frankfurter
 
-Rates come from [Frankfurter](https://frankfurter.dev), a free, key-less API
-serving the **European Central Bank** reference rates (data © ECB; thanks to
-the Frankfurter project). Points to know:
+[Frankfurter](https://frankfurter.dev) serves the **European Central Bank**
+reference rates (data © ECB; thanks to the Frankfurter project). Points to
+know:
 
 - **Working days only.** The ECB publishes once per working day (around
   16:00 CET). Asking for a weekend or holiday returns the previous working
@@ -123,19 +152,25 @@ the Frankfurter project). Points to know:
   the day's publication, "today" returns yesterday's rate.
 - **About 30 currencies** (EUR, USD, JPY, GBP, CHF, AUD, CAD, CNY, HKD, SGD,
   THB, KRW, INR, IDR, MYR, PHP, NZD, SEK, NOK, DKK, PLN, CZK, HUF, …). Pairs
-  involving others (e.g. VND, TWD) are a 422; enter `to_amount` by hand.
+  involving others (e.g. VND, TWD) go to the fallback source; with the
+  fallback off they are a 422 and `to_amount` must be entered by hand.
 - Reference (mid-market) rates, not what a bank or card actually charged —
   type the received amount when you know it.
 - Base URL: `-fx-url` / `EXPENSE_FX_URL`, default
   `https://api.frankfurter.dev/v1` (the old `api.frankfurter.app` redirects
-  there; redirects are followed). Requests: `GET {base}/{YYYY-MM-DD|latest}?from=USD&to=THB`.
+  there; redirects are followed). Requests: `GET {base}/{YYYY-MM-DD|latest}?from=USD&to=THB`,
+  and for reports a time series, `GET {base}/{start}..{end}?from=USD&to=THB`
+  (every working day of the range in one request; see
+  [daily rates](#daily-rates-for-reports)).
 
 ## Cache (tables `fx_rates`, `fx_rate_lookups`)
 
-- `fx_rates (base, quote, rate_date, rate, fetched_at)`, primary key
-  `(base, quote, rate_date)`: every rate fetched, as the decimal text received.
+- `fx_rates (base, quote, rate_date, rate, source, fetched_at)`, primary key
+  `(base, quote, rate_date)`: every rate fetched, as the decimal text
+  received, and its source (`frankfurter` or `currency_api`; rates cached
+  before schema v14 are `frankfurter`).
 - `fx_rate_lookups (base, quote, requested_date, rate_date, fetched_at)`:
-  maps the requested date (or `latest`) to the date Frankfurter answered with.
+  maps the requested date (or `latest`) to the date the source answered with.
 
 A lookup is served from the cache when the requested date resolved to itself
 or is more than 7 days old (final ECB data); `latest` and recent dates that
@@ -143,6 +178,28 @@ resolved to an earlier day are refetched after **3 hours** (the ECB may have
 published since). So repeated transfers and previews for the same pair and
 day do not hit the network. If the cache cannot be written the rate is still
 used.
+
+## Daily rates for reports
+
+The combined income & expense report and the budgets report convert each
+day's amounts at **that day's rate** ([reports.md](reports.md#all-currencies-combined)),
+so they can need many dates. Rates already cached are used as they are. For
+the rest:
+
+- a pair Frankfurter publishes takes **one** time-series request covering
+  the missing dates (from a week before the first, so a first date on a
+  weekend or holiday still has an earlier working day); each date takes the
+  rate of the last working day on or before it, exactly what a single-date
+  lookup returns, and is cached the same way;
+- a pair only the fallback has is looked up one date at a time, at most 4 at
+  once;
+- dates from today on use the latest rate.
+
+A report spends at most 30 seconds fetching rates. The first report over a
+long range in a non-ECB currency may take a few seconds; past dates are then
+cached for good. If the rate service is down, the report uses what is
+cached and leaves the combined section out (with `conversion.error`) when a
+date is missing.
 
 ## Web UI
 
@@ -176,5 +233,7 @@ the amounts and both rates on the right.
 
 - Only transfers convert; a foreign-currency expense on a card still needs a
   balance in that currency.
-- Only ECB currencies can be converted automatically.
+- Only ECB currencies convert automatically when the fallback source is
+  turned off; with it on, any currency the currency-api publishes does, from
+  March 2024 on.
 - No per-transaction fee field; fold fees into `to_amount` (manual).
