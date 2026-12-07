@@ -9,6 +9,7 @@ import (
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/money"
+	"github.com/nutmos/expensetrackr/pkg/timerange"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
 )
 
@@ -92,9 +93,9 @@ func nextBoundary(t time.Time, interval string) time.Time {
 		wd := (int(t.Weekday()) + 6) % 7 // Monday = 0
 		return time.Date(t.Year(), t.Month(), t.Day()-wd+7, 0, 0, 0, 0, loc)
 	case IntervalMonth:
-		return time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, loc)
+		return timerange.NextMonth(t)
 	default:
-		return time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc)
+		return timerange.NextDay(t)
 	}
 }
 

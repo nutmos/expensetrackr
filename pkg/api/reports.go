@@ -16,6 +16,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/report"
 	"github.com/nutmos/expensetrackr/pkg/store"
+	"github.com/nutmos/expensetrackr/pkg/timerange"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
 	"github.com/nutmos/expensetrackr/pkg/user"
 
@@ -48,24 +49,16 @@ func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 // the rates of the month's last day (the latest while it is not yet past).
 func (s *Server) budgetsReport(c *gin.Context) {
 	fields := map[string]string{}
-	loc := time.UTC
-	if raw := strings.TrimSpace(queryTime(c, "tz")); raw != "" {
-		if l, err := parseZone(raw); err != nil {
-			fields["tz"] = err.Error()
-		} else {
-			loc = l
-		}
-	}
+	loc := queryZone(c, fields)
 	now := time.Now
 	if s.Now != nil {
 		now = s.Now
 	}
-	start := now().In(loc)
-	start = time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, loc)
+	start := timerange.StartOfMonth(now().In(loc))
 	if raw := strings.TrimSpace(c.Query("month")); raw != "" {
-		m, err := time.ParseInLocation("2006-01", raw, loc)
+		m, err := timerange.ParseMonth(raw, loc)
 		if err != nil {
-			fields["month"] = "must be a month as YYYY-MM, e.g. 2026-11"
+			fields["month"] = err.Error()
 		}
 		start = m
 	}
@@ -73,7 +66,7 @@ func (s *Server) budgetsReport(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
 		return
 	}
-	end := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, loc).Add(-time.Nanosecond)
+	end := timerange.EndOfMonth(start)
 
 	ctx, user := c.Request.Context(), sessionUserUID(c)
 	cats, err := s.Store.ListCategories(ctx, user, category.TypeExpense)
@@ -83,7 +76,7 @@ func (s *Server) budgetsReport(c *gin.Context) {
 	}
 	out := report.Budgets{
 		Report:  report.BudgetsID,
-		Month:   start.Format("2006-01"),
+		Month:   start.Format(timerange.MonthLayout),
 		From:    start.Format(time.RFC3339),
 		To:      end.Format(time.RFC3339Nano),
 		Budgets: []report.BudgetStatus{},
@@ -357,8 +350,8 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 		return
 	}
 	loc := time.UTC
-	if raw := strings.TrimSpace(queryTime(c, "tz")); raw != "" {
-		loc, _ = parseZone(raw) // already validated by parseTimeRange
+	if strings.TrimSpace(queryTime(c, "tz")) != "" {
+		loc = queryZone(c, fields) // already validated by parseTimeRange
 	} else if from != nil {
 		loc = from.Location()
 	} else if to != nil {
@@ -383,11 +376,9 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 	if to != nil {
 		end = to.In(loc)
 	} else {
-		t := now().In(loc)
-		end = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc).Add(-time.Nanosecond)
+		end = timerange.EndOfDay(now().In(loc))
 		if from != nil && from.After(end) {
-			f := from.In(loc)
-			end = time.Date(f.Year(), f.Month(), f.Day()+1, 0, 0, 0, 0, loc).Add(-time.Nanosecond)
+			end = timerange.EndOfDay(from.In(loc))
 		}
 	}
 	inRange, err := s.Store.List(ctx, user, store.ListFilter{BalanceUID: uid, From: from, To: &end})
