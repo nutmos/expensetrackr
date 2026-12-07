@@ -175,11 +175,11 @@ func (in CreateInput) ValidateBeginningBalance() (Transaction, error) {
 // may not be a server-recorded type), or the server-recorded type of the
 // transaction being edited (BalanceAdjustment, BeginningBalance).
 func (in CreateInput) validate(fixed Type) (Transaction, error) {
-	fields := validate.Fields{}
+	fieldsErr := validate.Fields{}
 	var exp Transaction
 
 	if err := exp.SetCurrency(in.Currency); err != nil {
-		fields["currency"] = err.Error()
+		fieldsErr["currency"] = err.Error()
 	}
 	exponent, known := money.MinorUnits(exp.Currency)
 
@@ -198,29 +198,29 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		}
 		minor, err := parse(string(in.Amount), exponent)
 		if err != nil {
-			fields["amount"] = err.Error()
+			fieldsErr["amount"] = err.Error()
 		} else {
 			exp.AmountMinor = minor
 			exp.Amount = money.FormatAmount(minor, exponent)
 		}
 	} else if strings.TrimSpace(string(in.Amount)) == "" {
-		fields["amount"] = "is required"
+		fieldsErr["amount"] = "is required"
 	}
 
 	tt, okType := ParseType(in.Type)
 	if fixed != "" {
 		tt, okType = fixed, true
 	} else if normalizeType(in.Type) == BalanceAdjustment {
-		fields["type"] = ErrAdjustmentType
+		fieldsErr["type"] = ErrAdjustmentType
 	} else if normalizeType(in.Type) == BeginningBalance {
-		fields["type"] = ErrBeginningBalanceType
+		fieldsErr["type"] = ErrBeginningBalanceType
 	} else if !okType {
-		fields["type"] = "must be one of: expense, income, transfer, asset_purchase, return_on_investment, asset_sale, repay_debt"
+		fieldsErr["type"] = "must be one of: expense, income, transfer, asset_purchase, return_on_investment, asset_sale, repay_debt"
 	}
 	exp.Type = tt
 
 	if err := exp.SetBalanceUID(in.BalanceUID); err != nil {
-		fields["balance_uid"] = err.Error()
+		fieldsErr["balance_uid"] = err.Error()
 	}
 
 	// to_balance_uid is only checked once the type is known.
@@ -228,14 +228,14 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	if !okType { // Do Nothing
 	} else if !tt.HasDestination() {
 		if to != "" {
-			fields["to_balance_uid"] = errDestTypes
+			fieldsErr["to_balance_uid"] = errDestTypes
 		}
 	} else if to == "" {
-		fields["to_balance_uid"] = "is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
+		fieldsErr["to_balance_uid"] = "is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
 	} else if !to.Valid() {
-		fields["to_balance_uid"] = "must be a UUID (the uid of a balance)"
+		fieldsErr["to_balance_uid"] = "must be a UUID (the uid of a balance)"
 	} else if to == exp.BalanceUID {
-		fields["to_balance_uid"] = "must differ from balance_uid"
+		fieldsErr["to_balance_uid"] = "must differ from balance_uid"
 	} else {
 		exp.ToBalanceUID = &to
 	}
@@ -243,14 +243,14 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	// Splits; checked before the category, which a split transaction may
 	// not have (each split has its own).
 	if okType || len(in.Splits) > 0 {
-		validateSplits(in, tt, okType, exponent, known, splitAmount, fields, &exp)
+		validateSplits(in, tt, okType, exponent, known, splitAmount, fieldsErr, &exp)
 	}
 
 	// Interest and fees of a debt repayment; checked before the category,
 	// which a repayment may only have when it has charges.
 	if okType {
-		validateCharges(in, tt, exponent, known, fields, &exp)
-		validateSaleResult(in, tt, exponent, known, fields, &exp)
+		validateCharges(in, tt, exponent, known, fieldsErr, &exp)
+		validateSaleResult(in, tt, exponent, known, fieldsErr, &exp)
 	}
 
 	// A category is required for every type but transfer, repay_debt and
@@ -261,32 +261,32 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	cat := common_type.NormalizeUID(in.CategoryUID)
 	if len(in.Splits) > 0 {
 		if cat != "" {
-			fields["category_uid"] = errSplitCategory
+			fieldsErr["category_uid"] = errSplitCategory
 		}
 	} else if cat == "" {
 		if okType && tt.NeedsCategory() {
-			fields["category_uid"] = "is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
+			fieldsErr["category_uid"] = "is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
 		}
 	} else if okType && tt == RepayDebt && exp.ChargesMinor() == 0 {
-		if !fields.Has("interest_amount") {
-			if !fields.Has("fee_amount") {
-				fields["category_uid"] = errRepayCategory
+		if !fieldsErr.Has("interest_amount") {
+			if !fieldsErr.Has("fee_amount") {
+				fieldsErr["category_uid"] = errRepayCategory
 			}
 		}
 	} else if okType && tt == AssetSale && exp.GainLossValue() == 0 {
-		if !fields.Has("gain_loss") {
-			fields["category_uid"] = errSaleCategory
+		if !fieldsErr.Has("gain_loss") {
+			fieldsErr["category_uid"] = errSaleCategory
 		}
 	} else if okType && !tt.NeedsCategory() && tt != RepayDebt && tt != AssetSale {
-		fields["category_uid"] = "is not allowed for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
+		fieldsErr["category_uid"] = "is not allowed for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
 	} else if !cat.Valid() {
-		fields["category_uid"] = "must be a UUID (the uid of a category)"
+		fieldsErr["category_uid"] = "must be a UUID (the uid of a category)"
 	} else {
 		exp.CategoryUID = &cat
 	}
 
 	if t, err := ParseTimestamp(in.SpentAt); err != nil {
-		fields["spent_at"] = err.Error()
+		fieldsErr["spent_at"] = err.Error()
 	} else {
 		exp.SpentTime = t
 		exp.SpentAt = t.Truncate(time.Second).Format(time.RFC3339)
@@ -294,15 +294,15 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 
 	if okType && tt != Transfer {
 		if strings.TrimSpace(string(in.ToAmount)) != "" {
-			fields["to_amount"] = "is only allowed when type is transfer"
+			fieldsErr["to_amount"] = "is only allowed when type is transfer"
 		}
 		if strings.TrimSpace(in.ToCurrency) != "" {
-			fields["to_currency"] = "is only allowed when type is transfer"
+			fieldsErr["to_currency"] = "is only allowed when type is transfer"
 		}
 	}
 
 	if okType {
-		validateForeign(in, tt, exp.Currency, fields, &exp)
+		validateForeign(in, tt, exp.Currency, fieldsErr, &exp)
 	}
 
 	dir := ""
@@ -311,12 +311,12 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	}
 	if !tt.HasDirection() || !okType {
 		if dir != "" {
-			fields["adjustment_direction"] = "is only allowed when editing a balance_adjustment or beginning_balance"
+			fieldsErr["adjustment_direction"] = "is only allowed when editing a balance_adjustment or beginning_balance"
 		}
 	} else if dir == "" {
-		fields["adjustment_direction"] = "is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ") + " (increase or decrease)"
+		fieldsErr["adjustment_direction"] = "is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ") + " (increase or decrease)"
 	} else if dir != string(Increase) && dir != string(Decrease) {
-		fields["adjustment_direction"] = "must be increase or decrease"
+		fieldsErr["adjustment_direction"] = "must be increase or decrease"
 	} else {
 		d := Direction(dir)
 		exp.AdjustmentDirection = &d
@@ -324,24 +324,24 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 
 	var msg string
 	exp.Note, msg = validate.Text(in.Note, false, MaxNoteLen)
-	fields.Add("note", msg)
+	fieldsErr.Add("note", msg)
 
 	// A nil ImportRef means none (create) / keep the stored ref (PUT).
 	if in.ImportRef != nil {
 		if ref := strings.TrimSpace(*in.ImportRef); ref != "" {
 			if tt.ServerRecorded() {
-				fields["import_ref"] = "is not allowed for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
+				fieldsErr["import_ref"] = "is not allowed for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
 			} else if msg := validate.TooLong(ref, MaxImportRefLen); msg != "" {
-				fields["import_ref"] = msg
+				fieldsErr["import_ref"] = msg
 			} else if strings.ContainsFunc(ref, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-				fields["import_ref"] = "must not contain control characters"
+				fieldsErr["import_ref"] = "must not contain control characters"
 			} else {
 				exp.ImportRef = &ref
 			}
 		}
 	}
 
-	if err := fields.Err(); err != nil {
+	if err := fieldsErr.Err(); err != nil {
 		return Transaction{}, err
 	}
 	return exp, nil
@@ -399,11 +399,13 @@ func validateForeign(in CreateInput, tt Type, cur string, fields validate.Fields
 	exp.ForeignAmountMinor, exp.ForeignAmount, exp.ForeignCurrency = &minor, &amt, &fc
 }
 
-// errSplitCategory is the category_uid message for a split transaction.
-const errSplitCategory = "is not allowed with splits (each split has its own category_uid)"
+const (
+	// errSplitCategory is the category_uid message for a split transaction.
+	errSplitCategory = "is not allowed with splits (each split has its own category_uid)"
 
-// errSplitTypes is the splits message for a type that cannot be split.
-const errSplitTypes = "are only allowed when type is expense or income"
+	// errSplitTypes is the splits message for a type that cannot be split.
+	errSplitTypes = "are only allowed when type is expense or income"
+)
 
 // validateSplits checks the optional splits of an expense or income:
 // MinSplits..MaxSplits items, each with an amount > 0 in the transaction
@@ -479,13 +481,15 @@ func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, s
 	exp.Splits = splits
 }
 
-// errRepayCategory is the category_uid message for a repay_debt without
-// interest or fees.
-const errRepayCategory = "is only allowed for a repay debt with interest_amount or fee_amount (it is the expense category of those charges)"
+const (
+	// errRepayCategory is the category_uid message for a repay_debt without
+	// interest or fees.
+	errRepayCategory = "is only allowed for a repay debt with interest_amount or fee_amount (it is the expense category of those charges)"
 
-// errChargesTypes is the message for interest_amount / fee_amount sent with a
-// type other than repay_debt.
-const errChargesTypes = "is only allowed when type is repay_debt"
+	// errChargesTypes is the message for interest_amount / fee_amount sent with a
+	// type other than repay_debt.
+	errChargesTypes = "is only allowed when type is repay_debt"
+)
 
 // validateCharges checks the optional interest_amount and fee_amount of a
 // debt repayment: plain decimals of 0 or more in the transaction currency
@@ -531,17 +535,19 @@ func validateCharges(in CreateInput, tt Type, exponent int, known bool, fields v
 	}
 }
 
-// errSaleCategory is the category_uid message for an asset_sale without a
-// gain or loss.
-const errSaleCategory = "is only allowed for an asset sale with a gain_loss other than 0 (it is the income category of a gain or the expense category of a loss)"
+const (
+	// errSaleCategory is the category_uid message for an asset_sale without a
+	// gain or loss.
+	errSaleCategory = "is only allowed for an asset sale with a gain_loss other than 0 (it is the income category of a gain or the expense category of a loss)"
 
-// errSaleTypes is the message for gain_loss / entire_asset_sale sent with a
-// type other than asset_sale.
-const errSaleTypes = "is only allowed when type is asset_sale"
+	// errSaleTypes is the message for gain_loss / entire_asset_sale sent with a
+	// type other than asset_sale.
+	errSaleTypes = "is only allowed when type is asset_sale"
 
-// errSaleZeroPrincipal is the gain_loss message for an asset_sale with a
-// principal (amount) of 0 and no gain.
-const errSaleZeroPrincipal = "must be a gain (greater than 0) when the principal (amount) is 0: the whole proceeds are then profit"
+	// errSaleZeroPrincipal is the gain_loss message for an asset_sale with a
+	// principal (amount) of 0 and no gain.
+	errSaleZeroPrincipal = "must be a gain (greater than 0) when the principal (amount) is 0: the whole proceeds are then profit"
+)
 
 // validateSaleResult checks the optional gain_loss and entire_asset_sale of
 // an asset sale: gain_loss is a signed plain decimal in the transaction
