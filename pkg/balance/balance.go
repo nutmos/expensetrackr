@@ -63,16 +63,13 @@ func (b *Balance) SetAmounts(scale int, bal, debt, limit *int64) {
 	b.Available, b.AvailableMinor, b.OverLimit = nil, nil, nil
 	format := func(v int64) *string { s := money.FormatAmount(v, scale); return &s }
 	if bal != nil {
-		v := *bal
-		b.BalanceMinor, b.Balance = &v, format(v)
+		b.BalanceMinor, b.Balance = new(*bal), format(*bal)
 	}
 	if debt != nil {
-		v := *debt
-		b.DebtMinor, b.Debt = &v, format(v)
+		b.DebtMinor, b.Debt = new(*debt), format(*debt)
 	}
 	if limit != nil {
-		v := *limit
-		b.LimitMinor, b.Limit = &v, format(v)
+		b.LimitMinor, b.Limit = new(*limit), format(*limit)
 	}
 	if debt != nil && limit != nil {
 		over := *debt > *limit

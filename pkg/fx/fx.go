@@ -21,23 +21,25 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/money"
 )
 
-// DefaultBaseURL is the canonical Frankfurter API base (api.frankfurter.app
-// redirects here).
-const DefaultBaseURL = "https://api.frankfurter.dev/v1"
+const (
+	// DefaultBaseURL is the canonical Frankfurter API base (api.frankfurter.app
+	// redirects here).
+	DefaultBaseURL = "https://api.frankfurter.dev/v1"
 
-// Source is the rate_source value for rates fetched from Frankfurter.
-const Source = "frankfurter"
+	// Source is the rate_source value for rates fetched from Frankfurter.
+	Source = "frankfurter"
 
-// unsupportedTTL is how long a pair Frankfurter answered "no rate" for is
-// sent straight to the fallback source without asking Frankfurter again.
-const unsupportedTTL = time.Hour
+	// unsupportedTTL is how long a pair Frankfurter answered "no rate" for is
+	// sent straight to the fallback source without asking Frankfurter again.
+	unsupportedTTL = time.Hour
 
-// LatestTTL is how long a 'latest' (or recent-date) lookup is cached.
-const LatestTTL = 3 * time.Hour
+	// LatestTTL is how long a 'latest' (or recent-date) lookup is cached.
+	LatestTTL = 3 * time.Hour
 
-// settledAfter: a requested date this many days in the past maps to a final
-// ECB working day, so its lookup is cached forever.
-const settledAfter = 7 * 24 * time.Hour
+	// settledAfter: a requested date this many days in the past maps to a final
+	// ECB working day, so its lookup is cached forever.
+	settledAfter = 7 * 24 * time.Hour
+)
 
 var (
 	// ErrUnsupported: no rate source has a rate for this currency pair.
