@@ -219,7 +219,9 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	}
 	exp.Type = tt
 
-	exp.SetBalanceUID(in.BalanceUID)
+	if err := exp.SetBalanceUID(in.BalanceUID); err != nil {
+		fields["balance_uid"] = err.Error()
+	}
 
 	// to_balance_uid is only checked once the type is known.
 	to := common_type.NormalizeUID(in.ToBalanceUID)
