@@ -127,7 +127,7 @@ Example:
 ```
 GET /api/users/<uid>/preferences      → 200 {"base_currency":"USD","currencies":[]}
 PUT /api/users/<uid>/preferences {"base_currency":"thb","currencies":["usd","SGD"]} → 200 {"base_currency":"THB","currencies":["SGD","USD"]}
-PUT /api/users/<uid>/preferences {"base_currency":"XYZ"} → 400 {"error":"invalid preferences","fields":{"base_currency":"must be a supported ISO 4217 currency code (see /api/currencies)"}}
+PUT /api/users/<uid>/preferences {"base_currency":"XYZ"} → 400 {"error":"invalid preferences","fields":{"base_currency":"\"XYZ\" is not a supported ISO 4217 currency code (see /api/currencies)"}}
 ```
 
 ## Auth-readiness decisions

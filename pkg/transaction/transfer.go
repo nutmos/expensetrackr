@@ -37,7 +37,7 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 		return nil
 	}
 	rawTo := strings.TrimSpace(string(in.ToAmount))
-	if tc := strings.ToUpper(strings.TrimSpace(in.ToCurrency)); tc != "" && tc != dst.Currency {
+	if tc := money.NormalizeCurrency(in.ToCurrency); tc != "" && tc != dst.Currency {
 		return validate.Field("to_currency", fmt.Sprintf("must be %s, the currency of the destination balance %q", dst.Currency, dst.Name))
 	}
 	if src.Currency != e.Currency {

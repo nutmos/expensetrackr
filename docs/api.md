@@ -160,7 +160,7 @@ Validation error (HTTP 422):
 
 ```json
 {"error":"validation failed","fields":{
-  "currency":"\"XYZ\" is not a recognised ISO 4217 currency code",
+  "currency":"\"XYZ\" is not a supported ISO 4217 currency code (see /api/currencies)",
   "spent_at":"must be an RFC 3339 / ISO 8601 date-time with a timezone offset, e.g. 2026-10-06T21:06:00+08:00"}}
 ```
 

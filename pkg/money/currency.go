@@ -1,5 +1,10 @@
 package money
 
+import (
+	"fmt"
+	"strings"
+)
+
 // currencyMinorUnits maps active ISO 4217 alphabetic codes to their number of
 // minor-unit digits (the "exponent"). Most currencies use 2; the exceptions are
 // listed explicitly. Source: ISO 4217 list one (active codes), precious metals
@@ -49,4 +54,31 @@ func init() {
 func MinorUnits(code string) (int, bool) {
 	n, ok := currencyMinorUnits[code]
 	return n, ok
+}
+
+// NormalizeCurrency trims and upper-cases an ISO 4217 code as sent by a
+// client. It does not check the code; see ParseCurrency.
+func NormalizeCurrency(s string) string { return strings.ToUpper(strings.TrimSpace(s)) }
+
+// UnsupportedCurrency is the field message for raw, a code (as the client
+// sent it) that is not a supported ISO 4217 currency.
+func UnsupportedCurrency(raw string) string {
+	return fmt.Sprintf("%q is not a supported ISO 4217 currency code (see /api/currencies)", raw)
+}
+
+// ParseCurrency normalizes s and looks up its minor units. msg is the field
+// message: "" when the code is supported, "is required" when s is blank, or
+// UnsupportedCurrency(s). exponent is meaningful only when msg is "". Callers
+// for which a blank code is allowed, or needs a different message, check
+// code == "" first.
+func ParseCurrency(s string) (code string, exponent int, msg string) {
+	code = NormalizeCurrency(s)
+	if code == "" {
+		return "", 0, "is required"
+	}
+	exponent, ok := MinorUnits(code)
+	if !ok {
+		return code, 0, UnsupportedCurrency(s)
+	}
+	return code, exponent, ""
 }
