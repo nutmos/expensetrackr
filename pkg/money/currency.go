@@ -50,3 +50,8 @@ func MinorUnits(code string) (int, bool) {
 	n, ok := currencyMinorUnits[code]
 	return n, ok
 }
+
+func KnownCurrency(code string) bool {
+	_, ok := MinorUnits(code)
+	return ok
+}

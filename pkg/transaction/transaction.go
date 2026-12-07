@@ -178,14 +178,10 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	fields := validate.Fields{}
 	var exp Transaction
 
-	cur := strings.ToUpper(strings.TrimSpace(in.Currency))
-	exponent, known := money.MinorUnits(cur)
-	if cur == "" {
-		fields["currency"] = "is required"
-	} else if !known {
-		fields["currency"] = fmt.Sprintf("%q is not a recognised ISO 4217 currency code", in.Currency)
+	if err := exp.SetCurrency(in.Currency); err != nil {
+		fields["currency"] = err.Error()
 	}
-	exp.Currency = cur
+	exponent, known := money.MinorUnits(exp.Currency)
 
 	// With splits, amount may be omitted: it is their sum (validateSplits).
 	splitAmount := len(in.Splits) > 0 && strings.TrimSpace(string(in.Amount)) == ""
@@ -223,14 +219,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	}
 	exp.Type = tt
 
-	uid := common_type.NormalizeUID(in.BalanceUID)
-
-	if uid == "" {
-		fields["balance_uid"] = "is required"
-	} else if !uid.Valid() {
-		fields["balance_uid"] = "must be a UUID (the uid of a balance)"
-	}
-	exp.BalanceUID = uid
+	exp.SetBalanceUID(in.BalanceUID)
 
 	// to_balance_uid is only checked once the type is known.
 	to := common_type.NormalizeUID(in.ToBalanceUID)
@@ -243,7 +232,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		fields["to_balance_uid"] = "is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
 	} else if !to.Valid() {
 		fields["to_balance_uid"] = "must be a UUID (the uid of a balance)"
-	} else if to == uid {
+	} else if to == exp.BalanceUID {
 		fields["to_balance_uid"] = "must differ from balance_uid"
 	} else {
 		exp.ToBalanceUID = &to
@@ -311,7 +300,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	}
 
 	if okType {
-		validateForeign(in, tt, cur, fields, &exp)
+		validateForeign(in, tt, exp.Currency, fields, &exp)
 	}
 
 	dir := ""
@@ -741,5 +730,33 @@ func (e *Transaction) AttachCategory(c category.Category) error {
 	}
 	uid := c.UID
 	e.CategoryUID = &uid
+	return nil
+}
+
+func (e *Transaction) SetCurrency(cur string) error {
+	cur = strings.ToUpper(strings.TrimSpace(cur))
+	if cur == "" {
+		return fmt.Errorf("is required")
+	}
+
+	known := money.KnownCurrency(cur)
+	if !known {
+		return fmt.Errorf("%q is not a recognised ISO 4217 currency code", cur)
+	}
+
+	e.Currency = cur
+	return nil
+}
+
+func (e *Transaction) SetBalanceUID(uid string) error {
+	nUID := common_type.NormalizeUID(uid)
+	if uid == "" {
+		return errors.New("is required")
+	}
+
+	if !nUID.Valid() {
+		return errors.New("must be a UUID (the uid of a balance)")
+	}
+	e.BalanceUID = nUID
 	return nil
 }
