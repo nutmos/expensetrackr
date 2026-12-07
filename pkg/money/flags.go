@@ -63,7 +63,7 @@ func regionFlag(region string) string {
 // countries. It returns "" for a code it cannot place (not three letters, or
 // an unknown X… code whose prefix is not a country).
 func Flag(code string) string {
-	code = strings.ToUpper(strings.TrimSpace(code))
+	code = NormalizeCurrency(code)
 	if len(code) != 3 {
 		return ""
 	}

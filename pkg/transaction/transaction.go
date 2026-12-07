@@ -182,13 +182,9 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	fields := validate.Fields{}
 	var exp Transaction
 
-	cur := strings.ToUpper(strings.TrimSpace(in.Currency))
-	exponent, known := money.MinorUnits(cur)
-	if cur == "" {
-		fields["currency"] = "is required"
-	} else if !known {
-		fields["currency"] = fmt.Sprintf("%q is not a recognised ISO 4217 currency code", in.Currency)
-	}
+	cur, exponent, curMsg := money.ParseCurrency(in.Currency)
+	fields.Add("currency", curMsg)
+	known := curMsg == ""
 	exp.Currency = cur
 
 	// With splits, amount may be omitted: it is their sum (validateSplits).
@@ -370,7 +366,7 @@ const errForeignTypes = "is only allowed when type is expense, income, asset_pur
 // fields; a valid pair is set on exp.
 func validateForeign(in CreateInput, tt Type, cur string, fields validate.Fields, exp *Transaction) {
 	rawAmt := strings.TrimSpace(string(in.ForeignAmount))
-	fc := strings.ToUpper(strings.TrimSpace(in.ForeignCurrency))
+	fc := money.NormalizeCurrency(in.ForeignCurrency)
 	if rawAmt == "" && fc == "" {
 		return
 	}
@@ -387,9 +383,10 @@ func validateForeign(in CreateInput, tt Type, cur string, fields validate.Fields
 		fields["foreign_currency"] = "is required when foreign_amount is set"
 		return
 	}
-	exponent, known := money.MinorUnits(fc)
+	_, exponent, msg := money.ParseCurrency(in.ForeignCurrency)
+	known := msg == ""
 	if !known {
-		fields["foreign_currency"] = fmt.Sprintf("%q is not a recognised ISO 4217 currency code", in.ForeignCurrency)
+		fields["foreign_currency"] = msg
 	} else if fc == cur {
 		fields["foreign_currency"] = "must differ from currency (omit foreign_amount and foreign_currency for a transaction in its own currency)"
 	}

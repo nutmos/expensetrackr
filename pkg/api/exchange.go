@@ -94,14 +94,13 @@ func (s *Server) rate(c *gin.Context, from, to, date string, loc *time.Location)
 // (date optional: latest). Used by the web form to preview a conversion.
 func (s *Server) getExchangeRate(c *gin.Context) {
 	fields := map[string]string{}
-	from := strings.ToUpper(strings.TrimSpace(c.Query("from")))
-	to := strings.ToUpper(strings.TrimSpace(c.Query("to")))
-	for name, v := range map[string]string{"from": from, "to": to} {
-		if v == "" {
-			fields[name] = "is required"
-		} else if _, ok := money.MinorUnits(v); !ok {
-			fields[name] = "is not a recognised ISO 4217 currency code"
-		}
+	from, _, msg := money.ParseCurrency(c.Query("from"))
+	if msg != "" {
+		fields["from"] = msg
+	}
+	to, _, msg := money.ParseCurrency(c.Query("to"))
+	if msg != "" {
+		fields["to"] = msg
 	}
 	date := strings.TrimSpace(c.Query("date"))
 	if date != "" {
