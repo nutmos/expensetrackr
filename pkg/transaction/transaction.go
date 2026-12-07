@@ -101,22 +101,18 @@ const (
 )
 
 func sourceRule(tt Type) string {
-	if tt == Expense {
+	switch tt {
+	case Expense:
 		return errSourceExpense
-	}
-	if tt == Income {
+	case Income:
 		return errSourceIncome
-	}
-	if tt == AssetPurchase {
+	case AssetPurchase:
 		return errSourceAssetPurchase
-	}
-	if tt == ReturnOnInvestment {
+	case ReturnOnInvestment:
 		return errSourceROI
-	}
-	if tt == AssetSale {
+	case AssetSale:
 		return errSourceAssetSale
-	}
-	if tt == RepayDebt {
+	case RepayDebt:
 		return errSourceRepayDebt
 	}
 	return errSourceGeneric
