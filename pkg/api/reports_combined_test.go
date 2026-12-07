@@ -18,8 +18,8 @@ func TestCombinedReports(t *testing.T) {
 	mustTx(t, h, `{"type":"expense","amount":"100","currency":"THB","balance_uid":"`+thb+`","category_uid":"`+food+`","spent_at":"2026-10-05T12:00:00+07:00"}`)
 	mustTx(t, h, `{"type":"expense","amount":"10","currency":"USD","balance_uid":"`+usd+`","category_uid":"`+food+`","spent_at":"2026-10-06T12:00:00+07:00"}`)
 
-	// Income & expenses in THB, at the rate of the to date (a Saturday:
-	// Friday's rate).
+	// Income & expenses in THB, each day at its own rate (10 USD spent on
+	// Tuesday 2026-10-06).
 	q := url.Values{"from": {"2026-10-01"}, "to": {"2026-10-10"}, "tz": {"Asia/Bangkok"}, "currency": {"thb"}}
 	rec, body := do(t, h, "GET", "/api/reports/income-expense?"+q.Encode(), "")
 	if rec.Code != 200 {
@@ -38,10 +38,10 @@ func TestCombinedReports(t *testing.T) {
 	}
 	conv := body["conversion"].(map[string]any)
 	rates := conv["rates"].([]any)
-	if conv["currency"] != "THB" || conv["error"] != nil || len(rates) != 1 {
+	if conv["currency"] != "THB" || conv["method"] != "daily" || conv["error"] != nil || len(rates) != 1 {
 		t.Fatalf("conversion: %v", conv)
 	}
-	if r := rates[0].(map[string]any); r["from"] != "USD" || r["to"] != "THB" || r["rate"] != "33.615" || r["date"] != "2026-10-09" {
+	if r := rates[0].(map[string]any); r["from"] != "USD" || r["to"] != "THB" || r["rate"] != "33.615" || r["date"] != "2026-10-06" || r["source"] != "frankfurter" {
 		t.Errorf("rate: %v", r)
 	}
 
@@ -118,5 +118,58 @@ func TestCombinedReportsEmpty(t *testing.T) {
 		if rec.Code != 200 || body["combined"] != nil || body["conversion"] != nil {
 			t.Errorf("%s: %d %v", p, rec.Code, body)
 		}
+	}
+}
+
+// TestNonECBCurrency: a currency Frankfurter has no rate for (VND) is
+// converted with the currency-api fallback, in transfers and reports.
+func TestNonECBCurrency(t *testing.T) {
+	ff, _ := fakeFrankfurter(t)
+	ca, caHits := fakeCurrencyAPI(t)
+	h, _ := newFXServerWithFallback(t, ff.URL, ca.URL+"/pkg")
+	thb := seedPayable(t, h, "Baht", "THB")
+	vnd := seedPayable(t, h, "Dong", "VND")
+
+	// Rate preview.
+	rec, b := do(t, h, "GET", "/api/exchange-rates?from=VND&to=THB&date=2026-10-06", "")
+	if rec.Code != 200 || b["rate"] != "0.0013" || b["source"] != "currency_api" || b["date"] != "2026-10-06" {
+		t.Fatalf("rate: %d %v", rec.Code, b)
+	}
+	// A transfer converted at the fallback rate: 1,000,000 VND = 1,300 THB.
+	rec, b = do(t, h, "POST", "/api/transactions", transferBody(vnd, thb, "1000000", "VND", "2026-10-07T09:00:00+07:00", ""))
+	if rec.Code != 201 || b["to_amount"] != "1300.00" || b["rate_source"] != "currency_api" || b["rate_date"] != "2026-10-07" {
+		t.Fatalf("transfer: %d %v", rec.Code, b)
+	}
+	// The income & expense report converts VND at each day's rate.
+	food := mkCat(t, h, "Food", "expense")["uid"].(string)
+	mustTx(t, h, `{"type":"expense","amount":"100000","currency":"VND","balance_uid":"`+vnd+`","category_uid":"`+food+`","spent_at":"2026-10-05T12:00:00+07:00"}`)
+	mustTx(t, h, `{"type":"expense","amount":"200000","currency":"VND","balance_uid":"`+vnd+`","category_uid":"`+food+`","spent_at":"2026-10-06T12:00:00+07:00"}`)
+	rec, body := do(t, h, "GET", "/api/reports/income-expense?from=2026-10-01&to=2026-10-31&tz=Asia/Bangkok&currency=THB", "")
+	if rec.Code != 200 {
+		t.Fatalf("income-expense: %d %v", rec.Code, body)
+	}
+	comb, _ := body["combined"].(map[string]any)
+	if comb == nil || comb["expense"] != "390.00" {
+		t.Fatalf("combined: %v (conversion %v)", body["combined"], body["conversion"])
+	}
+	rates := body["conversion"].(map[string]any)["rates"].([]any)
+	if len(rates) != 2 || rates[0].(map[string]any)["date"] != "2026-10-05" || rates[1].(map[string]any)["date"] != "2026-10-06" ||
+		rates[0].(map[string]any)["source"] != "currency_api" {
+		t.Errorf("rates: %v", rates)
+	}
+	// Cached: the same report asks the fallback nothing more.
+	before := caHits.Load()
+	do(t, h, "GET", "/api/reports/income-expense?from=2026-10-01&to=2026-10-31&tz=Asia/Bangkok&currency=THB", "")
+	if caHits.Load() != before {
+		t.Errorf("fallback hits %d -> %d on a cached report", before, caHits.Load())
+	}
+	// Assets & liabilities at the latest fallback rate: 11300.00 THB, and
+	// 10,000 - 1,000,000 - 300,000 = -1,290,000 VND = -1677.00 THB.
+	rec, body = do(t, h, "GET", "/api/reports/assets-liabilities?currency=THB", "")
+	if comb, _ := body["combined"].(map[string]any); rec.Code != 200 || comb == nil || comb["assets"] != "9623.00" {
+		t.Errorf("assets-liabilities: %d %v %v", rec.Code, body["combined"], body["conversion"])
+	}
+	if m := body["conversion"].(map[string]any)["method"]; m != "latest" {
+		t.Errorf("assets-liabilities method: %v", m)
 	}
 }

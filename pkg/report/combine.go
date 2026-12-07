@@ -19,23 +19,89 @@ import (
 // group of amounts is converted and rounded (half away from zero) to the
 // target's minor units once, then summed, so the category amounts of the
 // combined section still add up to its totals.
+//
+// Income and expenses (and budgets) convert at daily rates: a group is one
+// currency, category and day, converted at the rate of that day, like the
+// rate a transfer on that day would use. Assets and liabilities are balances
+// as of now, converted at the latest rates.
+
+// Conversion methods (Conversion.Method).
+const (
+	MethodDaily  = "daily"  // each day's amounts at that day's rate
+	MethodLatest = "latest" // everything at the latest rate
+)
 
 // Conversion describes how the combined section was made.
 type Conversion struct {
-	Currency string     `json:"currency"` // the target currency
-	Rates    []fx.Quote `json:"rates"`    // one per other currency in the report (to = Currency), alphabetical by from
+	Currency string `json:"currency"` // the target currency
+	Method   string `json:"method"`   // MethodDaily or MethodLatest
+	// Rates are the rates used (to = Currency), by from currency and then
+	// date: one per other currency with MethodLatest, one per distinct
+	// rate date with MethodDaily.
+	Rates []fx.Quote `json:"rates"`
 	// Error says why the report has no combined section (a rate could not
 	// be looked up); null when it has one.
 	Error *string `json:"error"`
 }
 
-// FlowCurrencies returns the distinct currencies of rows, alphabetical.
-func FlowCurrencies(rows []FlowRow) []string {
-	seen := map[string]bool{}
+// DayRates are exchange rates into one target currency by day:
+// DayRates[from][day] is the number of target units per 1 unit of from for
+// amounts spent on day (YYYY-MM-DD).
+type DayRates map[string]map[string]*big.Rat
+
+func (d DayRates) get(cur, day string) (*big.Rat, bool) {
+	r, ok := d[cur][day]
+	return r, ok
+}
+
+// FlowDays maps each currency of rows other than target to the days it has
+// rows on, alphabetical: the daily rates CombineIncomeExpense needs.
+func FlowDays(rows []FlowRow, target string) map[string][]string {
+	need := map[string]map[string]bool{}
 	for _, r := range rows {
-		seen[r.Currency] = true
+		if r.Currency == target {
+			continue
+		}
+		if need[r.Currency] == nil {
+			need[r.Currency] = map[string]bool{}
+		}
+		need[r.Currency][r.Day] = true
 	}
-	return sortedKeys(seen)
+	out := make(map[string][]string, len(need))
+	for cur, days := range need {
+		out[cur] = sortedKeys(days)
+	}
+	return out
+}
+
+// ParseDayRates turns the quotes looked up for each currency and day
+// (quotes[from][day]) into DayRates, and returns the distinct quotes used,
+// ordered by from currency and then date.
+func ParseDayRates(quotes map[string]map[string]fx.Quote) (DayRates, []fx.Quote, error) {
+	out := make(DayRates, len(quotes))
+	used := []fx.Quote{}
+	seen := map[fx.Quote]bool{}
+	for cur, days := range quotes {
+		out[cur] = make(map[string]*big.Rat, len(days))
+		for day, q := range days {
+			r, ok := new(big.Rat).SetString(q.Rate)
+			if !ok || r.Sign() <= 0 {
+				return nil, nil, fmt.Errorf("invalid rate %q for %s", q.Rate, cur)
+			}
+			out[cur][day] = r
+			if !seen[q] {
+				seen[q] = true
+				used = append(used, q)
+			}
+		}
+	}
+	sort.Slice(used, func(i, j int) bool {
+		if used[i].From != used[j].From {
+			return used[i].From < used[j].From
+		}
+		return used[i].Date < used[j].Date
+	})
+	return out, used, nil
 }
 
 // BalanceCurrencies returns the distinct currencies of the balances counted
@@ -108,9 +174,10 @@ func targetScale(target string) int {
 }
 
 // CombineIncomeExpense is the income & expense report of rows with every
-// currency converted into target. rates must hold a rate for every currency
-// of rows other than target. Returns nil when rows has nothing to report.
-func CombineIncomeExpense(rows []FlowRow, names map[common_type.UID]string, target string, rates map[string]*big.Rat) (*CurrencyFlow, error) {
+// currency converted into target, each row at the rate of its day. rates
+// must hold a rate for every currency and day of rows other than target
+// (see FlowDays). Returns nil when rows has nothing to report.
+func CombineIncomeExpense(rows []FlowRow, names map[common_type.UID]string, target string, rates DayRates) (*CurrencyFlow, error) {
 	scale := targetScale(target)
 	conv := make([]FlowRow, 0, len(rows))
 	for _, r := range rows {
@@ -119,9 +186,9 @@ func CombineIncomeExpense(rows []FlowRow, names map[common_type.UID]string, targ
 		if r.Currency == target {
 			c.SumMinor = money.RescaleMinor(r.SumMinor, r.Scale, scale)
 		} else {
-			rate, ok := rates[r.Currency]
+			rate, ok := rates.get(r.Currency, r.Day)
 			if !ok {
-				return nil, fmt.Errorf("no exchange rate from %s to %s", r.Currency, target)
+				return nil, fmt.Errorf("no exchange rate from %s to %s on %s", r.Currency, target, r.Day)
 			}
 			c.SumMinor = convertMinor(r.SumMinor, r.Scale, rate, scale)
 		}

@@ -323,10 +323,33 @@
     }
     sel.value = code;
   }
+  // The signed-in user's preferences (preferences in GET /api/auth/me).
+  // Read on every call, so a change in Settings applies at once; {} if they
+  // can't be read.
+  async function loadPreferences() {
+    try {
+      const res = await fetch("/api/auth/me");
+      if (!res.ok) return {};
+      const me = await res.json();
+      return me.preferences || {};
+    } catch (_) { return {}; }
+  }
+  // The codes a "mine" currency picker offers: the user's currencies plus
+  // the base currency, or null (every currency) when none are chosen.
+  function myCurrencyCodes(prefs) {
+    const list = (prefs && prefs.currencies) || [];
+    if (!list.length) return null;
+    return new Set(prefs.base_currency ? [...list, prefs.base_currency] : list);
+  }
   // Fill a currency <select> with "🇹🇭 THB · Baht" style options (value =
   // plain code; the flag is only in the label, so search by code/name works).
-  async function fillCurrencySelect(sel) {
-    const list = await loadCurrencies();
+  // With { mine: true } only the currencies chosen in Settings (and the base
+  // currency) are offered, when the user chose any; the value already
+  // selected is always kept, so editing an older record never loses it.
+  async function fillCurrencySelect(sel, opts = {}) {
+    const [all, prefs] = await Promise.all([loadCurrencies(), opts.mine ? loadPreferences() : null]);
+    const mine = myCurrencyCodes(prefs);
+    const list = mine ? all.filter((c) => mine.has(c.code)) : all;
     const keep = sel.value;
     sel.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Select a currency…" }));
     for (const c of list) {
@@ -497,7 +520,7 @@
 
   window.App = {
     dateFilter, rememberDateFilter, currentMonthRange,
-    setDateRange, labelCells, loadCurrencies, currencyText, setCurrency, fillCurrencySelect, fmtAmount, fmtBalance, fmtDateTime, fmtDate, fmtTime, uses12Hour,
+    setDateRange, labelCells, loadCurrencies, loadPreferences, currencyText, setCurrency, fillCurrencySelect, fmtAmount, fmtBalance, fmtDateTime, fmtDate, fmtTime, uses12Hour,
     $, cell, button, link, share, shareText, shareButton, clearErrors, showFieldErrors, setStatus,
     setFlash, takeFlash, route, navigate, returnToList, replaceQuery, ifMatch, showConflict, hideConflict,
     isUUID: (s) => UUID_RE.test(s),

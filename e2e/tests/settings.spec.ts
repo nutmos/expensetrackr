@@ -17,6 +17,41 @@ test.describe("settings", () => {
     await expect(page.locator("#b-currency")).toHaveValue("JPY");
   });
 
+  test("the currencies you use limit the currency pickers", async ({ page, account: _ }) => {
+    await page.goto("/settings");
+    await expect(page.locator("#cb-s-base-currency-input")).toHaveValue(/USD/);
+    const add = page.locator("#cb-s-add-currency-input");
+    for (const code of ["THB", "SGD", "THB"]) { // a repeat is ignored
+      await add.click();
+      await add.fill(code);
+      await page.getByRole("option", { name: new RegExp(code) }).first().click();
+      await expect(add).toHaveValue(""); // ready for the next one
+    }
+    const chips = page.locator("#s-currencies li");
+    await expect(chips).toHaveText([/SGD/, /THB/]);
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.locator("#s-form-status")).toHaveText("Settings saved.");
+    const me = await (await page.request.get("/api/auth/me")).json();
+    expect(me.preferences.currencies).toEqual(["SGD", "THB"]);
+
+    // The balance form offers only those and the base currency (USD).
+    await page.goto("/balances/new");
+    await expect(page.locator("#b-currency")).toHaveValue("USD");
+    const offered = await page.locator("#b-currency option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).filter(Boolean));
+    expect(offered).toEqual(["SGD", "THB", "USD"]);
+
+    // Removing every currency offers all of them again.
+    await page.goto("/settings");
+    await expect(chips).toHaveCount(2);
+    await page.getByRole("button", { name: "Remove SGD" }).click();
+    await page.getByRole("button", { name: "Remove THB" }).click();
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.locator("#s-form-status")).toHaveText("Settings saved.");
+    await page.goto("/balances/new");
+    await expect(page.locator("#b-currency")).toHaveValue("USD");
+    expect(await page.locator("#b-currency option").count()).toBeGreaterThan(100);
+  });
+
   test("change the password, then log in with the new one", async ({ page, account }) => {
     await page.goto("/settings");
     await page.getByLabel("Current password").fill(account.password);

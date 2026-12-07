@@ -7,10 +7,45 @@
   const { $, clearErrors, showFieldErrors } = App;
   const form = $("#settings-form");
   const sel = $("#s-base-currency");
+  const addSel = $("#s-add-currency");
+  const chips = $("#s-currencies");
   let path = null; // /api/users/<uid>/preferences of the signed-in user
   let gen = 0;
+  let mine = []; // the currencies list being edited (sorted codes)
 
   function setStatus(text, kind) { App.setStatus($("#s-form-status"), text, kind); }
+
+  // ---- Currencies you use (preferences.currencies) ---------------------------
+  // Shown as removable chips; added with the "Add a currency…" picker. Saved
+  // with the rest of the form.
+  function renderCurrencies() {
+    chips.replaceChildren();
+    chips.hidden = mine.length === 0;
+    for (const code of mine) {
+      const li = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = App.currencyText(code);
+      const rm = App.button("×", "chip-remove", () => {
+        mine = mine.filter((c) => c !== code);
+        renderCurrencies();
+        addSel._combo.input.focus();
+      });
+      rm.setAttribute("aria-label", `Remove ${code}`);
+      rm.title = `Remove ${code}`;
+      li.append(label, rm);
+      chips.append(li);
+    }
+  }
+
+  addSel.addEventListener("change", () => {
+    const code = addSel.value;
+    if (!code) return;
+    if (!mine.includes(code)) {
+      mine = [...mine, code].sort();
+      renderCurrencies();
+    }
+    addSel.value = "";
+  });
 
   async function enter() {
     const my = ++gen;
@@ -21,7 +56,7 @@
       const me = await fetch("/api/auth/me").then((r) => (r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`))));
       path = `/api/users/${encodeURIComponent(me.uid)}/preferences`;
       $("#p-username").value = me.username || "";
-      const [res] = await Promise.all([fetch(path), App.fillCurrencySelect(sel)]);
+      const [res] = await Promise.all([fetch(path), App.fillCurrencySelect(sel), App.fillCurrencySelect(addSel)]);
       const prefs = await res.json().catch(() => ({}));
       if (my !== gen) return;
       if (!res.ok) {
@@ -29,6 +64,10 @@
         return;
       }
       App.setCurrency(sel, prefs.base_currency);
+      addSel.options[0].textContent = "Add a currency…";
+      addSel.value = "";
+      mine = [...(prefs.currencies || [])];
+      renderCurrencies();
       form.hidden = false;
     } catch (err) {
       if (my === gen) setStatus("Could not load settings: " + err.message, "bad");
@@ -46,11 +85,13 @@
       const res = await fetch(path, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ base_currency: sel.value }),
+        body: JSON.stringify({ base_currency: sel.value, currencies: mine }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.ok) {
         App.setCurrency(sel, body.base_currency);
+        mine = [...(body.currencies || [])];
+        renderCurrencies();
         setStatus("Settings saved.", "ok");
       } else {
         showFieldErrors(form, body.fields);
@@ -64,6 +105,7 @@
   });
 
   Combobox.enhance(sel);
+  Combobox.enhance(addSel);
 
   // ---- Password (PUT /api/auth/password) -----------------------------------
   // The server checks the current password and the rules; the two new-password

@@ -13,7 +13,8 @@ func TestPreferencesAPI(t *testing.T) {
 	path := "/api/users/" + me["uid"].(string) + "/preferences"
 
 	// Default before anything is set; also part of the user response.
-	if rec, p := do(t, h, "GET", path, ""); rec.Code != http.StatusOK || len(p) != 1 || p["base_currency"] != user.DefaultBaseCurrency {
+	if rec, p := do(t, h, "GET", path, ""); rec.Code != http.StatusOK || len(p) != 2 || p["base_currency"] != user.DefaultBaseCurrency ||
+		len(p["currencies"].([]any)) != 0 {
 		t.Fatalf("default: %d %v", rec.Code, p)
 	}
 	if _, u := do(t, h, "GET", "/api/auth/me", ""); u["preferences"].(map[string]any)["base_currency"] != user.DefaultBaseCurrency {
@@ -36,6 +37,7 @@ func TestPreferencesAPI(t *testing.T) {
 		{"malformed", `{"base_currency":`, 400, "", "SGD"},
 		{"empty object resets to default", `{}`, 200, "", user.DefaultBaseCurrency},
 		{"round-trip", `{"base_currency":"JPY"}`, 200, "", "JPY"},
+		{"unknown currency in list", `{"base_currency":"JPY","currencies":["THB","XYZ"]}`, 400, "currencies", "JPY"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,6 +52,19 @@ func TestPreferencesAPI(t *testing.T) {
 				t.Errorf("after %s: base_currency %v, want %s", tc.body, p["base_currency"], tc.wantBase)
 			}
 		})
+	}
+
+	// The currencies list: normalized (upper case, sorted, no duplicates),
+	// kept with the base currency, and cleared by a PUT without it.
+	rec, p := do(t, h, "PUT", path, `{"base_currency":"THB","currencies":["usd","THB"," usd","EUR"]}`)
+	if cs, _ := p["currencies"].([]any); rec.Code != 200 || len(cs) != 3 || cs[0] != "EUR" || cs[1] != "THB" || cs[2] != "USD" || p["base_currency"] != "THB" {
+		t.Errorf("set currencies: %d %v", rec.Code, p)
+	}
+	if _, u := do(t, h, "GET", "/api/auth/me", ""); len(u["preferences"].(map[string]any)["currencies"].([]any)) != 3 {
+		t.Errorf("me currencies: %v", u["preferences"])
+	}
+	if _, p := do(t, h, "PUT", path, `{"base_currency":"THB"}`); len(p["currencies"].([]any)) != 0 {
+		t.Errorf("PUT without currencies keeps them: %v", p)
 	}
 
 	// Scoped to the logged-in user: another user's preferences are a 404,

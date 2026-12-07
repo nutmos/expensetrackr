@@ -18,7 +18,8 @@ import (
 )
 
 // fakeFrankfurter serves a few fixed rates like api.frankfurter.dev/v1. A
-// request for a Saturday answers with Friday's rate (as the real API does);
+// request for a Saturday answers with Friday's rate (as the real API does),
+// and a time series (/<start>..<end>) lists the working days of the range;
 // VND is unsupported (404).
 func fakeFrankfurter(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
@@ -28,17 +29,33 @@ func fakeFrankfurter(t *testing.T) (*httptest.Server, *atomic.Int32) {
 		n.Add(1)
 		from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
 		date := strings.TrimPrefix(r.URL.Path, "/")
-		switch date {
-		case "latest":
-			date = "2026-10-12"
-		case "2026-10-10", "2026-10-11":
-			date = "2026-10-09"
-		}
 		rate, ok := rates[from+"/"+to]
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"not found"}`))
 			return
+		}
+		if start, end, series := strings.Cut(date, ".."); series {
+			days := map[string]map[string]float64{}
+			s, err1 := time.Parse(time.DateOnly, start)
+			e, err2 := time.Parse(time.DateOnly, end)
+			if err1 != nil || err2 != nil {
+				http.Error(w, "bad range", http.StatusBadRequest)
+				return
+			}
+			for d := s; !d.After(e); d = d.AddDate(0, 0, 1) {
+				if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday {
+					days[d.Format(time.DateOnly)] = map[string]float64{to: rate}
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"amount": 1.0, "base": from, "start_date": start, "end_date": end, "rates": days})
+			return
+		}
+		switch date {
+		case "latest":
+			date = "2026-10-12"
+		case "2026-10-10", "2026-10-11":
+			date = "2026-10-09"
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"amount": 1.0, "base": from, "date": date, "rates": map[string]float64{to: rate}})
 	}))
@@ -46,12 +63,42 @@ func fakeFrankfurter(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	return srv, &n
 }
 
+// fakeCurrencyAPI serves the fallback source (the currency-api) for VND
+// only: 1 VND = 0.0013 THB = 0.0000391 USD on every date.
+func fakeCurrencyAPI(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		// /pkg@<date>/v1/currencies/<from>.json
+		_, rest, _ := strings.Cut(r.URL.Path, "@")
+		date, file, _ := strings.Cut(rest, "/v1/currencies/")
+		if file != "vnd.json" {
+			http.NotFound(w, r)
+			return
+		}
+		if date == "latest" {
+			date = "2026-10-13"
+		}
+		_, _ = w.Write([]byte(`{"date":"` + date + `","vnd":{"thb":0.0013,"usd":3.91e-05}}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &n
+}
+
 func newFXServer(t *testing.T, fxURL string) (http.Handler, *store.Store) {
+	t.Helper()
+	return newFXServerWithFallback(t, fxURL, "")
+}
+
+// newFXServerWithFallback is newFXServer with the currency-api at
+// fallbackURL ("" = no fallback).
+func newFXServerWithFallback(t *testing.T, fxURL, fallbackURL string) (http.Handler, *store.Store) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	st := storetest.Open(t)
 	static := fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}}
-	client := &fx.Client{BaseURL: fxURL, Cache: st, HTTP: &http.Client{Timeout: 2 * time.Second},
+	client := &fx.Client{BaseURL: fxURL, FallbackURL: fallbackURL, Cache: st, HTTP: &http.Client{Timeout: 2 * time.Second},
 		Now: func() time.Time { return time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC) }}
 	return loggedIn(t, (&Server{Store: st, Static: static, FX: client}).Router(), st), st
 }

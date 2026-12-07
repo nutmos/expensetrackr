@@ -48,11 +48,12 @@ type Budgets struct {
 	Rates   []fx.Quote     `json:"rates"` // the exchange rates used, one per (from, to) pair
 }
 
-// BudgetCurrencies maps each budget currency of cats to the other currencies
-// in which rows have expenses in a category with that budget, alphabetical:
-// the exchange rates BuildBudgets needs.
-func BudgetCurrencies(cats []category.Category, rows []FlowRow) map[string][]string {
-	need := map[string]map[string]bool{}
+// BudgetDays maps each budget currency of cats to the other currencies in
+// which rows have expenses in a category with that budget, and those to the
+// days they were spent on (alphabetical): the daily exchange rates
+// BuildBudgets needs.
+func BudgetDays(cats []category.Category, rows []FlowRow) map[string]map[string][]string {
+	need := map[string]map[string]map[string]bool{}
 	byUID := budgetsByUID(cats)
 	for _, r := range rows {
 		c, ok := budgetRowCategory(r, byUID)
@@ -60,17 +61,22 @@ func BudgetCurrencies(cats []category.Category, rows []FlowRow) map[string][]str
 			continue
 		}
 		target := *c.BudgetCurrency
+		if r.Currency == target {
+			continue
+		}
 		if need[target] == nil {
-			need[target] = map[string]bool{}
+			need[target] = map[string]map[string]bool{}
 		}
-		if r.Currency != target {
-			need[target][r.Currency] = true
+		if need[target][r.Currency] == nil {
+			need[target][r.Currency] = map[string]bool{}
 		}
+		need[target][r.Currency][r.Day] = true
 	}
-	out := make(map[string][]string, len(need))
-	for t, m := range need {
-		if len(m) > 0 {
-			out[t] = sortedKeys(m)
+	out := make(map[string]map[string][]string, len(need))
+	for t, curs := range need {
+		out[t] = make(map[string][]string, len(curs))
+		for cur, days := range curs {
+			out[t][cur] = sortedKeys(days)
 		}
 	}
 	return out
@@ -96,10 +102,10 @@ func budgetRowCategory(r FlowRow, byUID map[common_type.UID]category.Category) (
 }
 
 // BuildBudgets returns the status of every budgeted expense category of cats,
-// in the order of cats. rates[target][from] is the rate from one currency
-// into a budget currency (units of target per unit of from); a missing rate
-// leaves that budget's spent null with an error.
-func BuildBudgets(cats []category.Category, rows []FlowRow, rates map[string]map[string]*big.Rat) []BudgetStatus {
+// in the order of cats. rates[target] are the daily rates into a budget
+// currency (see BudgetDays); each row is converted at the rate of its day. A
+// missing rate leaves that budget's spent null with an error.
+func BuildBudgets(cats []category.Category, rows []FlowRow, rates map[string]DayRates) []BudgetStatus {
 	byUID := budgetsByUID(cats)
 	type acc struct {
 		spent   big.Int
@@ -126,7 +132,7 @@ func BuildBudgets(cats []category.Category, rows []FlowRow, rates map[string]map
 			continue
 		}
 		a.others[r.Currency] = true
-		rate, ok := rates[target][r.Currency]
+		rate, ok := rates[target].get(r.Currency, r.Day)
 		if !ok {
 			a.missing[r.Currency] = true
 			continue

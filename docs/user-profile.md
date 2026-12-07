@@ -101,6 +101,7 @@ Each user has their own preferences, stored as **one JSON object** in
 | Key | Type | Default | Rule |
 |-----|------|---------|------|
 | `base_currency` | ISO 4217 code | `USD` | One of the codes from `GET /api/currencies` (`pkg/money`); trimmed and upper-cased. `""` means the default |
+| `currencies` | array of ISO 4217 codes | `[]` | The currencies you work with. The web page's currency pickers (balance, transaction and budget forms) offer only these and `base_currency`; empty means every currency. Codes from `GET /api/currencies`, trimmed and upper-cased, stored sorted without duplicates; at most 50. The API itself still accepts any supported currency, and a record already in another currency keeps it when edited |
 
 - **Defaults:** the column stores only what the user set (`{}` for a new
   user); responses always show every key with its effective value. The
@@ -115,15 +116,17 @@ Each user has their own preferences, stored as **one JSON object** in
   logged-in user's own uid (another uid is 404). The user resource (`GET /api/users/:uid`,
   `/api/auth/me`) includes `preferences` too.
 - **Web UI:** the **Settings** tab (`/settings`) edits the base currency
-  with the searchable currency dropdown. The **Add balance** form preselects
-  it as the new balance's currency (it can still be changed). Below it, the
+  with the searchable currency dropdown, and **Currencies you use**: pick
+  currencies to add them as chips, × removes one, **Save settings** stores
+  both. The **Add balance** form preselects the base currency as the new
+  balance's currency (it can still be changed). Below it, the
   **Password** card changes your password (docs/auth.md).
 
 Example:
 
 ```
-GET /api/users/<uid>/preferences      → 200 {"base_currency":"USD"}
-PUT /api/users/<uid>/preferences {"base_currency":"thb"} → 200 {"base_currency":"THB"}
+GET /api/users/<uid>/preferences      → 200 {"base_currency":"USD","currencies":[]}
+PUT /api/users/<uid>/preferences {"base_currency":"thb","currencies":["usd","SGD"]} → 200 {"base_currency":"THB","currencies":["SGD","USD"]}
 PUT /api/users/<uid>/preferences {"base_currency":"XYZ"} → 400 {"error":"invalid preferences","fields":{"base_currency":"must be a supported ISO 4217 currency code (see /api/currencies)"}}
 ```
 

@@ -53,7 +53,7 @@
       if (query.get("type") === "income") $("#c-type").value = "income";
       syncBudgetField();
       $("#c-name").focus();
-      const [, cur] = await Promise.all([App.fillCurrencySelect(curSel), baseCurrency()]);
+      const [, cur] = await Promise.all([App.fillCurrencySelect(curSel, { mine: true }), baseCurrency()]);
       if (my === gen && cur && !curSel.value) App.setCurrency(curSel, cur);
       return;
     }
@@ -62,7 +62,7 @@
     form.hidden = true; // until loaded
     let c;
     try {
-      const [res, , base] = await Promise.all([fetch(`/api/categories/${params.uid}`), App.fillCurrencySelect(curSel), baseCurrency()]);
+      const [res, , base] = await Promise.all([fetch(`/api/categories/${params.uid}`), App.fillCurrencySelect(curSel, { mine: true }), baseCurrency()]);
       c = await res.json().catch(() => ({}));
       c.baseCurrency = base;
       if (my !== gen) return;

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/nutmos/expensetrackr/pkg/user"
@@ -35,7 +36,7 @@ func TestUserStore(t *testing.T) {
 		t.Fatalf("created: %+v", a)
 	}
 	got, err := st.GetUserByUID(ctx, a.UID)
-	if err != nil || got.Preferences != a.Preferences || got.PasswordHash != nil {
+	if err != nil || !reflect.DeepEqual(got.Preferences, a.Preferences) || got.PasswordHash != nil {
 		t.Fatalf("get: %+v %v", got, err)
 	}
 

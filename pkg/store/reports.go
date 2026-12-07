@@ -15,7 +15,8 @@ import (
 
 // SumFlows aggregates userUID's expense, income and return-on-investment
 // transactions spent in [from, to] (either bound may be nil) by type,
-// currency, category and stored scale, for the income & expense report. The
+// currency, category, stored scale and day (the date part of spent_at, in
+// the offset it was entered with), for the income & expense report. The
 // interest and fees of debt repayments are included as expense rows (under
 // the repayment's category, if any); their principal is not. The gain of an
 // asset sale is included as an income row and its loss as an expense row
@@ -42,7 +43,8 @@ func (s *Store) SumFlows(ctx context.Context, userUID string, from, to *time.Tim
 		SUM(CASE WHEN type = 'repay_debt' THEN coalesce(interest_amount_minor, 0) + coalesce(fee_amount_minor, 0)
 			WHEN type = 'asset_sale' THEN abs(gain_loss_minor)
 			WHEN sp.value IS NOT NULL THEN (sp.value->>'amount_minor')::numeric
-			ELSE amount_minor END)::text, COUNT(*), COUNT(*) FILTER (WHERE sp.n IS NULL OR sp.n = 1)
+			ELSE amount_minor END)::text, COUNT(*), COUNT(*) FILTER (WHERE sp.n IS NULL OR sp.n = 1),
+		left(spent_at, 10) AS flow_day
 		FROM transactions LEFT JOIN LATERAL jsonb_array_elements(splits) WITH ORDINALITY sp(value, n) ON true
 		WHERE user_uid = $1
 		AND (type = ANY(` + arg(types) + `) OR (type = 'repay_debt' AND (interest_amount_minor IS NOT NULL OR fee_amount_minor IS NOT NULL))
@@ -53,7 +55,7 @@ func (s *Store) SumFlows(ctx context.Context, userUID string, from, to *time.Tim
 	if to != nil {
 		query += ` AND spent_at_utc <= ` + arg(to.UTC())
 	}
-	query += ` GROUP BY flow_type, currency, flow_category, amount_scale`
+	query += ` GROUP BY flow_type, currency, flow_category, amount_scale, flow_day`
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -67,7 +69,7 @@ func (s *Store) SumFlows(ctx context.Context, userUID string, from, to *time.Tim
 			typ, sum string
 			cat      sql.NullString
 		)
-		if err := rows.Scan(&typ, &r.Currency, &cat, &r.Scale, &sum, &r.Count, &r.TxCount); err != nil {
+		if err := rows.Scan(&typ, &r.Currency, &cat, &r.Scale, &sum, &r.Count, &r.TxCount, &r.Day); err != nil {
 			return nil, fmt.Errorf("scan flow: %w", err)
 		}
 		r.Type = transaction.Type(typ)

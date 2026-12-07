@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/nutmos/expensetrackr/pkg/user"
@@ -61,7 +62,7 @@ func TestUserPreferencesRoundTrip(t *testing.T) {
 				}
 			}
 			got, err := st.GetUserByUID(ctx, u.UID)
-			if err != nil || got.Preferences != tc.want {
+			if err != nil || !reflect.DeepEqual(got.Preferences, tc.want) {
 				t.Errorf("read %+v %v, want %+v", got.Preferences, err, tc.want)
 			}
 		})

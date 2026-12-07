@@ -56,10 +56,10 @@ type memCache struct {
 	puts       int
 }
 
-func (m *memCache) FXLookup(context.Context, string, string, string) (string, string, time.Time, bool, error) {
-	return m.rate, m.date, m.at, m.ok, nil
+func (m *memCache) FXLookup(context.Context, string, string, string) (string, string, string, time.Time, bool, error) {
+	return m.rate, m.date, Source, m.at, m.ok, nil
 }
-func (m *memCache) FXStore(_ context.Context, _, _, _, d, r string, at time.Time) error {
+func (m *memCache) FXStore(_ context.Context, _, _, _, d, r, _ string, at time.Time) error {
 	m.rate, m.date, m.at, m.ok = r, d, at, true
 	m.puts++
 	return nil
