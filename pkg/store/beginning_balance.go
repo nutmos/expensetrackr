@@ -114,7 +114,5 @@ func checkBeginningBalanceDate(ctx context.Context, tx *sql.Tx, userUID string, 
 	if !spentUTC(next).After(firstUTC) {
 		return nil
 	}
-	return &validate.ValidationError{Fields: map[string]string{
-		"spent_at": fmt.Sprintf("must not be later than the balance's earliest transaction (%s): the beginning balance comes first", first),
-	}}
+	return validate.Field("spent_at", fmt.Sprintf("must not be later than the balance's earliest transaction (%s): the beginning balance comes first", first))
 }

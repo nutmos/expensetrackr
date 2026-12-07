@@ -3,8 +3,11 @@
 package validate
 
 import (
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // ValidationError maps field names to human-readable problems (HTTP 422).
@@ -30,3 +33,82 @@ func (e *ValidationError) Error() string {
 type RequestError struct{ Msg string }
 
 func (e *RequestError) Error() string { return e.Msg }
+
+// Field is a ValidationError for a single field.
+func Field(field, msg string) error {
+	return &ValidationError{Fields: map[string]string{field: msg}}
+}
+
+// Fields collects field messages while input is checked, so every problem
+// is reported at once. Use Err to finish.
+type Fields map[string]string
+
+// Add records msg for field. An empty msg means the field is valid and is
+// ignored, so a check that returns "" on success can be passed directly.
+func (f Fields) Add(field, msg string) {
+	if msg != "" {
+		f[field] = msg
+	}
+}
+
+// Has reports whether field already has a problem.
+func (f Fields) Has(field string) bool {
+	_, ok := f[field]
+	return ok
+}
+
+// Merge copies the fields of a *ValidationError err into f, each under
+// prefix + "." + its name (a field named prefix itself, or every field when
+// prefix is "", keeps its name). It returns nil when err is nil or merged,
+// and err unchanged when it is another kind of error.
+func (f Fields) Merge(prefix string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var ve *ValidationError
+	if !errors.As(err, &ve) {
+		return err
+	}
+	for k, v := range ve.Fields {
+		if prefix != "" && k != prefix {
+			k = prefix + "." + k
+		}
+		f[k] = v
+	}
+	return nil
+}
+
+// Err is a *ValidationError with the collected fields, or nil if there are
+// none.
+func (f Fields) Err() error {
+	if len(f) == 0 {
+		return nil
+	}
+	return &ValidationError{Fields: f}
+}
+
+// Shared limits on free-text fields, in characters (runes).
+const (
+	MaxNameLen        = 100
+	MaxDescriptionLen = 1000
+)
+
+// Text trims s and checks it: when required it may not be empty, and it may
+// be at most max characters (runes, not bytes). It returns the trimmed value
+// and a field message, "" when valid.
+func Text(s string, required bool, max int) (string, string) {
+	s = strings.TrimSpace(s)
+	if required && s == "" {
+		return s, "is required"
+	}
+	return s, TooLong(s, max)
+}
+
+// TooLong is the field message for s when it has more than max characters
+// (runes, not bytes), else "".
+func TooLong(s string, max int) string {
+	if utf8.RuneCountInString(s) > max {
+		return fmt.Sprintf("must be at most %d characters", max)
+	}
+	return ""
+}

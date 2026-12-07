@@ -11,11 +11,11 @@ package user
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/mail"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nutmos/expensetrackr/pkg/helper"
 	"github.com/nutmos/expensetrackr/pkg/validate"
@@ -70,12 +70,9 @@ type User struct {
 // in order on the trimmed name after the built-in checks; the first error
 // they return is returned unchanged. On any error u is not modified.
 func (u *User) SetDisplayName(displayName string, validators ...func(string) error) error {
-	name := strings.TrimSpace(displayName)
-	if name == "" {
-		return fmt.Errorf("is required")
-	}
-	if utf8.RuneCountInString(name) > MaxDisplayNameLen {
-		return fmt.Errorf("must be at most %d characters", MaxDisplayNameLen)
+	name, msg := validate.Text(displayName, true, MaxDisplayNameLen)
+	if msg != "" {
+		return errors.New(msg)
 	}
 
 	for _, v := range validators {
@@ -233,7 +230,7 @@ const MaxSubjectLen = 255
 // Validate checks an identity before it is stored (used by the store and,
 // later, by the SSO callback).
 func (id Identity) Validate() error {
-	fields := map[string]string{}
+	fields := validate.Fields{}
 	if !id.Provider.Valid() {
 		fields["provider"] = "must be one of: apple, google"
 	}
@@ -243,8 +240,5 @@ func (id Identity) Validate() error {
 	} else if len(sub) > MaxSubjectLen {
 		fields["provider_subject"] = fmt.Sprintf("must be at most %d characters", MaxSubjectLen)
 	}
-	if len(fields) > 0 {
-		return &validate.ValidationError{Fields: fields}
-	}
-	return nil
+	return fields.Err()
 }

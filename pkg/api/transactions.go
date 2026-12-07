@@ -46,7 +46,7 @@ func (s *Server) attachCategory(c *gin.Context, e *transaction.Transaction) erro
 	}
 	cat, err := s.Store.GetCategoryByUID(c.Request.Context(), sessionUserUID(c), *e.CategoryUID)
 	if errors.Is(err, store.ErrNotFound) {
-		return &validate.ValidationError{Fields: map[string]string{"category_uid": "does not match any category"}}
+		return validate.Field("category_uid", "does not match any category")
 	}
 	if err != nil {
 		return err
@@ -79,9 +79,7 @@ func (s *Server) registerTransactionRoutes(api *gin.RouterGroup) {
 func (s *Server) attachPaymentBalance(c *gin.Context, e *transaction.Transaction, in transaction.CreateInput, prev *transaction.Transaction) error {
 	b, err := s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), e.BalanceUID)
 	if errors.Is(err, store.ErrNotFound) {
-		return &validate.ValidationError{Fields: map[string]string{
-			"balance_uid": "does not match any balance",
-		}}
+		return validate.Field("balance_uid", "does not match any balance")
 	}
 	if err != nil {
 		return err
@@ -98,9 +96,7 @@ func (s *Server) attachPaymentBalance(c *gin.Context, e *transaction.Transaction
 	}
 	to, err := s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), *e.ToBalanceUID)
 	if errors.Is(err, store.ErrNotFound) {
-		return &validate.ValidationError{Fields: map[string]string{
-			"to_balance_uid": "does not match any balance",
-		}}
+		return validate.Field("to_balance_uid", "does not match any balance")
 	}
 	if err != nil {
 		return err

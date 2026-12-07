@@ -1,9 +1,7 @@
 package category
 
 import (
-	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/validate"
@@ -28,44 +26,27 @@ type Input struct {
 }
 
 const (
-	MaxNameLen        = 100
-	MaxDescriptionLen = 1000
+	MaxNameLen        = validate.MaxNameLen
+	MaxDescriptionLen = validate.MaxDescriptionLen
 )
 
 // Validate checks the input and returns a normalized Category (no UID/ID/times).
 func (in Input) Validate() (Category, error) {
-	fields := map[string]string{}
+	fields := validate.Fields{}
 	var c Category
+	var msg string
 
-	if nameErr := c.inputNameField(in.Name); nameErr != "" {
-		fields["name"] = nameErr
-	}
-
-	if typeErr := c.inputTypeField(in.Type); typeErr != "" {
-		fields["type"] = typeErr
-	}
-
-	if descErr := c.inputDescriptionField(in.Description); descErr != "" {
-		fields["description"] = descErr
-	}
-
+	c.Name, msg = validate.Text(in.Name, true, MaxNameLen)
+	fields.Add("name", msg)
+	fields.Add("type", c.inputTypeField(in.Type))
+	c.Description, msg = validate.Text(in.Description, false, MaxDescriptionLen)
+	fields.Add("description", msg)
 	c.inputBudgetFields(in.Budget, in.BudgetCurrency, fields)
 
-	if len(fields) > 0 {
-		return Category{}, &validate.ValidationError{Fields: fields}
+	if err := fields.Err(); err != nil {
+		return Category{}, err
 	}
 	return c, nil
-}
-
-func (c *Category) inputNameField(in string) string {
-	c.Name = strings.TrimSpace(in)
-	if c.Name == "" {
-		return "is required"
-	}
-	if utf8.RuneCountInString(c.Name) > MaxNameLen {
-		return fmt.Sprintf("must be at most %d characters", MaxNameLen)
-	}
-	return ""
 }
 
 func (c *Category) inputTypeField(in string) string {
@@ -80,18 +61,10 @@ func (c *Category) inputTypeField(in string) string {
 	}
 }
 
-func (c *Category) inputDescriptionField(in string) string {
-	c.Description = strings.TrimSpace(in)
-	if utf8.RuneCountInString(c.Description) > MaxDescriptionLen {
-		return fmt.Sprintf("must be at most %d characters", MaxDescriptionLen)
-	}
-	return ""
-}
-
 // inputBudgetFields sets the budget of c (whose Type is already parsed, or
 // empty when invalid) and adds errors to fields under "budget" and
 // "budget_currency".
-func (c *Category) inputBudgetFields(amount money.DecimalInput, currency string, fields map[string]string) {
+func (c *Category) inputBudgetFields(amount money.DecimalInput, currency string, fields validate.Fields) {
 	raw := strings.TrimSpace(string(amount))
 	if raw == "" {
 		return // no budget; a budget_currency alone is ignored
