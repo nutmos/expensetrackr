@@ -51,6 +51,14 @@ func (f Fields) Add(field, msg string) {
 	}
 }
 
+// AddErr records err's message for field. A nil err means the field is
+// valid and is ignored, so a setter's result can be passed directly.
+func (f Fields) AddErr(field string, err error) {
+	if err != nil {
+		f[field] = err.Error()
+	}
+}
+
 // Has reports whether field already has a problem.
 func (f Fields) Has(field string) bool {
 	_, ok := f[field]

@@ -178,9 +178,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	fieldsErr := validate.Fields{}
 	var exp Transaction
 
-	if err := exp.SetCurrency(in.Currency); err != nil {
-		fieldsErr["currency"] = err.Error()
-	}
+	fieldsErr.AddErr("currency", exp.SetCurrency(in.Currency))
 	exponent, known := money.MinorUnits(exp.Currency)
 
 	// With splits, amount may be omitted: it is their sum (validateSplits).
@@ -219,9 +217,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	}
 	exp.Type = tt
 
-	if err := exp.SetBalanceUID(in.BalanceUID); err != nil {
-		fieldsErr["balance_uid"] = err.Error()
-	}
+	fieldsErr.AddErr("balance_uid", exp.SetBalanceUID(in.BalanceUID))
 
 	// to_balance_uid is only checked once the type is known.
 	to := common_type.NormalizeUID(in.ToBalanceUID)
