@@ -12,11 +12,12 @@ import (
 
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/money"
+	"github.com/nutmos/expensetrackr/pkg/validate"
 )
 
 const (
-	MaxNameLen        = 100 // same as an expense's payment account, so names can match later
-	MaxDescriptionLen = 1000
+	MaxNameLen        = validate.MaxNameLen // same as an expense's payment account, so names can match later
+	MaxDescriptionLen = validate.MaxDescriptionLen
 )
 
 // Balance is a stored balance record. Fields that do not apply to the type are

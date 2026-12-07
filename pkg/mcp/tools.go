@@ -14,6 +14,7 @@ import (
 
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/helper"
+	"github.com/nutmos/expensetrackr/pkg/timerange"
 )
 
 // Tool is one MCP tool.
@@ -795,7 +796,7 @@ func deleteTransactionTool(c *Client) Tool {
 // instant of that day in this machine's time zone (RFC 3339). Anything else
 // is returned unchanged for the server to accept or reject.
 func localDayStart(s string) string {
-	d, err := time.ParseInLocation(time.DateOnly, strings.TrimSpace(s), time.Local)
+	d, err := timerange.ParseDay(s, time.Local)
 	if err != nil {
 		return s
 	}
@@ -805,9 +806,9 @@ func localDayStart(s string) string {
 // localDayEnd is like localDayStart for the last instant of that day (a day
 // is not always 24 hours).
 func localDayEnd(s string) string {
-	d, err := time.ParseInLocation(time.DateOnly, strings.TrimSpace(s), time.Local)
+	d, err := timerange.ParseDay(s, time.Local)
 	if err != nil {
 		return s
 	}
-	return time.Date(d.Year(), d.Month(), d.Day()+1, 0, 0, 0, 0, time.Local).Add(-time.Nanosecond).Format(time.RFC3339Nano)
+	return timerange.EndOfDay(d).Format(time.RFC3339Nano)
 }

@@ -52,7 +52,7 @@ func (p UserPreferences) WithDefaults() UserPreferences {
 // currencies list, and checks every key. Field errors are keyed by
 // preference name (e.g. "base_currency").
 func (p UserPreferences) Normalize() (UserPreferences, error) {
-	fields := map[string]string{}
+	fields := validate.Fields{}
 	p.BaseCurrency = strings.ToUpper(strings.TrimSpace(p.BaseCurrency))
 	if _, ok := money.MinorUnits(p.BaseCurrency); p.BaseCurrency != "" && !ok {
 		fields["base_currency"] = "must be a supported ISO 4217 currency code (see /api/currencies)"
@@ -76,8 +76,8 @@ func (p UserPreferences) Normalize() (UserPreferences, error) {
 	} else {
 		p.Currencies = nil
 	}
-	if len(fields) > 0 {
-		return UserPreferences{}, &validate.ValidationError{Fields: fields}
+	if err := fields.Err(); err != nil {
+		return UserPreferences{}, err
 	}
 	return p, nil
 }
@@ -116,7 +116,7 @@ func DecodePreferences(raw json.RawMessage) (UserPreferences, error) {
 	if err := dec.Decode(&p); err != nil {
 		var te *json.UnmarshalTypeError
 		if errors.As(err, &te) && te.Field != "" {
-			return UserPreferences{}, &validate.ValidationError{Fields: map[string]string{te.Field: "has the wrong type"}}
+			return UserPreferences{}, validate.Field(te.Field, "has the wrong type")
 		}
 		return UserPreferences{}, shapeErr("must be a JSON object with only known keys (" + strings.TrimPrefix(err.Error(), "json: ") + ")")
 	}
@@ -124,7 +124,7 @@ func DecodePreferences(raw json.RawMessage) (UserPreferences, error) {
 }
 
 func shapeErr(msg string) error {
-	return &validate.ValidationError{Fields: map[string]string{"preferences": msg}}
+	return validate.Field("preferences", msg)
 }
 
 // storedPreferences has Preferences' fields without its MarshalJSON, so the

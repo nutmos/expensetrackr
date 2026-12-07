@@ -1,11 +1,8 @@
 package balance
 
 import (
-	"errors"
 	"fmt"
-	"maps"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/helper"
@@ -58,25 +55,17 @@ func normalizeType(s string) Type { return Type(helper.Normalize(s)) }
 // Validate checks the input and returns a normalized Balance (without ID and
 // timestamps), or a *validate.ValidationError listing every invalid field.
 func (in Input) Validate() (Balance, error) {
-	fields := map[string]string{}
+	fields := validate.Fields{}
 	var b Balance
+	var msg string
 
-	if out := b.inputNameField(in.Name); out != "" {
-		fields["name"] = out
-	}
-
-	if out := b.inputTypeField(in.Type); out != "" {
-		fields["type"] = out
-	}
-
-	scale, known, outCurrency := b.inputCurrencyField(in.Currency)
-	if outCurrency != "" {
-		fields["currency"] = outCurrency
-	}
-
-	if out := b.inputDescriptionField(in.Description); out != "" {
-		fields["description"] = out
-	}
+	b.Name, msg = validate.Text(in.Name, true, MaxNameLen)
+	fields.Add("name", msg)
+	fields.Add("type", b.inputTypeField(in.Type))
+	scale, known, msg := b.inputCurrencyField(in.Currency)
+	fields.Add("currency", msg)
+	b.Description, msg = validate.Text(in.Description, false, MaxDescriptionLen)
+	fields.Add("description", msg)
 
 	// parse validates one amount field; it returns nil if absent or invalid.
 	parse := func(name string, d *money.DecimalInput, required bool, fn func(string, int) (int64, error)) *int64 {
@@ -114,22 +103,11 @@ func (in Input) Validate() (Balance, error) {
 		notUsed("balance", in.Balance, "payment_account and other_asset")
 	}
 
-	if len(fields) > 0 {
-		return Balance{}, &validate.ValidationError{Fields: fields}
+	if err := fields.Err(); err != nil {
+		return Balance{}, err
 	}
 	b.SetAmounts(scale, bal, debt, limit)
 	return b, nil
-}
-
-func (b *Balance) inputNameField(in string) string {
-	b.Name = strings.TrimSpace(in)
-	if b.Name == "" {
-		return "is required"
-	}
-	if utf8.RuneCountInString(b.Name) > MaxNameLen {
-		return fmt.Sprintf("must be at most %d characters", MaxNameLen)
-	}
-	return ""
 }
 
 func (b *Balance) inputTypeField(in string) string {
@@ -155,14 +133,6 @@ func (b *Balance) inputCurrencyField(in string) (scale int, known bool, out stri
 	return scale, known, ""
 }
 
-func (b *Balance) inputDescriptionField(in string) string {
-	b.Description = strings.TrimSpace(in)
-	if utf8.RuneCountInString(b.Description) > MaxDescriptionLen {
-		return fmt.Sprintf("must be at most %d characters", MaxDescriptionLen)
-	}
-	return ""
-}
-
 // ErrTypeChanged is the field message for an update that tries to change type.
 const ErrTypeChanged = "balance type cannot be changed after creation"
 
@@ -178,14 +148,10 @@ func (in Input) ValidateUpdate(stored Type) (Balance, error) {
 		return in.Validate()
 	}
 	in.Type = string(stored)
-	fields := map[string]string{}
-	if _, err := in.Validate(); err != nil {
-		var ve *validate.ValidationError
-		if !errors.As(err, &ve) {
-			return Balance{}, err
-		}
-		maps.Copy(fields, ve.Fields)
+	fields := validate.Fields{}
+	if _, err := in.Validate(); fields.Merge("", err) != nil {
+		return Balance{}, err
 	}
 	fields["type"] = ErrTypeChanged
-	return Balance{}, &validate.ValidationError{Fields: fields}
+	return Balance{}, fields.Err()
 }

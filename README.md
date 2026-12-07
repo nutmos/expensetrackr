@@ -69,7 +69,7 @@ Run the tests with `make test`, and the browser end-to-end tests with
 | [MCP server](docs/mcp.md) | `expense-mcp`: read and update transactions and balances from Claude, Cursor and other MCP clients |
 | [Authentication](docs/auth.md) | Login, sessions, API tokens, CSRF, throttling |
 | [Balances](docs/balances.md) · [Categories](docs/categories.md) · [User profiles](docs/user-profile.md) | Details of each resource |
-| [Reports](docs/reports.md) | Income & expenses, assets & liabilities and balance transactions reports (web page and API, PDF export) |
+| [Reports](docs/reports.md) | Income & expenses, assets & liabilities, balance transactions, balance movement (line graph) and budgets reports (web page and API, PDF export) |
 | [Exchange rates](docs/exchange-rates.md) · [Currencies](docs/currencies.md) · [Bulk import](docs/bulk-import.md) | Cross-currency transfers, currency codes, importing statements |
 | [Open questions](docs/open-questions.md) | Ideas and decisions still open |
 

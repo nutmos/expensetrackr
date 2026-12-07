@@ -1148,6 +1148,56 @@ paths:
         '404': { $ref: '#/components/responses/BalanceNotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/reports/balance-movement:
+    get:
+      tags: [reports]
+      operationId: balanceMovementReport
+      summary: Balance movement over time (line graph)
+      description: |
+        How one of the logged-in user's balances (hidden ones included) moved over a time range
+        (issue #246): its balance (asset) or debt (liability) at the end of every day, week
+        (Monday to Sunday) or month of the range, with the money in and out of each period. Like
+        the balance transactions report, amounts are worked back from the current amount, so
+        they are right even when transactions after the range exist.
+
+        Without `from` the range starts on the day of the balance's first transaction (its
+        beginning balance); without `to` it ends at the end of today. Days and periods are
+        counted in `tz` (default UTC, or the offset of an RFC 3339 `from` / `to` when `tz` is
+        not set). A range may have at most 1000 periods.
+      parameters:
+        - name: balance_uid
+          in: query
+          required: true
+          description: The balance to report on.
+          schema: { $ref: '#/components/schemas/Uid' }
+        - $ref: '#/components/parameters/FromFilter'
+        - $ref: '#/components/parameters/ToFilter'
+        - $ref: '#/components/parameters/TzFilter'
+        - name: interval
+          in: query
+          required: false
+          description: |
+            Length of one point: `day`, `week`, `month` or `auto` (the default: days up to 62 days,
+            weeks up to two years, months beyond).
+          schema: { type: string, enum: [auto, day, week, month], default: auto }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BalanceMovementReport' }
+        '400':
+          description: Missing or invalid `balance_uid`, invalid `from` / `to` / `tz` / `interval`, `to` earlier than `from`, or more than 1000 periods.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error: invalid query parameters
+                fields: { interval: 'must be one of auto, day, week, month' }
+        '404': { $ref: '#/components/responses/BalanceNotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/currencies:
     get:
       tags: [meta]
@@ -2823,6 +2873,44 @@ components:
           type: array
           description: Oldest first.
           items: { $ref: '#/components/schemas/ReportBalanceEntry' }
+    BalanceMovementReport:
+      type: object
+      required: [report, balance, from, to, interval, opening_amount, closing_amount, money_in, money_out, net, count, low, high, points]
+      properties:
+        report: { type: string, enum: [balance-movement] }
+        balance: { $ref: '#/components/schemas/ReportBalanceRef' }
+        from: { type: string, format: date-time, description: Start of the first period, in `tz`., example: '2026-11-01T00:00:00+07:00' }
+        to: { type: string, format: date-time, description: End of the last period, in `tz`., example: '2026-11-30T23:59:59+07:00' }
+        interval: { type: string, enum: [day, week, month], description: The interval used (`auto` resolved). }
+        opening_amount: { type: string, description: Balance (asset) or debt (liability) at the start of the range., example: '12000.00' }
+        closing_amount: { type: string, description: Balance (asset) or debt (liability) at the end of the range., example: '10350.75' }
+        money_in: { type: string, description: Value added in the range (for a liability, repayments)., example: '5000.00' }
+        money_out: { type: string, description: Value taken in the range (for a liability, charges)., example: '6649.25' }
+        net: { type: string, description: money_in − money_out (change in value; may be negative)., example: '-1649.25' }
+        count: { type: integer, description: Transactions in the range., example: 12 }
+        low: { $ref: '#/components/schemas/ReportMovementExtreme' }
+        high: { $ref: '#/components/schemas/ReportMovementExtreme' }
+        points:
+          type: array
+          description: One per period, oldest first.
+          items: { $ref: '#/components/schemas/ReportMovementPoint' }
+    ReportMovementPoint:
+      type: object
+      required: [date, end_date, amount, money_in, money_out, count]
+      properties:
+        date: { type: string, format: date, description: First day of the period (the range's first day for the first period)., example: '2026-11-02' }
+        end_date: { type: string, format: date, description: Last day of the period (the range's last day for the last period)., example: '2026-11-08' }
+        amount: { type: string, description: Balance (asset) or debt (liability) at the end of the period., example: '10750.00' }
+        money_in: { type: string, example: '1000.00' }
+        money_out: { type: string, example: '200.00' }
+        count: { type: integer, description: Transactions in the period., example: 3 }
+    ReportMovementExtreme:
+      type: object
+      description: The lowest or highest end-of-period amount.
+      required: [amount, date]
+      properties:
+        amount: { type: string, example: '10250.00' }
+        date: { type: string, format: date, description: '`end_date` of the period it was first reached in.', example: '2026-11-08' }
     ReportBalanceRef:
       type: object
       required: [uid, name, type, kind, currency, hidden, amount]

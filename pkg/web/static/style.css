@@ -312,6 +312,24 @@ table.statement td.type { white-space: nowrap; }
 table.statement .note-line { font-size: 0.9em; overflow-wrap: anywhere; }
 table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--border); color: var(--fg); }
 .report-printed { margin-top: 10px; }
+/* Balance movement line chart (issue #246). */
+.line-chart { position: relative; margin: 12px 0 6px; }
+.line-chart svg { display: block; max-width: 100%; height: auto; touch-action: pan-y; }
+.lc-grid { stroke: var(--border); stroke-width: 1; }
+.lc-zero { stroke: var(--muted); stroke-width: 1; }
+.lc-axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.lc-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.lc-area { fill: var(--accent); opacity: 0.08; }
+.lc-dot { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
+.lc-focus { fill: var(--accent); stroke: #fff; stroke-width: 2; pointer-events: none; }
+.lc-line.lc-debt { stroke: var(--debt); }
+.lc-area.lc-debt, .lc-dot.lc-debt, .lc-focus.lc-debt { fill: var(--debt); }
+.lc-cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+.lc-hit { fill: transparent; cursor: crosshair; }
+.lc-tip { position: absolute; pointer-events: none; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 0.8rem; line-height: 1.35; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lc-tip-when { font-weight: 600; }
+.movement-table { margin-top: 8px; }
+.movement-table summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
 .bar-chart { display: grid; grid-template-columns: minmax(6em, 11em) minmax(60px, 1fr) auto; gap: 6px 10px; }
 .bar-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
 .bar-label { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }

@@ -17,6 +17,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/report"
 	"github.com/nutmos/expensetrackr/pkg/store"
+	"github.com/nutmos/expensetrackr/pkg/timerange"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
 	"github.com/nutmos/expensetrackr/pkg/user"
 
@@ -30,6 +31,7 @@ import (
 //	GET /api/reports/assets-liabilities  current assets and liabilities
 //	GET /api/reports/balance-transactions  one balance's transactions (issue #160)
 //	GET /api/reports/budgets             category budgets vs spending in a month (issue #250)
+//	GET /api/reports/balance-movement    one balance over time, for a line graph (issue #246)
 func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 	api.GET("/reports", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"reports": report.Catalog, "count": len(report.Catalog)})
@@ -38,6 +40,7 @@ func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 	api.GET("/reports/"+report.AssetsLiabilitiesID, s.assetsLiabilitiesReport)
 	api.GET("/reports/"+report.BalanceTransactionsID, s.balanceTransactionsReport)
 	api.GET("/reports/"+report.BudgetsID, s.budgetsReport)
+	api.GET("/reports/"+report.BalanceMovementID, s.balanceMovementReport)
 }
 
 // budgetsReport answers GET /api/reports/budgets?month=YYYY-MM&tz=: every
@@ -47,24 +50,16 @@ func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 // the rate of the day they were spent on.
 func (s *Server) budgetsReport(c *gin.Context) {
 	fields := map[string]string{}
-	loc := time.UTC
-	if raw := strings.TrimSpace(queryTime(c, "tz")); raw != "" {
-		if l, err := parseZone(raw); err != nil {
-			fields["tz"] = err.Error()
-		} else {
-			loc = l
-		}
-	}
+	loc := queryZone(c, fields)
 	now := time.Now
 	if s.Now != nil {
 		now = s.Now
 	}
-	start := now().In(loc)
-	start = time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, loc)
+	start := timerange.StartOfMonth(now().In(loc))
 	if raw := strings.TrimSpace(c.Query("month")); raw != "" {
-		m, err := time.ParseInLocation("2006-01", raw, loc)
+		m, err := timerange.ParseMonth(raw, loc)
 		if err != nil {
-			fields["month"] = "must be a month as YYYY-MM, e.g. 2026-11"
+			fields["month"] = err.Error()
 		}
 		start = m
 	}
@@ -72,7 +67,7 @@ func (s *Server) budgetsReport(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
 		return
 	}
-	end := time.Date(start.Year(), start.Month()+1, 1, 0, 0, 0, 0, loc).Add(-time.Nanosecond)
+	end := timerange.EndOfMonth(start)
 
 	ctx, user := c.Request.Context(), sessionUserUID(c)
 	cats, err := s.Store.ListCategories(ctx, user, category.TypeExpense)
@@ -82,7 +77,7 @@ func (s *Server) budgetsReport(c *gin.Context) {
 	}
 	out := report.Budgets{
 		Report:  report.BudgetsID,
-		Month:   start.Format("2006-01"),
+		Month:   start.Format(timerange.MonthLayout),
 		From:    start.Format(time.RFC3339),
 		To:      end.Format(time.RFC3339Nano),
 		Budgets: []report.BudgetStatus{},
@@ -385,6 +380,108 @@ func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 				out.Conversion.Error = &msg
 			}
 		}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// balanceMovementReport answers
+// GET /api/reports/balance-movement?balance_uid=&from=&to=&tz=&interval=:
+// one balance (hidden ones included) at the end of every day, week or month
+// of the range, for a line graph (issue #246). from defaults to the day of
+// the balance's first transaction, to to the end of today (both in tz, UTC
+// by default, or the offset of an RFC 3339 from / to without tz). interval
+// is day, week, month or auto (the default: see report.AutoInterval).
+func (s *Server) balanceMovementReport(c *gin.Context) {
+	fields := map[string]string{}
+	uid := common_type.NormalizeUID(c.Query("balance_uid"))
+	if strings.TrimSpace(c.Query("balance_uid")) == "" {
+		fields["balance_uid"] = "is required"
+	} else if !uid.Valid() {
+		fields["balance_uid"] = "must be a UUID (the uid of a balance)"
+	}
+	from, to := parseTimeRange(c, fields)
+	interval := strings.ToLower(strings.TrimSpace(c.Query("interval")))
+	if interval == "" {
+		interval = report.IntervalAuto
+	} else if !slices.Contains(report.Intervals, interval) {
+		fields["interval"] = "must be one of " + strings.Join(report.Intervals, ", ")
+	}
+	if len(fields) > 0 {
+		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
+		return
+	}
+	loc := time.UTC
+	if strings.TrimSpace(queryTime(c, "tz")) != "" {
+		loc = queryZone(c, fields) // already validated by parseTimeRange
+	} else if from != nil {
+		loc = from.Location()
+	} else if to != nil {
+		loc = to.Location()
+	}
+
+	ctx, user := c.Request.Context(), sessionUserUID(c)
+	b, err := s.Store.GetBalanceByUID(ctx, user, uid)
+	if errors.Is(err, store.ErrNotFound) {
+		writeNotFound(c, "balance")
+		return
+	}
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	var end time.Time
+	if to != nil {
+		end = to.In(loc)
+	} else {
+		end = timerange.EndOfDay(now().In(loc))
+		if from != nil && from.After(end) {
+			end = timerange.EndOfDay(from.In(loc))
+		}
+	}
+	inRange, err := s.Store.List(ctx, user, store.ListFilter{BalanceUID: uid, From: from, To: &end})
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	// Strictly after the range (Postgres keeps microseconds).
+	next := end.Truncate(time.Microsecond).Add(time.Microsecond)
+	after, err := s.Store.List(ctx, user, store.ListFilter{BalanceUID: uid, From: &next})
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	var start time.Time
+	if from != nil {
+		start = from.In(loc)
+	} else {
+		// The day of the first transaction (the store lists newest first),
+		// or of the range's end when there is none.
+		first := end
+		for _, tx := range inRange {
+			if tx.SpentTime.Before(first) {
+				first = tx.SpentTime
+			}
+		}
+		first = first.In(loc)
+		start = time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, loc)
+	}
+	if interval == report.IntervalAuto {
+		interval = report.AutoInterval(start, end)
+	}
+	out, err := report.BuildBalanceMovement(b, inRange, after, start, end, interval)
+	if errors.Is(err, report.ErrTooManyPoints) {
+		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: map[string]string{
+			"interval": "the range has " + err.Error() + "; pick a longer interval or a shorter range",
+		}})
+		return
+	}
+	if err != nil {
+		internalError(c, err)
+		return
 	}
 	c.JSON(http.StatusOK, out)
 }

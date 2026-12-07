@@ -386,7 +386,7 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if next.Type == transaction.BeginningBalance {
 			// It stays with its balance and comes before its other transactions.
 			if next.BalanceUID != cur.BalanceUID {
-				return &validate.ValidationError{Fields: map[string]string{"balance_uid": transaction.ErrBeginningBalanceMove}}
+				return validate.Field("balance_uid", transaction.ErrBeginningBalanceMove)
 			}
 			if err := checkBeginningBalanceDate(ctx, tx, userUID, id, next); err != nil {
 				return err
