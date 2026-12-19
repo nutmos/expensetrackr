@@ -17,6 +17,7 @@
     if (sel._msel) return sel._msel;
     const id = "ms-" + (sel.id || ++seq);
     const noun = opts.noun || "item", nouns = opts.nouns || noun + "s";
+    const title = opts.label || nouns[0].toUpperCase() + nouns.slice(1);
 
     const wrap = document.createElement("div");
     wrap.className = "msel";
@@ -60,7 +61,7 @@
     tools.append(allBtn, noneBtn, count);
     const list = document.createElement("ul");
     list.className = "msel-list";
-    list.setAttribute("aria-label", nouns[0].toUpperCase() + nouns.slice(1));
+    list.setAttribute("aria-label", title);
     panel.append(search, tools, list);
     wrap.append(button, panel);
     // Insert before the select so the wrapping <label> labels the button.
@@ -91,6 +92,9 @@
       else if (chosen.length <= 2) text = chosen.map((o) => o.dataset.short || o.textContent).join(", ");
       else text = `${chosen.length} ${nouns}`;
       summary.textContent = text;
+      // Its own name: inside a <label>, the button would otherwise be named
+      // by all of the label's text, the panel's included.
+      button.setAttribute("aria-label", `${title}: ${text}`);
       button.title = chosen.map((o) => o.textContent).join("\n");
       button.disabled = sel.disabled || !all.length;
       count.textContent = `${chosen.length} of ${all.length} selected`;
