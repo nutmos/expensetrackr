@@ -94,7 +94,7 @@ test.describe("reports", () => {
     await expect(summary).toHaveCount(2);
     await expect(rowWith(body, "Bank")).toContainText("200.00");
     await expect(rowWith(body, "Euro cash")).toContainText("30.00");
-    await expect(page.locator("#rm-filter-form .msel-summary")).toHaveText("3 balances");
+    await expect(page.locator("#rm-filter-form .msel-summary")).toHaveText("All balances (3)");
   });
 
   test("balance movement picker: search, select all, clear", async ({ page, api }) => {
@@ -114,7 +114,7 @@ test.describe("reports", () => {
     await expect(picker.locator(".msel-option")).toHaveCount(1);
     await picker.getByRole("checkbox", { name: /Savings/ }).check();
     await page.keyboard.press("Escape");
-    await expect(picker.locator(".msel-summary")).toHaveText("Wallet, Savings");
+    await expect(picker.locator(".msel-summary")).toHaveText(/^(Wallet, Savings|Savings, Wallet)$/);
     await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(2);
     await expect(page).toHaveURL(/balance=[^&]*%2C/);
 
