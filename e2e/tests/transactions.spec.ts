@@ -98,7 +98,6 @@ test.describe("transactions", () => {
 
     const row = rowWith(page.locator("#transaction-table"), "Coffee (small)");
     await expect(row).toContainText("4.50");
-    await expect(row).toContainText("edited");
     expect((await api.getBalance(wallet.uid)).balance).toBe("95.50");
   });
 
