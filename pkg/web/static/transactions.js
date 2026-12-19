@@ -1193,13 +1193,6 @@
     tr.dataset.uid = String(e.uid);
     if (highlightUID && e.uid === highlightUID) tr.classList.add("just-saved");
     const timeTd = cell(shownTime(e.spent_at), "time");
-    if (e.updated_at) {
-      const mark = document.createElement("span");
-      mark.className = "edited";
-      mark.textContent = "edited";
-      mark.title = "Last edited " + shownTime(e.updated_at);
-      timeTd.append(mark);
-    }
     const t = e.type || "expense";
     const isAdj = SERVER_TYPES.has(t);
     const isBegin = t === "beginning_balance";
