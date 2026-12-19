@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures";
+import { test, expect, rowWith } from "./fixtures";
 
 test.describe("reports", () => {
   test("income & expenses shows the totals by category", async ({ page, api }) => {
@@ -76,5 +76,57 @@ test.describe("reports", () => {
     await expect(page).toHaveURL(/interval=day/);
     await body.getByText("Show as a table").click();
     await expect(body.locator("table")).toContainText("8.00");
+  });
+
+  test("balance movement compares several balances, a chart per currency", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const bank = await api.createBalance({ name: "Bank", currency: "USD", balance: "200.00" });
+    const euro = await api.createBalance({ name: "Euro cash", currency: "EUR", balance: "30.00" });
+
+    await page.goto(`/reports/balance-movement?balance=${wallet.uid},${bank.uid},${euro.uid}&interval=day`);
+    await page.getByRole("button", { name: "This month" }).click();
+    const body = page.locator("#report-body");
+    // USD and EUR never share an axis: a section and a chart each.
+    await expect(body.locator(".report-currency")).toHaveCount(2);
+    await expect(body.locator(".line-chart svg")).toHaveCount(2);
+    await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(3);
+    const summary = body.locator("table.movement-summary");
+    await expect(summary).toHaveCount(2);
+    await expect(rowWith(body, "Bank")).toContainText("200.00");
+    await expect(rowWith(body, "Euro cash")).toContainText("30.00");
+    await expect(page.locator("#rm-filter-form .msel-summary")).toHaveText("3 balances");
+  });
+
+  test("balance movement picker: search, select all, clear", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    await api.createBalance({ name: "Bank", currency: "USD", balance: "200.00" });
+    await api.createBalance({ name: "Savings", currency: "USD", balance: "900.00" });
+
+    await page.goto(`/reports/balance-movement?balance=${wallet.uid}&interval=day`);
+    const body = page.locator("#report-body");
+    await expect(body).toContainText("Closing balance");
+    const picker = page.locator("#rm-filter-form .msel");
+    await expect(picker.locator(".msel-summary")).toHaveText("Wallet");
+
+    // Search narrows the list; ticking a match adds it when the panel closes.
+    await picker.locator(".msel-button").click();
+    await picker.getByRole("searchbox").fill("sav");
+    await expect(picker.locator(".msel-option")).toHaveCount(1);
+    await picker.getByRole("checkbox", { name: /Savings/ }).check();
+    await page.keyboard.press("Escape");
+    await expect(picker.locator(".msel-summary")).toHaveText("Wallet, Savings");
+    await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(2);
+    await expect(page).toHaveURL(/balance=[^&]*%2C/);
+
+    // Select all, then Clear.
+    await picker.locator(".msel-button").click();
+    await picker.getByRole("button", { name: "Select all" }).click();
+    await expect(picker.locator(".msel-summary")).toHaveText("All balances (3)");
+    await page.keyboard.press("Escape");
+    await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(3);
+    await picker.locator(".msel-button").click();
+    await picker.getByRole("button", { name: "Clear" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#report-status")).toHaveText("Choose at least one balance.");
   });
 });
