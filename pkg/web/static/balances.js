@@ -182,26 +182,12 @@
 
   const deleteDialog = $("#b-delete-dialog");
 
-  // How many transactions use the balance (they are deleted with it); null if
-  // unknown. Counts up to the API's page limit, then reports "more than".
-  async function transactionCount(b) {
-    try {
-      const res = await fetch(`/api/transactions?balance_uid=${encodeURIComponent(b.uid)}&limit=5000`);
-      if (!res.ok) return null;
-      const body = await res.json();
-      return { n: body.count, more: !!body.next_cursor };
-    } catch (_) { return null; }
-  }
-
   // Asks how to remove b: resolves "hide", "delete" or "cancel".
-  function askDelete(b, count) {
-    const txText = count === null ? "all transactions that use it"
-      : count.n === 0 ? "" : `${count.more ? "more than " : ""}${count.n} transaction${count.n === 1 && !count.more ? "" : "s"} that use${count.n === 1 && !count.more ? "s" : ""} it`;
+  function askDelete(b) {
     $("#b-delete-title").textContent = `Delete “${b.name}”?`;
-    $("#b-delete-msg").textContent = txText
-      ? `Deleting the balance also deletes ${txText}, and undoes their effect on your other balances (for example, a transfer from another account is put back there). This cannot be undone.`
-      : "No transactions use this balance. Deleting it cannot be undone.";
-    $("#b-delete-confirm").textContent = txText ? "Delete balance and its transactions" : "Delete balance";
+    $("#b-delete-msg").textContent =
+      "Deleting the balance also deletes its transactions and undoes their effect on your other balances. This cannot be undone.";
+    $("#b-delete-confirm").textContent = "Delete balance";
     // Hiding is the alternative that keeps the transactions.
     $("#b-delete-hide").hidden = b.hidden;
     $("#b-delete-hide-note").hidden = b.hidden;
@@ -222,7 +208,7 @@
     App.hideConflict(conflictBox);
     setStatus("");
     try {
-      const choice = await askDelete(b, await transactionCount(b));
+      const choice = await askDelete(b);
       if (editing !== b || (choice !== "hide" && choice !== "delete")) return;
       const hide = choice === "hide";
       const res = await fetch(hide ? `/api/balances/${b.uid}/hide` : `/api/balances/${b.uid}`,
