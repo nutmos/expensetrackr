@@ -36,7 +36,7 @@ func TestEmbeddedAssets(t *testing.T) {
 		}
 	}
 	// Uids are identifiers only; nothing renders them as visible text.
-	for _, name := range []string{"router.js", "transactions.js", "balances.js", "categories.js", "settings.js", "reports.js", "style.css"} {
+	for _, name := range []string{"router.js", "transactions.js", "balances.js", "categories.js", "settings.js", "reports.js", "multiselect.js", "style.css"} {
 		b, err := fs.ReadFile(st, name)
 		if err != nil {
 			t.Fatal(err)
