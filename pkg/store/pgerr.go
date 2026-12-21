@@ -1,9 +1,7 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -43,16 +41,3 @@ func isInvalidText(err error) bool {
 	pe, ok := pgError(err)
 	return ok && pe.Code == pgInvalidText
 }
-
-// nullTS formats a nullable timestamptz like ts (RFC 3339, UTC, seconds);
-// nil when NULL.
-func nullTS(t sql.NullTime) *string {
-	if !t.Valid {
-		return nil
-	}
-	s := ts(t.Time)
-	return &s
-}
-
-// dateOnly formats a date column as YYYY-MM-DD.
-func dateOnly(t time.Time) string { return t.UTC().Format(time.DateOnly) }

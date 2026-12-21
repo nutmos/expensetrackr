@@ -20,13 +20,6 @@ var ErrBalanceInUse = errors.New("balance is used by transactions")
 
 const balanceCols = `id, uid, name, type, currency, description, amount_scale, balance_minor, debt_minor, limit_minor, hidden, created_at, updated_at, version`
 
-func nullInt(p *int64) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
 // CreateBalance inserts a validated balance owned by userUID, assigns a new
 // UUID v7 as UID, and fills in ID and CreatedAt. Any UID already on b is
 // overwritten. Its beginning_balance transaction (the amount it starts with,
@@ -53,7 +46,7 @@ func (s *Store) CreateBalance(ctx context.Context, userUID string, b *balance.Ba
 			`INSERT INTO balances (uid, user_uid, name, type, currency, description, amount_scale, balance_minor, debt_minor, limit_minor, created_at)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
 			next.UID, userUID, next.Name, string(next.Type), next.Currency, next.Description, scale,
-			nullInt(next.BalanceMinor), nullInt(next.DebtMinor), nullInt(next.LimitMinor), next.CreatedAt).Scan(&next.ID); err != nil {
+			nullable(next.BalanceMinor), nullable(next.DebtMinor), nullable(next.LimitMinor), next.CreatedAt).Scan(&next.ID); err != nil {
 			return fmt.Errorf("insert balance: %w", err)
 		}
 		if err := adoptBaseCurrency(ctx, tx, userUID, next.Currency); err != nil {
@@ -210,7 +203,7 @@ func (s *Store) UpdateBalanceWith(ctx context.Context, userUID string, id int64,
 		        balance_minor = $5, debt_minor = $6, limit_minor = $7, updated_at = $8, version = $9
 		 WHERE id = $10 AND version = $11`,
 			next.Name, next.Currency, next.Description, scale,
-			nullInt(next.BalanceMinor), nullInt(next.DebtMinor), nullInt(next.LimitMinor), now, next.Version, id, cur.Version)
+			nullable(next.BalanceMinor), nullable(next.DebtMinor), nullable(next.LimitMinor), now, next.Version, id, cur.Version)
 		if err != nil {
 			return fmt.Errorf("update balance: %w", err)
 		}
@@ -407,14 +400,7 @@ func scanBalance(r scanner) (balance.Balance, error) {
 		return b, fmt.Errorf("scan balance: %w", err)
 	}
 	b.Type = balance.Type(typ)
-	ptr := func(n sql.NullInt64) *int64 {
-		if !n.Valid {
-			return nil
-		}
-		v := n.Int64
-		return &v
-	}
-	b.SetAmounts(scale, ptr(bal), ptr(debt), ptr(limit))
+	b.SetAmounts(scale, int64Ptr(bal), int64Ptr(debt), int64Ptr(limit))
 	b.CreatedAt, b.UpdatedAt = ts(created), nullTS(updated)
 	return b, nil
 }

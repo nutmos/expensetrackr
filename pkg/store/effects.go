@@ -128,7 +128,7 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE balances SET balance_minor = $1, debt_minor = $2, version = version + 1, updated_at = $3 WHERE id = $4`,
-			nullInt(b.BalanceMinor), nullInt(b.DebtMinor), now, b.ID); err != nil {
+			nullable(b.BalanceMinor), nullable(b.DebtMinor), now, b.ID); err != nil {
 			return fmt.Errorf("adjust balance %s: %w", uid, err)
 		}
 	}

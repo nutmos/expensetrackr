@@ -26,8 +26,6 @@ type Session struct {
 	UserAgent  string
 }
 
-func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
-
 // HasPasswordUser reports whether any user has a password set (i.e. the
 // first-run setup is done).
 func (s *Store) HasPasswordUser(ctx context.Context) (bool, error) {
@@ -75,7 +73,7 @@ func (s *Store) RegisterUser(ctx context.Context, u *user.User, hash string, fir
 		err := tx.QueryRowContext(ctx,
 			`INSERT INTO users (uid, username, email, display_name, preferences, password_hash, password_updated_at, status, created_at)
 			 VALUES ($1, $2, NULL, $3, $4, $5, $6, 'active', $7) RETURNING id`,
-			uid, nullStr(u.Username), u.DisplayName, u.Preferences.StoredJSON(), hash, now, now).Scan(&id)
+			uid, nullable(u.Username), u.DisplayName, u.Preferences.StoredJSON(), hash, now, now).Scan(&id)
 		if err != nil {
 			if m := mapUserErr(err); m != err {
 				return m
@@ -107,13 +105,6 @@ func (s *Store) CreateSession(ctx context.Context, se *Session) error {
 		return fmt.Errorf("create session: %w", err)
 	}
 	return nil
-}
-
-func nullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }
 
 // GetSession returns the session with this token hash, or ErrNotFound.
