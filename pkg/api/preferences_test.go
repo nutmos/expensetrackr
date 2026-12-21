@@ -70,7 +70,7 @@ func TestPreferencesAPI(t *testing.T) {
 	// Scoped to the logged-in user: another user's preferences are a 404,
 	// like an unknown user (issue #76).
 	other := otherUser(t, st)
-	otherPath := "/api/users/" + other.UID + "/preferences"
+	otherPath := "/api/users/" + other.UID.String() + "/preferences"
 	for _, m := range []string{"GET", "PUT"} {
 		if rec, _ := do(t, h, m, otherPath, `{"base_currency":"EUR"}`); rec.Code != http.StatusNotFound {
 			t.Errorf("%s other user's preferences: %d, want 404", m, rec.Code)

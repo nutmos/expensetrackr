@@ -43,7 +43,7 @@ func (s *Server) resolveOwnUser(c *gin.Context) (user.User, bool) {
 	if !ok {
 		return user.User{}, false
 	}
-	if me, ok := currentUser(c); !ok || !uid.Matches(me.UID) {
+	if me, ok := currentUser(c); !ok || uid != me.UID {
 		writeNotFound(c, "user")
 		return user.User{}, false
 	}
@@ -72,7 +72,7 @@ func (s *Server) listUsers(c *gin.Context) {
 		s.unauthorized(c)
 		return
 	}
-	u, err := s.Store.GetUserByUID(c.Request.Context(), me.UID)
+	u, err := s.Store.GetUserByUID(c.Request.Context(), me.UID.String())
 	if err != nil {
 		writeUserError(c, err)
 		return
@@ -160,7 +160,7 @@ func (s *Server) listUserIdentities(c *gin.Context) {
 	if !ok {
 		return
 	}
-	items, err := s.Store.ListIdentities(c.Request.Context(), u.UID)
+	items, err := s.Store.ListIdentities(c.Request.Context(), u.UID.String())
 	if err != nil {
 		internalError(c, err)
 		return

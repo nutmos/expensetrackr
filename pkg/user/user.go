@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/helper"
 	"github.com/nutmos/expensetrackr/pkg/validate"
 )
@@ -44,7 +45,7 @@ var usernameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,31}$`)
 // User is a stored profile. PasswordHash is never serialized.
 type User struct {
 	ID              int64           `json:"-"`   // internal row id; the API uses UID
-	UID             string          `json:"uid"` // server-assigned UUID v4; immutable
+	UID             common_type.UID `json:"uid"` // server-assigned UUID v7; immutable
 	Username        *string         `json:"username"`
 	Email           *string         `json:"email"`
 	EmailVerifiedAt *string         `json:"email_verified_at"` // set by a future verification flow

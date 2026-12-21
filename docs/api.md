@@ -14,9 +14,10 @@ only), logout, `/api/healthz` and the OpenAPI documents; otherwise **401**
 State-changing requests must be same-origin (`Origin` / `Sec-Fetch-Site`,
 **403** otherwise) and send JSON bodies as `application/json` (**415**).
 
-Resources are identified **only by `uid`** (UUID v4) in URLs and JSON;
-the internal integer row id is never returned or accepted. `Location`
-headers on create are `/api/transactions/<uid>` and `/api/balances/<uid>`.
+Resources are identified **only by `uid`** in URLs and JSON: a UUID, v7 for
+new records (they sort by creation time) and v4 for records created before
+the switch, so treat uids as opaque. The internal integer row id is never
+returned or accepted. `Location` headers on create are `/api/transactions/<uid>` and `/api/balances/<uid>`.
 
 All responses are JSON. Every error looks like
 `{"error": "message", "fields": {"field": "problem", ...}}`. `fields` appears

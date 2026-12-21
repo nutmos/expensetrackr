@@ -19,8 +19,8 @@ func TestTransactionUID(t *testing.T) {
 		t.Fatalf("create: %d %v", rec.Code, created)
 	}
 	uid, _ := created["uid"].(string)
-	if !isUUIDv4(uid) || uid == "00000000-0000-4000-8000-000000000000" {
-		t.Fatalf("create uid = %q (must be server-assigned UUID v4)", uid)
+	if !isUUIDv7(uid) || uid == "00000000-0000-4000-8000-000000000000" {
+		t.Fatalf("create uid = %q (must be server-assigned UUID v7)", uid)
 	}
 	if _, hasID := created["id"]; hasID {
 		t.Errorf("response must not include id: %v", created)

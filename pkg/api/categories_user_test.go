@@ -26,7 +26,7 @@ func asUser(t *testing.T, router http.Handler, st *store.Store, name string) htt
 	}
 	tok, _ := auth.NewToken()
 	now := time.Now()
-	if err := st.CreateSession(ctx, &store.Session{TokenHash: auth.HashToken(tok), UserUID: u.UID, CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}); err != nil {
+	if err := st.CreateSession(ctx, &store.Session{TokenHash: auth.HashToken(tok), UserUID: u.UID.String(), CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

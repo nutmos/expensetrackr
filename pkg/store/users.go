@@ -61,14 +61,14 @@ func nullStr(p *string) any {
 	return *p
 }
 
-// CreateUser inserts a validated profile with a new UUID v4 uid. Auth fields
+// CreateUser inserts a validated profile with a new UUID v7 uid. Auth fields
 // (password hash, verification, last login) start empty; status is active.
 func (s *Store) CreateUser(ctx context.Context, u *user.User) error {
 	uid, err := common_type.NewUID()
 	if err != nil {
 		return err
 	}
-	u.UID = uid.String()
+	u.UID = uid
 	u.CreatedAt = s.nowRFC3339()
 	u.UpdatedAt, u.EmailVerifiedAt, u.PasswordHash, u.PasswordUpdated, u.LastLoginAt = nil, nil, nil, nil, nil
 	u.HasPassword = false

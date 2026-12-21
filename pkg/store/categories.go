@@ -163,7 +163,7 @@ func indexOfCategory(cats []category.Category, uid common_type.UID) int {
 }
 
 // CreateCategory adds a validated category to the user's set with a new
-// UUID v4 uid.
+// UUID v7 uid.
 func (s *Store) CreateCategory(ctx context.Context, userUID string, c *category.Category) error {
 	uid, err := common_type.NewUID()
 	if err != nil {

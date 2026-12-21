@@ -42,7 +42,7 @@ type SplitInput struct {
 // Transaction is a stored transaction record.
 type Transaction struct {
 	ID           int64   `json:"-"`              // internal row id; the API identifies transactions by UID
-	UID          UID     `json:"uid"`            // server-assigned UUID v4, immutable
+	UID          UID     `json:"uid"`            // server-assigned UUID v7, immutable
 	Amount       string  `json:"amount"`         // decimal string, e.g. "120.50"
 	AmountMinor  int64   `json:"amount_minor"`   // integer minor units, e.g. 12050
 	Currency     string  `json:"currency"`       // ISO 4217, e.g. "THB"

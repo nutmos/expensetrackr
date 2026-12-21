@@ -225,7 +225,7 @@ func (s *Server) startSession(c *gin.Context, u user.User) error {
 	if len(ua) > maxUserAgentLen {
 		ua = ua[:maxUserAgentLen]
 	}
-	se := store.Session{TokenHash: auth.HashToken(tok), UserUID: u.UID, CreatedAt: now, ExpiresAt: now.Add(auth.SessionTTL), LastSeenAt: now, UserAgent: ua}
+	se := store.Session{TokenHash: auth.HashToken(tok), UserUID: u.UID.String(), CreatedAt: now, ExpiresAt: now.Add(auth.SessionTTL), LastSeenAt: now, UserAgent: ua}
 	ctx := c.Request.Context()
 	_ = s.Store.DeleteExpiredSessions(ctx, now) // opportunistic cleanup
 	if err := s.Store.CreateSession(ctx, &se); err != nil {
@@ -310,7 +310,7 @@ func (s *Server) register(c *gin.Context) {
 		writeUserError(c, err)
 		return
 	}
-	u, _ = s.Store.GetUserByUID(c.Request.Context(), u.UID)
+	u, _ = s.Store.GetUserByUID(c.Request.Context(), u.UID.String())
 	c.JSON(http.StatusCreated, u)
 }
 
@@ -365,8 +365,8 @@ func (s *Server) login(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	_ = s.Store.RecordLogin(ctx, u.UID, s.now())
-	u, _ = s.Store.GetUserByUID(ctx, u.UID)
+	_ = s.Store.RecordLogin(ctx, u.UID.String(), s.now())
+	u, _ = s.Store.GetUserByUID(ctx, u.UID.String())
 	c.JSON(http.StatusOK, u)
 }
 
@@ -408,7 +408,7 @@ func (s *Server) changePassword(c *gin.Context) {
 	}
 	// Throttle current-password guesses per account, so a stolen session
 	// cannot brute-force the password (same limits as login).
-	key := "pwchange|" + u.UID
+	key := "pwchange|" + u.UID.String()
 	if s.throttled(c, key) {
 		return
 	}
@@ -427,7 +427,7 @@ func (s *Server) changePassword(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	if err := s.Store.ChangePassword(c.Request.Context(), u.UID, newHash, se.TokenHash); err != nil {
+	if err := s.Store.ChangePassword(c.Request.Context(), u.UID.String(), newHash, se.TokenHash); err != nil {
 		writeUserError(c, err)
 		return
 	}

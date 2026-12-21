@@ -28,7 +28,7 @@ func nullInt(p *int64) any {
 }
 
 // CreateBalance inserts a validated balance owned by userUID, assigns a new
-// UUID v4 as UID, and fills in ID and CreatedAt. Any UID already on b is
+// UUID v7 as UID, and fills in ID and CreatedAt. Any UID already on b is
 // overwritten. Its beginning_balance transaction (the amount it starts with,
 // dated now) is recorded in the same database transaction.
 func (s *Store) CreateBalance(ctx context.Context, userUID string, b *balance.Balance) error {

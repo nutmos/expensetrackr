@@ -135,7 +135,7 @@ type createdToken struct {
 
 func (s *Server) listTokens(c *gin.Context) {
 	u, _ := currentUser(c)
-	list, err := s.Store.ListAPITokens(c.Request.Context(), u.UID)
+	list, err := s.Store.ListAPITokens(c.Request.Context(), u.UID.String())
 	if err != nil {
 		internalError(c, err)
 		return
@@ -186,7 +186,7 @@ func (s *Server) createToken(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	t := store.APIToken{UserUID: u.UID, Name: name, Prefix: prefix, TokenHash: auth.HashToken(plain), Scopes: scopes}
+	t := store.APIToken{UserUID: u.UID.String(), Name: name, Prefix: prefix, TokenHash: auth.HashToken(plain), Scopes: scopes}
 	if in.ExpiresInDays != nil {
 		exp := s.now().Add(time.Duration(*in.ExpiresInDays) * hoursPerDay * time.Hour).UTC().Truncate(time.Second)
 		t.ExpiresAt = &exp
@@ -205,7 +205,7 @@ func (s *Server) revokeToken(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, errorBody{Error: "token uid must be a UUID"})
 		return
 	}
-	err = s.Store.RevokeAPIToken(c.Request.Context(), u.UID, id.String())
+	err = s.Store.RevokeAPIToken(c.Request.Context(), u.UID.String(), id.String())
 	if errors.Is(err, store.ErrTokenNotFound) {
 		c.JSON(http.StatusNotFound, errorBody{Error: "token not found"})
 		return

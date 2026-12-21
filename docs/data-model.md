@@ -13,7 +13,7 @@ Transactions are stored in the Postgres table **`transactions`**, with index
 | Field         | JSON           | Stored as                                                              |
 |---------------|----------------|------------------------------------------------------------------------|
 | id            | (not exposed)  | `bigint` identity, internal only; the API uses `uid`                    |
-| uid           | `uid`          | `uuid NOT NULL UNIQUE`, server-assigned UUID v4 (lowercase), immutable; a `uid` in PUT bodies is ignored |
+| uid           | `uid`          | `uuid NOT NULL UNIQUE`, server-assigned UUID v7 (lowercase), immutable; a `uid` in PUT bodies is ignored |
 | amount        | `amount`       | `amount_minor bigint` + `amount_scale smallint` (see below)             |
 | amount (raw)  | `amount_minor` | the integer itself, e.g. `12050`                                       |
 | currency      | `currency`     | `char(3)`, ISO 4217 alphabetic code, upper-cased (`THB`, `SGD`, `USD`, …) |
@@ -205,8 +205,9 @@ old one.
 
 Every balance also has:
 
-- a **`uid`**: server-assigned UUID v4 (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`,
-  lowercase), unique and **immutable**. Generated on create; clients never set
+- a **`uid`**: server-assigned UUID v7 (`xxxxxxxx-xxxx-7xxx-yxxx-xxxxxxxxxxxx`,
+  lowercase; balances created before the switch to v7 keep their v4 uid),
+  unique and **immutable**. Generated on create; clients never set
   it (a `uid` in a POST/PUT body is ignored so round-tripping a previous
   response is fine). Included in every JSON response.
 - a **`name`** (required, up to 100 characters; need not be unique)
@@ -257,7 +258,7 @@ overrides and versioning are covered in [docs/balances.md](balances.md).
 ## Categories (per user, table `user_categories`)
 
 A **category** classifies expenses and income. Fields: server-assigned
-immutable `uid` (UUID v4), `name` (required, ≤ 100 chars), `type`
+immutable `uid` (UUID v7), `name` (required, ≤ 100 chars), `type`
 (`expense` or `income`), optional `description` (≤ 1000), `created_at`,
 `updated_at`. Names are unique **case-insensitively within a type**
 (`Food` as expense and `food` as income may coexist); a duplicate is 409.

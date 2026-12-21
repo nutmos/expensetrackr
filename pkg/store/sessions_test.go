@@ -36,17 +36,17 @@ func TestRegisterAndSessions(t *testing.T) {
 
 	now := time.Now()
 	mk := func(h string) {
-		if err := st.CreateSession(ctx, &Session{TokenHash: h, UserUID: u.UID, CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}); err != nil {
+		if err := st.CreateSession(ctx, &Session{TokenHash: h, UserUID: u.UID.String(), CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	mk(a)
 	mk(b)
-	if se, err := st.GetSession(ctx, a); err != nil || se.UserUID != u.UID {
+	if se, err := st.GetSession(ctx, a); err != nil || se.UserUID != u.UID.String() {
 		t.Fatalf("get session: %+v %v", se, err)
 	}
-	if err := st.ChangePassword(ctx, u.UID, "$2a$04$new", a); err != nil {
+	if err := st.ChangePassword(ctx, u.UID.String(), "$2a$04$new", a); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.GetSession(ctx, b); !errors.Is(err, ErrNotFound) {
@@ -78,12 +78,12 @@ func TestResetPassword(t *testing.T) {
 	}
 	now := time.Now()
 	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
-	for h, uid := range map[string]string{a: u.UID, b: u.UID, c: other.UID} {
+	for h, uid := range map[string]string{a: u.UID.String(), b: u.UID.String(), c: other.UID.String()} {
 		if err := st.CreateSession(ctx, &Session{TokenHash: h, UserUID: uid, CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := st.ResetPassword(ctx, u.UID, "$2a$04$new"); err != nil {
+	if err := st.ResetPassword(ctx, u.UID.String(), "$2a$04$new"); err != nil {
 		t.Fatal(err)
 	}
 	for _, h := range []string{a, b} {
@@ -94,7 +94,7 @@ func TestResetPassword(t *testing.T) {
 	if _, err := st.GetSession(ctx, c); err != nil {
 		t.Errorf("other user's session removed: %v", err)
 	}
-	got, err := st.GetUserByUID(ctx, u.UID)
+	got, err := st.GetUserByUID(ctx, u.UID.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestResetPassword(t *testing.T) {
 	if err := st.ResetPassword(ctx, "00000000-0000-4000-8000-000000000000", "$2a$04$x"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown uid: %v", err)
 	}
-	if err := st.ResetPassword(ctx, u.UID, ""); err == nil {
+	if err := st.ResetPassword(ctx, u.UID.String(), ""); err == nil {
 		t.Error("empty hash accepted")
 	}
 }

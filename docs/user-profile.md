@@ -12,7 +12,7 @@ fields for SSO (Sign in with Apple, Google), which is not implemented yet.
 | Column                | Type / rule                                                       | API |
 |-----------------------|-------------------------------------------------------------------|-----|
 | `id`                  | `INTEGER PRIMARY KEY` (internal)                                  | never exposed |
-| `uid`                 | UUID v4, `NOT NULL UNIQUE`, immutable                             | `uid` (read-only) |
+| `uid`                 | UUID v7, `NOT NULL UNIQUE`, immutable                             | `uid` (read-only) |
 | `username`            | nullable, 3–32 chars `[a-z0-9._-]`, starts with letter/digit, stored lowercased; unique (`NOCASE` index) | `username` |
 | `email`               | nullable, bare `name@domain.tld`, ≤ 254 chars, stored lowercased; unique (`NOCASE` index) | `email` |
 | `email_verified_at`   | nullable RFC 3339; set by a future verification flow; **cleared when the email changes** | read-only |
@@ -32,7 +32,7 @@ allows repeated NULLs.
 | Column             | Rule |
 |--------------------|------|
 | `id`               | internal |
-| `uid`              | UUID v4, unique |
+| `uid`              | UUID v7, unique |
 | `user_uid`         | `uuid NOT NULL REFERENCES users (uid) ON DELETE CASCADE` |
 | `provider`         | lowercase identifier. The DB checks only the format; the allowed list is in Go (`user.Providers`: `apple`, `google`), so adding a provider needs no migration |
 | `provider_subject` | the provider's stable user id (OIDC `sub`), 1–255 chars |
