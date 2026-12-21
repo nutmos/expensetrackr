@@ -482,6 +482,8 @@ button, a.button { white-space: nowrap; }
   #view-reports table .foreign-amt { font-size: 0.9em; }
   #view-reports thead { display: table-header-group; }
   #view-reports tr { break-inside: avoid; }
+  #view-reports .report-statement { break-before: page; }
+  #view-reports .report-statement:first-child { break-before: auto; }
   #view-reports .pos-text, #view-reports .neg-text { color: inherit; }
 }
 

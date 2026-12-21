@@ -153,6 +153,28 @@ func mkBal(t *testing.T, h http.Handler, body string) string {
 	return b["uid"].(string)
 }
 
+// Hidden balances are left out of the assets & liabilities report.
+func TestAssetsLiabilitiesReportSkipsHidden(t *testing.T) {
+	h := newTestServer(t)
+	mkBal(t, h, `{"name":"Wallet","type":"payment_account","currency":"THB","balance":"500"}`)
+	path, _ := createBal(t, h, `{"name":"Old","type":"payment_account","currency":"THB","balance":"40"}`)
+	if rec, b := doH(t, h, "POST", path+"/hide", "", nil); rec.Code != 200 {
+		t.Fatalf("hide: %d %v", rec.Code, b)
+	}
+	rec, body := do(t, h, "GET", "/api/reports/assets-liabilities", "")
+	if rec.Code != 200 {
+		t.Fatalf("report: %d %v", rec.Code, body)
+	}
+	curs := body["currencies"].([]any)
+	if len(curs) != 1 {
+		t.Fatalf("currencies: %v", curs)
+	}
+	thb := curs[0].(map[string]any)
+	if thb["assets"] != "500.00" || len(thb["accounts"].([]any)) != 1 {
+		t.Errorf("THB with a hidden balance: %v", thb)
+	}
+}
+
 func TestAssetsLiabilitiesReport(t *testing.T) {
 	h := newTestServer(t)
 	_, body := do(t, h, "GET", "/api/reports/assets-liabilities", "")
