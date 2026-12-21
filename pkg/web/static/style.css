@@ -27,6 +27,15 @@ select:disabled { opacity: 0.7; cursor: not-allowed; background: var(--bg); }
 .filters input { padding: 5px 8px; }
 .filters button { padding: 5px 10px; }
 .filters .filter-search input { width: 16em; }
+/* Transactions: filters on their own row under the title and Add button
+   (issue #283). They apply on change, so Clear is a quiet text action rather
+   than a button competing with "+ Add transaction". */
+#view-transactions .list-header { align-items: center; }
+.tx-filters { margin: 4px 0 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.tx-filters .filter-search { flex: 1 1 14em; }
+.tx-filters .filter-search input { width: 100%; }
+button.link-btn { background: none; border-color: transparent; color: var(--accent); padding: 5px 4px; font-size: 0.9rem; }
+button.link-btn:hover:not(:disabled) { filter: none; text-decoration: underline; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
@@ -275,6 +284,7 @@ td.acct, td.cat { min-width: 7em; }
   .list-header .bd-actions > .add-btn { order: -1; flex-basis: 100%; }
   .filters label { flex: 1 1 40%; }
   .filters .filter-search { flex-basis: 100%; }
+  .tx-filters button.link-btn { margin-left: auto; }
   .filters input, .filters select, .filters .filter-search input { width: 100%; }
   /* Transaction cards: Edit/Delete sit at the right, beside category and note. */
   #transaction-table tr { grid-template-areas: "time amount" "type amount" "acct cur" "cat actions" "note actions"; }

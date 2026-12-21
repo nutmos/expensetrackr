@@ -72,29 +72,28 @@
     <section class="card">
       <div class="list-header">
         <h2>Transactions</h2>
-        <form id="filter-form" class="filters">
-          <label class="filter-search">Search <input type="search" id="filter-q" maxlength="200" placeholder="Note, balance, category, amount…" title="Every word must appear in the note, a balance name, the category name, the import reference, the type or a currency; a number also matches the amount" autocomplete="off"></label>
-          <label>From <input type="date" id="filter-from"></label>
-          <label>To <input type="date" id="filter-to"></label>
-          <label>Type
-            <select id="filter-type">
-              <option value="">All</option>
-              <option value="expense">Expense</option>
-              <option value="income">Income</option>
-              <option value="transfer">Transfer</option>
-              <option value="asset_purchase">Asset Purchase</option>
-              <option value="return_on_investment">Return on Investment</option>
-              <option value="asset_sale">Asset Sale</option>
-              <option value="repay_debt">Repay Debt</option>
-              <option value="balance_adjustment">Balance Adjustment</option>
-              <option value="beginning_balance">Beginning Balance</option>
-            </select>
-          </label>
-          <button type="submit" class="secondary">Filter</button>
-          <button type="button" id="filter-clear" class="secondary">Clear</button>
-        </form>
         <a href="/transactions/new" id="tx-add-btn" class="button add-btn" title="Add a transaction">+ Add transaction</a>
       </div>
+      <form id="filter-form" class="filters tx-filters" role="search" aria-label="Filter transactions">
+        <label class="filter-search">Search <input type="search" id="filter-q" maxlength="200" placeholder="Search" title="Every word must appear in the note, a balance name, the category, the type, a currency or the import reference; a number also matches the amount" autocomplete="off"></label>
+        <label>From <input type="date" id="filter-from"></label>
+        <label>To <input type="date" id="filter-to"></label>
+        <label>Type
+          <select id="filter-type">
+            <option value="">All</option>
+            <option value="expense">Expense</option>
+            <option value="income">Income</option>
+            <option value="transfer">Transfer</option>
+            <option value="asset_purchase">Asset Purchase</option>
+            <option value="return_on_investment">Return on Investment</option>
+            <option value="asset_sale">Asset Sale</option>
+            <option value="repay_debt">Repay Debt</option>
+            <option value="balance_adjustment">Balance Adjustment</option>
+            <option value="beginning_balance">Beginning Balance</option>
+          </select>
+        </label>
+        <button type="button" id="filter-clear" class="link-btn">Clear filters</button>
+      </form>
       <p id="flash-transactions" class="flash" role="status" hidden></p>
       <p id="list-status" class="muted"></p>
       <div class="table-wrap">

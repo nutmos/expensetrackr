@@ -1322,7 +1322,10 @@
   function showListState() {
     const searching = $("#filter-q").value.trim() !== "";
     if (loaded.length === 0) {
-      listStatus.textContent = searching ? "No transactions match the search." : "No transactions yet.";
+      // Explain what search looks at, now the placeholder no longer does (issue #283).
+      listStatus.textContent = searching
+        ? "No transactions match the search. Every word must appear in the note, a balance name, the category, the type, a currency or the import reference; a number also matches the amount. Try fewer words or a wider date range."
+        : "No transactions yet.";
     } else if (nextCursor) {
       listStatus.textContent = `Showing the ${loaded.length} most recent transactions, newest first.`;
     } else {
@@ -1474,13 +1477,21 @@
   $("#cancel-btn").addEventListener("click", cancelForm);
   $("#delete-btn").addEventListener("click", deleteFromForm);
   form.addEventListener("submit", submitTransaction);
-  $("#filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); applyFilters(); });
+  // Filters apply as soon as they change; there is no Filter button (issue
+  // #283). Search waits for a pause in typing; Enter applies it at once.
+  // loadTransactions drops responses overtaken by a later change.
+  let searchTimer = 0;
+  function applyNow() { clearTimeout(searchTimer); applyFilters(); }
+  $("#filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); applyNow(); });
+  $("#filter-q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(applyFilters, 300); });
+  $("#filter-q").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); applyNow(); } });
+  for (const id of ["#filter-from", "#filter-to", "#filter-type"]) $(id).addEventListener("change", applyNow);
   $("#filter-clear").addEventListener("click", () => {
     $("#filter-from").value = "";
     $("#filter-to").value = "";
     $("#filter-type").value = "";
     $("#filter-q").value = "";
-    applyFilters();
+    applyNow();
   });
 
   const list = { view: "#view-transactions", section: "transactions", title: "", enter: enterList };
