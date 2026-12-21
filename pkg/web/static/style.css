@@ -50,6 +50,8 @@ select:disabled { opacity: 0.7; cursor: not-allowed; background: var(--bg); }
 .tx-filters { margin: 4px 0 6px; padding-top: 12px; border-top: 1px solid var(--border); }
 .tx-filters .filter-search { flex: 1 1 14em; }
 .tx-filters .filter-search input { width: 100%; }
+/* One height for search, dates and type, so their labels line up. */
+.tx-filters input, .tx-filters select { box-sizing: border-box; height: 2.25rem; padding-top: 0; padding-bottom: 0; }
 button.link-btn { background: none; border-color: transparent; color: var(--accent); padding: 5px 4px; font-size: 0.9rem; }
 button.link-btn:hover:not(:disabled) { filter: none; text-decoration: underline; }
 .table-wrap { overflow-x: auto; }
