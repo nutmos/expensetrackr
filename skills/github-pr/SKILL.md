@@ -47,3 +47,4 @@ Unit Testing
 ```
 
 GitHub PR can't be merged until all checks are passed. PR should be consistently watched and the issue must be fixed to make them clear for merge.
+
