@@ -111,8 +111,10 @@ Each user has their own preferences, stored as **one JSON object** in
   from their oldest balance), so reports and budgets are in the currency
   their money is held in. Before any balance, `USD`
   (`user.DefaultBaseCurrency`) is shown. A base currency chosen in Settings
-  is never changed. On the web page the first balance's currency picker
-  starts empty, with a note that it also becomes the base currency.
+  is never changed. `GET /api/auth/me` has `base_currency_chosen` (true once
+  it was set either way). On the web page the first balance's currency
+  picker starts empty while it is false, with a note that the balance's
+  currency also becomes the base currency.
 - **Reading is tolerant:** unknown keys in a stored row are ignored and
   missing keys get their defaults, so rows written by older or newer
   versions keep working. Adding a key is a new struct field; no migration.

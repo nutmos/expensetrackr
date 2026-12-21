@@ -381,9 +381,18 @@ func (s *Server) logout(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// meResponse is the signed-in user plus base_currency_chosen: whether
+// preferences.base_currency was set (in Settings, or by the first balance)
+// rather than being the default. The web page prefills the first balance's
+// currency only with a chosen one (issue #277).
+type meResponse struct {
+	user.User
+	BaseCurrencyChosen bool `json:"base_currency_chosen"`
+}
+
 func (s *Server) me(c *gin.Context) {
 	u, _ := currentUser(c)
-	c.JSON(http.StatusOK, u)
+	c.JSON(http.StatusOK, meResponse{User: u, BaseCurrencyChosen: u.Preferences.BaseCurrency != ""})
 }
 
 type passwordChange struct {

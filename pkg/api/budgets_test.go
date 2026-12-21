@@ -166,3 +166,17 @@ func TestBudgetCurrencyDefaultsAndMissingRates(t *testing.T) {
 		t.Errorf("unconverted: %v", u)
 	}
 }
+
+// TestMeBaseCurrencyChosen: /api/auth/me says whether the base currency was
+// set (issue #277); the first balance sets it.
+func TestMeBaseCurrencyChosen(t *testing.T) {
+	h := newTestServer(t)
+	if _, me := do(t, h, "GET", "/api/auth/me", ""); me["base_currency_chosen"] != false {
+		t.Fatalf("new user: %v", me)
+	}
+	seedPayable(t, h, "KBank", "THB")
+	_, me := do(t, h, "GET", "/api/auth/me", "")
+	if me["base_currency_chosen"] != true || me["preferences"].(map[string]any)["base_currency"] != "THB" {
+		t.Fatalf("after first balance: %v", me)
+	}
+}

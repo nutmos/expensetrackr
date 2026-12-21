@@ -56,16 +56,17 @@
   // Default currency for a new balance: the signed-in user's base currency
   // from Settings (preferences.base_currency in GET /api/auth/me). Read on
   // every visit, so a change in Settings applies at once. "" leaves the
-  // picker empty: so it is for the first balance, whose currency becomes
-  // the base currency of a user who has not chosen one (issue #277), rather
-  // than a default the user did not pick.
+  // picker empty: so it is for the first balance of a user who has not
+  // chosen a base currency, since that balance's currency becomes it (issue
+  // #277), rather than a default the user did not pick.
   async function defaultCurrency() {
     try {
       const [meRes, listRes] = await Promise.all([fetch("/api/auth/me"), fetch("/api/balances?include_hidden=1")]);
       if (!meRes.ok || !listRes.ok) return { cur: "" };
       const [me, list] = await Promise.all([meRes.json(), listRes.json()]);
-      if (!list.count) return { cur: "", first: true };
-      return { cur: (me.preferences && me.preferences.base_currency) || "" };
+      const cur = (me.preferences && me.preferences.base_currency) || "";
+      if (!list.count && !me.base_currency_chosen) return { cur: "", first: true };
+      return { cur };
     } catch (_) { return { cur: "" }; }
   }
 

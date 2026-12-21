@@ -1418,7 +1418,17 @@ paths:
           description: The current user.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/User' }
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/User' }
+                  - type: object
+                    required: [base_currency_chosen]
+                    properties:
+                      base_currency_chosen:
+                        type: boolean
+                        description: >-
+                          Whether `preferences.base_currency` was set (in Settings, or by the first balance, issue
+                          #277) rather than being the default.
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /api/auth/password:
