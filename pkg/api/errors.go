@@ -2,7 +2,7 @@ package api
 
 import (
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 
 	"github.com/nutmos/expensetrackr/pkg/fx"
@@ -79,6 +79,7 @@ func writeError(c *gin.Context, err error, resource string, cases ...errorCase) 
 	for _, list := range [][]errorCase{cases, sharedErrorCases} {
 		for _, ec := range list {
 			if errors.Is(err, ec.target) {
+				logFXFailure(c, err)
 				c.JSON(ec.status, ec.body(err))
 				return
 			}
@@ -103,7 +104,7 @@ func writeNotFound(c *gin.Context, resource string) {
 }
 
 func internalError(c *gin.Context, err error) {
-	log.Printf("internal error: %v", err)
+	requestLogger(c).ErrorContext(c.Request.Context(), "internal error", slog.Any("error", err))
 	c.JSON(http.StatusInternalServerError, errorBody{Error: "internal server error"})
 }
 

@@ -6,6 +6,7 @@
 package fx
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -258,7 +259,7 @@ func (c *Client) getJSON(ctx context.Context, u string, limit int64, out any) er
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%w: HTTP %d", ErrBadUpstream, resp.StatusCode)
 	}
-	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("%w: %v", ErrBadUpstream, err)

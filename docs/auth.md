@@ -17,7 +17,7 @@ in the flow (the `users.email` column stays, optional). SSO (Apple / Google via
 | Registration | Open only on **first run** (no user has a password yet). Afterwards only a logged-in user can register more accounts (403 `registration_closed` otherwise). |
 | Brute force | In-memory throttle per *username + client IP*: 5 failures within 15 minutes → 429 with `Retry-After` for 5 minutes. Reset on success and on restart. The current-password check of `PUT /api/auth/password` uses the same limits, keyed per user, so a stolen session can't brute-force the password. |
 | CSRF | Origin / `Sec-Fetch-Site` check + JSON-only request bodies (see below). |
-| Security headers | Every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` and a strict `Content-Security-Policy` (see "Security headers"). |
+| Security headers | Every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` and a strict `Content-Security-Policy`; over HTTPS also `Strict-Transport-Security` (see "Security headers"). |
 | API tokens | `Authorization: Bearer ext_...` for scripts and agents; hash-only storage, `read`/`write` scopes, session-only token management (see "API tokens"). |
 
 ## Endpoints (`/api/auth`)
@@ -68,7 +68,8 @@ too (prevents login CSRF).
 ## Security headers
 
 `securityHeaders` (`pkg/api/headers.go`, issue #82) sets these on **every**
-response — pages, static files, JSON and errors:
+response — pages, static files, JSON and errors (`Strict-Transport-Security`
+only over HTTPS):
 
 | Header | Value | Why |
 |--------|-------|-----|
@@ -76,6 +77,7 @@ response — pages, static files, JSON and errors:
 | `X-Frame-Options` | `DENY` | No framing by any site (clickjacking); CSP `frame-ancestors 'none'` says the same for modern browsers |
 | `Referrer-Policy` | `same-origin` | Page URLs are never sent to other sites (e.g. the Frankfurter link) |
 | `Content-Security-Policy` | `default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'` | Second layer against XSS: only same-origin scripts, styles, images and `fetch`; no inline script or style, no `eval` |
+| `Strict-Transport-Security` | `max-age=31536000` | Browsers use only HTTPS for this host for a year. Sent only when the browser came over HTTPS (directly, or as a trusted proxy says in `X-Forwarded-Proto`); subdomains are not included |
 
 The web app keeps to that policy: no inline `<script>`/`<style>` or `style=""`
 attributes, all JS and CSS under `/static/`, user data rendered with

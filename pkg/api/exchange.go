@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -19,12 +19,20 @@ import (
 
 var errNoFX = fmt.Errorf("%w: no exchange-rate service configured", fx.ErrUnavailable)
 
+// fxMessage is the client's message for a failed exchange-rate lookup.
 func fxMessage(err error) string {
 	if errors.Is(err, fx.ErrUnsupported) {
 		return "no exchange rate is available for this currency pair; provide to_amount (the amount received) manually"
 	}
-	log.Printf("exchange rate lookup failed: %v", err)
 	return "the exchange-rate service is unavailable; try again later or provide to_amount (the amount received) manually"
+}
+
+// logFXFailure logs err if it means the exchange-rate service failed; the
+// client gets only fxMessage. A currency pair without a rate is not a failure.
+func logFXFailure(c *gin.Context, err error) {
+	if errors.Is(err, fx.ErrUnavailable) || errors.Is(err, fx.ErrBadUpstream) {
+		requestLogger(c).WarnContext(c.Request.Context(), "exchange rate lookup failed", slog.Any("error", err))
+	}
 }
 
 const fxMemoKey = "fx_memo"

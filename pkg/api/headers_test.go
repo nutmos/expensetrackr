@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -56,6 +57,42 @@ func TestSecurityHeaders(t *testing.T) {
 			if got := rec.Header().Values(k); len(got) != 1 || got[0] != want {
 				t.Errorf("%s %s: %s = %q, want %q", tc.method, tc.path, k, got, want)
 			}
+		}
+	}
+}
+
+// Strict-Transport-Security is sent only when the browser came over HTTPS,
+// and X-Forwarded-Proto counts only from a trusted proxy.
+func TestStrictTransportSecurity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	trusted, err := ParseTrustedProxies("172.18.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{TrustedProxies: trusted}).Router()
+	for _, tc := range []struct {
+		name, remote, proto string
+		tls                 bool
+		want                string
+	}{
+		{"plain http", "192.0.2.9:4000", "", false, ""},
+		{"direct TLS", "192.0.2.9:4000", "", true, strictTransportSecurity},
+		{"trusted proxy, https", "172.18.0.3:4000", "https", false, strictTransportSecurity},
+		{"trusted proxy, http", "172.18.0.3:4000", "http", false, ""},
+		{"untrusted client claims https", "192.0.2.9:4000", "https", false, ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/healthz", nil)
+		req.RemoteAddr = tc.remote
+		if tc.proto != "" {
+			req.Header.Set("X-Forwarded-Proto", tc.proto)
+		}
+		if tc.tls {
+			req.TLS = &tls.ConnectionState{}
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Strict-Transport-Security"); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

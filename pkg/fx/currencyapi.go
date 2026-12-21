@@ -1,6 +1,7 @@
 package fx
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -48,7 +49,7 @@ func (c *Client) fetchFallback(ctx context.Context, from, to, requested string) 
 	if !ok {
 		return Quote{}, fmt.Errorf("%w: no %q object", ErrBadUpstream, lf)
 	}
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var rates map[string]json.Number
 	if err := dec.Decode(&rates); err != nil {
