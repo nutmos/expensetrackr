@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -158,9 +157,6 @@ func decode(b []byte) (any, error) {
 	}
 	return v, nil
 }
-
-// etag formats a version as the API's entity tag.
-func etag(version int64) string { return strconv.Quote(strconv.FormatInt(version, 10)) }
 
 // errNotObject is returned when an API answer is not the expected object.
 var errNotObject = errors.New("unexpected API response (not a JSON object)")

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/nutmos/expensetrackr/pkg/common_type"
 )
 
 var balanceTypes = []string{"payment_account", "credit_card", "other_asset", "other_liability"}
@@ -177,7 +179,7 @@ func updateBalanceTool(c *Client) Tool {
 			}
 			ifMatch := res.ETag
 			if ifMatch == "" {
-				ifMatch = etag(curVersion)
+				ifMatch = common_type.FormatETag(curVersion)
 			}
 			out := any(cur)
 			if len(changes) > 0 {
@@ -191,7 +193,7 @@ func updateBalanceTool(c *Client) Tool {
 				ifMatch = put.ETag
 				if m, ok := out.(map[string]any); ok && ifMatch == "" {
 					n, _ := strconv.ParseInt(fmt.Sprint(m["version"]), 10, 64)
-					ifMatch = etag(n)
+					ifMatch = common_type.FormatETag(n)
 				}
 			}
 			if a.Hidden != nil {

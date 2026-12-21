@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
+	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/store"
 
 	"github.com/gin-gonic/gin"
@@ -33,21 +33,7 @@ const (
 )
 
 func setETag(c *gin.Context, version int64) {
-	c.Header("ETag", strconv.Quote(strconv.FormatInt(version, 10)))
-}
-
-// parseETag accepts a single entity tag holding a positive version number:
-// "3" or W/"3".
-func parseETag(s string) (int64, bool) {
-	s = strings.TrimPrefix(strings.TrimSpace(s), "W/")
-	if len(s) < 3 || s[0] != '"' || s[len(s)-1] != '"' {
-		return 0, false
-	}
-	v, err := strconv.ParseInt(s[1:len(s)-1], 10, 64)
-	if err != nil || v < 1 {
-		return 0, false
-	}
-	return v, true
+	c.Header("ETag", common_type.FormatETag(version))
 }
 
 // clientVersion returns the version the client based its write on, from the
@@ -59,7 +45,7 @@ func clientVersion(c *gin.Context, bodyVersion *int64, required bool) (version i
 	h := strings.TrimSpace(c.GetHeader("If-Match"))
 	var hv int64
 	if h != "" {
-		v, ok := parseETag(h)
+		v, ok := common_type.ParseETag(h)
 		if !ok {
 			c.JSON(http.StatusBadRequest, errorBody{Error: `If-Match must be a single version entity tag such as "3" (the ETag header or "version" field of your last read)`})
 			return 0, false
