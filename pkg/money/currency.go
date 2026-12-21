@@ -51,6 +51,7 @@ func MinorUnits(code string) (int, bool) {
 	return n, ok
 }
 
+// KnownCurrency reports whether code is a known ISO 4217 currency code.
 func KnownCurrency(code string) bool {
 	_, ok := MinorUnits(code)
 	return ok

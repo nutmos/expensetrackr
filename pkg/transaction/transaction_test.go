@@ -228,3 +228,40 @@ func TestAttachPaymentBalanceIncome(t *testing.T) {
 		})
 	}
 }
+
+func TestSetBalanceUID(t *testing.T) {
+	var e Transaction
+	if err := e.SetBalanceUID("   "); err == nil || err.Error() != "is required" {
+		t.Errorf("whitespace balance_uid: got %v, want \"is required\"", err)
+	}
+	if err := e.SetBalanceUID("not-a-uuid"); err == nil || err.Error() != "must be a UUID (the uid of a balance)" {
+		t.Errorf("invalid balance_uid: got %v", err)
+	}
+	if e.BalanceUID != "" {
+		t.Errorf("failed set changed BalanceUID to %q", e.BalanceUID)
+	}
+}
+
+func TestSetCurrency(t *testing.T) {
+	var e Transaction
+	if err := e.SetCurrency("  "); err == nil || err.Error() != "is required" {
+		t.Errorf("blank currency: got %v, want \"is required\"", err)
+	}
+	if err := e.SetCurrency(" xyz"); err == nil || err.Error() != `" xyz" is not a recognised ISO 4217 currency code` {
+		t.Errorf("unknown currency: got %v (want the input quoted as sent)", err)
+	}
+	if e.Currency != "" {
+		t.Errorf("failed set changed Currency to %q", e.Currency)
+	}
+	if err := e.SetCurrency(" usd "); err != nil || e.Currency != "USD" {
+		t.Errorf("SetCurrency(\" usd \") = %v, Currency %q", err, e.Currency)
+	}
+}
+
+func TestValidateUnknownCurrencyStillComparesForeign(t *testing.T) {
+	_, err := CreateInput{Amount: "1", Currency: "zzz", Type: "expense", ForeignAmount: "2", ForeignCurrency: "ZZZ", SpentAt: "2026-10-06T21:06:00Z"}.Validate()
+	var ve *ValidationError
+	if !errors.As(err, &ve) || ve.Fields["currency"] == "" || ve.Fields["foreign_currency"] == "" {
+		t.Errorf("expected currency + foreign_currency errors, got %v", err)
+	}
+}

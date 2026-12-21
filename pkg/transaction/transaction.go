@@ -178,8 +178,11 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	fieldsErr := validate.Fields{}
 	var exp Transaction
 
+	// cur is the normalized currency even when it is invalid, so later checks
+	// (validateForeign) compare against what the user sent.
+	cur := strings.ToUpper(strings.TrimSpace(in.Currency))
 	fieldsErr.AddErr("currency", exp.SetCurrency(in.Currency))
-	exponent, known := money.MinorUnits(exp.Currency)
+	exponent, known := money.MinorUnits(cur)
 
 	// With splits, amount may be omitted: it is their sum (validateSplits).
 	splitAmount := len(in.Splits) > 0 && strings.TrimSpace(string(in.Amount)) == ""
@@ -298,7 +301,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	}
 
 	if okType {
-		validateForeign(in, tt, exp.Currency, fieldsErr, &exp)
+		validateForeign(in, tt, cur, fieldsErr, &exp)
 	}
 
 	dir := ""
@@ -737,24 +740,28 @@ func (e *Transaction) AttachCategory(c category.Category) error {
 	return nil
 }
 
-func (e *Transaction) SetCurrency(cur string) error {
-	cur = strings.ToUpper(strings.TrimSpace(cur))
+// SetCurrency sets e.Currency to raw, trimmed and upper-cased, when it is a
+// known ISO 4217 code. Otherwise it returns the currency field's problem and
+// leaves e unchanged.
+func (e *Transaction) SetCurrency(raw string) error {
+	cur := strings.ToUpper(strings.TrimSpace(raw))
 	if cur == "" {
-		return fmt.Errorf("is required")
+		return errors.New("is required")
 	}
-
-	known := money.KnownCurrency(cur)
-	if !known {
-		return fmt.Errorf("%q is not a recognised ISO 4217 currency code", cur)
+	if !money.KnownCurrency(cur) {
+		return fmt.Errorf("%q is not a recognised ISO 4217 currency code", raw)
 	}
 
 	e.Currency = cur
 	return nil
 }
 
+// SetBalanceUID sets e.BalanceUID to uid, normalized, when it is a valid
+// UID. Otherwise it returns the balance_uid field's problem and leaves e
+// unchanged.
 func (e *Transaction) SetBalanceUID(uid string) error {
 	nUID := common_type.NormalizeUID(uid)
-	if uid == "" {
+	if nUID == "" {
 		return errors.New("is required")
 	}
 
