@@ -118,8 +118,27 @@ button.edit, a.button.edit { padding: 4px 10px; font-size: 0.85rem; background: 
    row icon button for its check mark, so nothing shifts when they change. */
 button.share-btn { min-width: 5.6em; text-align: center; }
 button.share-icon-btn { min-width: 2.4em; padding: 4px 8px; line-height: 1; vertical-align: middle; }
-/* Room for the row's Share icon: the note may wrap narrower than 10em. */
-#transaction-table td.note { min-width: 7.5em; }
+/* Row actions (issue #276): one quiet "⋯" button per row opens a menu with
+   Edit and Share, so the actions column is a single icon wide and Account
+   and Note get the room. The menu floats in <body> (position: fixed). */
+@media (min-width: 641px) { td.actions-cell:has(> .row-menu-btn:only-child) { width: 1%; padding-left: 4px; padding-right: 4px; text-align: right; } }
+button.row-menu-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 28px; padding: 0; margin: -3px 0; border-color: transparent; background: transparent; color: var(--muted); }
+button.row-menu-btn:hover:not(:disabled) { filter: none; color: var(--accent); background: var(--accent-tint); }
+button.row-menu-btn[aria-expanded="true"] { color: var(--accent); background: var(--accent-tint); border-color: var(--border); }
+.row-menu-icon { width: 20px; height: 20px; fill: currentColor; }
+tr.menu-open, tr.menu-open > td { background: var(--accent-tint); }
+.row-menu { position: fixed; z-index: 50; min-width: 9.5em; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 20px var(--shadow); animation: row-menu-in 120ms ease-out; }
+.row-menu[hidden] { display: none; }
+@keyframes row-menu-in { from { opacity: 0; transform: translateY(-3px); } }
+.row-menu-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border: 0; border-radius: 5px; background: none; color: var(--fg); font: inherit; font-size: 0.9rem; text-align: left; text-decoration: none; cursor: pointer; }
+.row-menu-item:hover, .row-menu-item:focus-visible { background: var(--accent-tint); color: var(--accent); filter: none; outline: none; }
+.row-menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.row-menu-item .share-icon { flex: none; vertical-align: 0; }
+@media (prefers-reduced-motion: reduce) { .row-menu { animation: none; } }
+@media (pointer: coarse) {
+  button.row-menu-btn { width: 40px; height: 36px; }
+  .row-menu-item { padding: 11px 12px; font-size: 1rem; }
+}
 /* Day groups (issue #282): a heading row with the date over Time and Type
    and the day's spent total over Amount and Currency. */
 #transaction-table tr.day-head > * { padding-top: 20px; padding-bottom: 6px; border-bottom-color: var(--fg); font-weight: 600; color: var(--fg); background: none; white-space: nowrap; vertical-align: top; }
@@ -327,7 +346,7 @@ td.acct, td.cat { min-width: 7em; }
   .filters .filter-search { flex-basis: 100%; }
   .tx-filters button.link-btn { margin-left: auto; }
   .filters input, .filters select, .filters .filter-search input { width: 100%; }
-  /* Transaction cards: Edit/Delete sit at the right, beside category and note. */
+  /* Transaction cards: the actions button sits at the right, beside category and note. */
   #transaction-table tr { grid-template-areas: "time amount" "type amount" "acct cur" "cat actions" "note actions"; }
   #transaction-table td.actions-cell { margin-top: 0; align-self: end; text-align: right; }
   #transaction-table td.acct, #transaction-table td.cat { min-width: 0; }

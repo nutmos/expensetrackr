@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  const { $, cell, button, link } = App;
+  const { $, cell } = App;
   const form = $("#transaction-form");
   // Date and time are separate fields (issue #163): a date picker and an
   // hour:minute time; seconds and milliseconds are always saved as 0.
@@ -1240,7 +1240,7 @@
     loadTransactions();
   }
 
-  // One list row with Edit/Delete (balance adjustments too).
+  // One list row, with an Edit/Share menu (balance adjustments too).
   function transactionRow(e, highlightUID) {
     const tr = document.createElement("tr");
     tr.dataset.uid = String(e.uid);
@@ -1337,10 +1337,12 @@
     tr.append(timeTd, typeTd, amountTd, cell(fxRow ? `${App.currencyText(e.currency)} → ${App.currencyText(e.to_currency)}` : App.currencyText(e.currency), "cur"), acctTd, cell(categoryText(e), "cat"), cell(e.note || "", "note"));
     const actions = document.createElement("td");
     actions.className = "actions-cell";
-    actions.append(link("Edit", `/transactions/${encodeURIComponent(e.uid)}/edit`, "button edit"));
-    actions.append(App.shareButton(() => shareInfo(e)));
-    // A beginning balance goes only together with its balance.
-    if (!isBegin) actions.append(button("Delete", "danger", () => deleteTransaction(e)));
+    // One actions menu (issue #276); Delete is on the edit page.
+    actions.append(App.rowMenu({
+      editHref: `/transactions/${encodeURIComponent(e.uid)}/edit`,
+      shareInfo: () => shareInfo(e),
+      label: `Actions for ${e.amount} ${e.currency}${e.note ? ", " + e.note : ""}`,
+    }));
     tr.append(actions);
     return tr;
   }
@@ -1533,22 +1535,6 @@
     }
   }
   loadMoreBtn.addEventListener("click", loadMore);
-
-  async function deleteTransaction(e) {
-    const acct = accountText(e) || "unknown account";
-    const fxText = e.to_amount && e.to_currency ? ` → ${e.to_amount} ${e.to_currency}` : "";
-    const revert = e.type === "balance_adjustment"
-      ? `\n\nThis balance adjustment ${e.adjustment_direction === "decrease" ? "lowered" : "raised"} ${acct}; deleting it reverts that change.` : "";
-    if (!confirm(`Delete ${e.amount} ${e.currency}${fxText} (${acct}) at ${shownTime(e.spent_at)}?${revert}`)) return;
-    const res = await fetch(`/api/transactions/${e.uid}`, { method: "DELETE", headers: App.ifMatch(e.version) });
-    if (res.status === 409) {
-      alert("This transaction changed after the list was loaded, so it was not deleted. The list has been refreshed; check it and delete again if you still want to.");
-    } else if (!res.ok && res.status !== 404) {
-      alert("Delete failed (" + res.status + ")");
-    }
-    $("#flash-transactions").hidden = true;
-    await loadTransactions();
-  }
 
   // ---- Init ----------------------------------------------------------------
 
