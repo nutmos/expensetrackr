@@ -1,11 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 
+	"github.com/nutmos/expensetrackr/pkg/common_type"
+	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/user"
 	"github.com/nutmos/expensetrackr/pkg/validate"
 
@@ -39,20 +42,12 @@ func (s *Server) registerUserRoutes(api *gin.RouterGroup) {
 // belongs to someone else (the same answer, so uids of other accounts can't
 // be probed).
 func (s *Server) resolveOwnUser(c *gin.Context) (user.User, bool) {
-	uid, ok := pathUID(c)
-	if !ok {
-		return user.User{}, false
-	}
-	if me, ok := currentUser(c); !ok || uid != me.UID {
-		writeNotFound(c, "user")
-		return user.User{}, false
-	}
-	u, err := s.Store.GetUserByUID(c.Request.Context(), uid.String())
-	if err != nil {
-		writeUserError(c, err)
-		return user.User{}, false
-	}
-	return u, true
+	return resolve(c, "user", func(ctx context.Context, me string, uid common_type.UID) (user.User, error) {
+		if me == "" || uid.String() != me {
+			return user.User{}, store.ErrNotFound
+		}
+		return s.Store.GetUserByUID(ctx, me)
+	})
 }
 
 // createUser answers 403: with no admin role, a profile made this way could

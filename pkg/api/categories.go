@@ -27,16 +27,7 @@ func sessionUserUID(c *gin.Context) string {
 
 // resolveCategory looks up /api/categories/:uid (400 malformed, 404 unknown).
 func (s *Server) resolveCategory(c *gin.Context) (category.Category, bool) {
-	uid, ok := pathUID(c)
-	if !ok {
-		return category.Category{}, false
-	}
-	cat, err := s.Store.GetCategoryByUID(c.Request.Context(), sessionUserUID(c), uid)
-	if err != nil {
-		writeCategoryError(c, err)
-		return category.Category{}, false
-	}
-	return cat, true
+	return resolve(c, "category", s.Store.GetCategoryByUID)
 }
 
 // budgetCurrency is the default currency of a new budget: the one the user
