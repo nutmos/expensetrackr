@@ -133,34 +133,17 @@ func (s *Server) createTransaction(c *gin.Context) {
 	c.JSON(http.StatusCreated, e)
 }
 
-// transactionConflict answers 409 with the transaction as it is now (or 404
-// if it was deleted meanwhile).
-func (s *Server) transactionConflict(c *gin.Context, id int64) {
-	cur, err := s.Store.Get(c.Request.Context(), sessionUserUID(c), id)
-	if err != nil {
-		writeTransactionError(c, err)
-		return
+// transactions describes transactions for the optimistic-locking helpers
+// (versioned).
+func (s *Server) transactions() versioned[transaction.Transaction] {
+	return versioned[transaction.Transaction]{
+		what:    "transaction",
+		version: func(e transaction.Transaction) int64 { return e.Version },
+		reload: func(c *gin.Context, cur transaction.Transaction) (transaction.Transaction, error) {
+			return s.Store.Get(c.Request.Context(), sessionUserUID(c), cur.ID)
+		},
+		writeErr: writeTransactionError,
 	}
-	writeVersionConflict(c, "transaction", cur, cur.Version)
-}
-
-// saveTransaction stores next over cur with optimistic locking and writes the
-// response: 200 + ETag, 409 on a stale version, 422 (e.g. currency mismatch
-// with a balance) or 404.
-func (s *Server) saveTransaction(c *gin.Context, cur transaction.Transaction, version int64, next transaction.Transaction) {
-	updated, err := s.Store.UpdateWith(c.Request.Context(), sessionUserUID(c), cur.ID, store.WriteOptions{Version: version}, func(transaction.Transaction) (transaction.Transaction, error) {
-		return next, nil
-	})
-	if errors.Is(err, store.ErrVersionConflict) {
-		s.transactionConflict(c, cur.ID)
-		return
-	}
-	if err != nil {
-		writeTransactionError(c, err)
-		return
-	}
-	setETag(c, updated.Version)
-	c.JSON(http.StatusOK, updated)
 }
 
 // replaceTransaction handles PUT: a full replace with the same rules as create.
@@ -180,8 +163,7 @@ func (s *Server) replaceTransaction(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if version != cur.Version {
-		s.transactionConflict(c, cur.ID)
+	if s.transactions().stale(c, cur, version) {
 		return
 	}
 	validate := in.Validate
@@ -205,7 +187,12 @@ func (s *Server) replaceTransaction(c *gin.Context) {
 		writeTransactionError(c, err)
 		return
 	}
-	s.saveTransaction(c, cur, version, next)
+	// Create-like failures (e.g. a currency mismatch with a balance) are 422.
+	s.transactions().save(c, cur, version, func() (transaction.Transaction, error) {
+		return s.Store.UpdateWith(c.Request.Context(), sessionUserUID(c), cur.ID, store.WriteOptions{Version: version}, func(transaction.Transaction) (transaction.Transaction, error) {
+			return next, nil
+		})
+	})
 }
 
 func (s *Server) listTransactions(c *gin.Context) {
@@ -362,13 +349,8 @@ func (s *Server) deleteTransaction(c *gin.Context) {
 	if !ok {
 		return
 	}
-	err := s.Store.DeleteWith(c.Request.Context(), sessionUserUID(c), cur.ID, store.WriteOptions{Version: version})
-	if errors.Is(err, store.ErrVersionConflict) {
-		s.transactionConflict(c, cur.ID)
-		return
-	}
-	if err != nil {
-		writeTransactionError(c, err)
+	if err := s.Store.DeleteWith(c.Request.Context(), sessionUserUID(c), cur.ID, store.WriteOptions{Version: version}); err != nil {
+		s.transactions().fail(c, cur, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
