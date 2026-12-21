@@ -668,11 +668,10 @@
     $("#entire-field").hidden = t !== "asset_sale";
     $("#close-field").hidden = t !== "repay_debt";
     // An asset sale starts from the asset: "Asset sold" and the "Entire
-    // asset sale" switch come before the principal they fill in. Every other
-    // type keeps the destination after the currency.
-    const amountField = $("#amount").closest("label"), currencyField = $("#currency").closest("label");
-    if (t === "asset_sale") amountField.before($("#to-field"), $("#entire-field"));
-    else currencyField.after($("#to-field"), $("#entire-field"), $("#close-field"));
+    // asset sale" switch come before the principal they fill in.
+    // Every other type keeps the destination after the (source) account.
+    if (t === "asset_sale") $("#amount-field").before($("#to-field"), $("#entire-field"));
+    else $("#balance-field").after($("#to-field"), $("#entire-field"), $("#close-field"));
     // A repayment's (optional) category belongs to its interest and fees,
     // and a sale's to its gain or loss, so it goes after them; that also
     // keeps the fields above from moving when it appears.
@@ -687,6 +686,43 @@
     $("#direction-field").hidden = !SERVER_TYPES.has(t);
     updateDirectionHint();
     updateFx();
+    updateTitle();
+  }
+
+  // The form's heading names the type (issue #284), so the type menu stays
+  // hidden until "Change type" opens it.
+  const EDIT_NOUN = { expense: "expense", income: "income", transfer: "transfer", asset_purchase: "asset purchase", return_on_investment: "return on investment", asset_sale: "asset sale", repay_debt: "debt repayment", balance_adjustment: "balance adjustment", beginning_balance: "beginning balance" };
+  function updateTitle() {
+    const t = currentType();
+    if (!editing) { $("#form-title").textContent = NEW_TITLE[t] || "Add a transaction"; return; }
+    const e = editing;
+    const sign = SERVER_TYPES.has(t) && e.adjustment_direction === "decrease" ? "−" : "";
+    $("#form-title").textContent = `Edit ${EDIT_NOUN[t] || "transaction"}: ${sign}${e.amount} ${e.currency}, ${shownTime(e.spent_at)}`;
+  }
+  function showTypeField(on) {
+    $("#type-field").hidden = !on;
+    $("#type-change").hidden = on || $("#type").disabled;
+  }
+
+  // Currency (issue #284): normally the selected account's, shown as text
+  // under the amount (and beside it); "Change currency" opens the menu.
+  // The menu also opens when the currency differs from the account's.
+  let currencyOpen = false;
+  function syncCurrency() {
+    const code = $("#currency").value;
+    const b = balanceByUID($("#balance_uid").value);
+    if (b && code && code !== b.currency) currencyOpen = true;
+    $("#currency-field").hidden = !currencyOpen;
+    $("#currency-change").hidden = currencyOpen;
+    $("#currency-unit").textContent = code ? App.currencyText(code) : "—";
+    $("#currency-source").textContent = currencyOpen ? "" : code
+      ? (b ? `In ${b.currency}, the currency of ${b.name}.` : `In ${code}.`)
+      : "The currency comes from the account you choose.";
+  }
+  function openCurrency() {
+    currencyOpen = true;
+    syncCurrency();
+    $("#currency")._combo.input.focus();
   }
 
   // Balance adjustments: what the direction does to the selected balance
@@ -739,7 +775,8 @@
   // Show the type picker or the form (exactly one).
   function showPicker(on) {
     $("#tx-type-picker").hidden = !on;
-    $("#form-title").hidden = on;
+    $(".form-head").hidden = on;
+    if (on) $("#type-hint").hidden = true;
     form.hidden = on;
   }
 
@@ -804,6 +841,8 @@
     $("#submit-btn").disabled = false;
     $("#type").disabled = false;
     $("#type-hint").hidden = true;
+    showTypeField(false);
+    currencyOpen = false;
     $("#balance_uid").disabled = false;
     $("#type").value = newType && NEW_TYPES.has(newType) ? newType : "expense";
     $("#note").value = "";
@@ -825,7 +864,6 @@
     fxQuote = null;
     renderConversion(null);
     if (!params.uid) {
-      $("#form-title").textContent = NEW_TITLE[currentType()] || "Add a transaction";
       $("#submit-btn").textContent = "Save transaction";
       await Promise.all([loadBalancesList(), loadCategoriesList(), App.fillCurrencySelect($("#currency"), { mine: true }), App.fillCurrencySelect($("#foreign_currency"), { mine: true })]);
       if (my !== gen) return;
@@ -843,10 +881,10 @@
       }
       setNow();
       if (slot) $(slot === "from" ? "#balance_uid" : "#to_balance_uid").dispatchEvent(new Event("change"));
-      // Account comes first (issue #137): its currency fills in the currency
-      // field. With a remembered account already selected, start at amount.
-      if ($("#balance_uid").value) $("#amount").focus();
-      else $("#balance_uid")._combo.input.focus();
+      syncCurrency();
+      // The amount comes first (issue #284); the account then fills in the
+      // currency (issue #137).
+      $("#amount").focus();
       return;
     }
     $("#form-title").textContent = "Edit transaction";
@@ -870,8 +908,6 @@
     form.hidden = false;
     const isAdj = SERVER_TYPES.has(e.type);
     const isBegin = e.type === "beginning_balance";
-    const what = isBegin ? "beginning balance" : isAdj ? "balance adjustment" : "transaction";
-    $("#form-title").textContent = `Edit ${what}: ${isAdj && e.adjustment_direction === "decrease" ? "−" : ""}${e.amount} ${e.currency}, ${shownTime(e.spent_at)}`;
     $("#amount").value = e.amount;
     App.setCurrency($("#currency"), e.currency);
     $("#type").value = e.type || "expense";
@@ -879,6 +915,7 @@
     // balance (recorded with its balance) can be edited, but it keeps its
     // type; a beginning balance also stays on its balance.
     $("#type").disabled = isAdj;
+    showTypeField(false);
     $("#type-hint").hidden = !isAdj;
     $("#type-hint").textContent = isBegin
       ? "A beginning balance keeps its type and balance. It must not be dated after the balance's other transactions; an earlier transaction moves it back."
@@ -899,6 +936,7 @@
     $("#entire_asset_sale").checked = !!e.entire_asset_sale;
     $("#close_account").checked = !!e.close_account;
     applyType(e.balance_uid, e.to_balance_uid || "");
+    syncCurrency();
     fillCategories(currentType(), e.category_uid || "");
     if (e.splits && e.splits.length) setSplitting(true, e.splits);
     $("#note").value = e.note || "";
@@ -996,6 +1034,9 @@
       }
       if (!res.ok) {
         App.showFieldErrors(form, body.fields);
+        // Open the hidden menus that have an error to fix.
+        if (body.fields && body.fields.type) showTypeField(true);
+        if (body.fields && body.fields.currency) { currencyOpen = true; syncCurrency(); }
         let msg = body.error || `Request failed (${res.status})`;
         if (isEdit && res.status === 404) msg = "This transaction no longer exists (it may have been deleted).";
         setStatus(msg, "bad");
@@ -1428,6 +1469,7 @@
   function currencyFromBalance() {
     const b = allBalances.find((x) => x.uid === $("#balance_uid").value);
     if (b) App.setCurrency($("#currency"), b.currency);
+    syncCurrency();
   }
   $("#balance_uid").addEventListener("change", () => { currencyFromBalance(); fxAuto(); updateDirectionHint(); });
   $("#adjustment_direction").addEventListener("change", updateDirectionHint);
@@ -1436,6 +1478,17 @@
   function fxAuto() { fxManual = false; updateFx(); }
   $("#to_balance_uid").addEventListener("change", fxAuto);
   $("#currency").addEventListener("change", fxAuto);
+  $("#currency").addEventListener("change", syncCurrency);
+  $("#currency-change").addEventListener("click", openCurrency);
+  $("#type-change").addEventListener("click", () => { showTypeField(true); $("#type").focus(); });
+  // The currency code sits beside the amount, between it and the calculator
+  // button (calc.js builds that row on DOMContentLoaded, before this runs).
+  document.addEventListener("DOMContentLoaded", () => {
+    const unit = Object.assign(document.createElement("span"), { id: "currency-unit", className: "unit" });
+    unit.setAttribute("aria-hidden", "true");
+    $("#amount").after(unit);
+    $("#amount").parentNode.classList.add("with-unit");
+  });
   for (const id of ["#interest_amount", "#fee_amount"]) {
     $(id).addEventListener("input", () => { fillCategories(currentType()); updateChargesTotal(); });
   }

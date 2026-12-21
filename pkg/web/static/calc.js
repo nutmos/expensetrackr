@@ -222,9 +222,9 @@
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = "secondary calc-toggle";
-      toggle.textContent = "+−×÷";
-      toggle.title = "Calculator";
-      toggle.setAttribute("aria-label", "Calculator");
+      // A visible word (issue #284): "+−×÷" did not say what it does.
+      toggle.textContent = "Calculate";
+      toggle.title = "Open a keypad with + − × ÷";
       toggle.setAttribute("aria-expanded", "false");
       toggle.addEventListener("click", () => {
         pad.hidden = !pad.hidden;
