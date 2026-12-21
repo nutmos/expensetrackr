@@ -53,14 +53,14 @@ func (p UserPreferences) WithDefaults() UserPreferences {
 // preference name (e.g. "base_currency").
 func (p UserPreferences) Normalize() (UserPreferences, error) {
 	fields := validate.Fields{}
-	p.BaseCurrency = strings.ToUpper(strings.TrimSpace(p.BaseCurrency))
+	p.BaseCurrency = money.NormalizeCode(p.BaseCurrency)
 	if _, ok := money.MinorUnits(p.BaseCurrency); p.BaseCurrency != "" && !ok {
 		fields["base_currency"] = "must be a supported ISO 4217 currency code (see /api/currencies)"
 	}
 	if len(p.Currencies) > 0 {
 		codes := make([]string, 0, len(p.Currencies))
 		for _, c := range p.Currencies {
-			c = strings.ToUpper(strings.TrimSpace(c))
+			c = money.NormalizeCode(c)
 			if _, ok := money.MinorUnits(c); !ok {
 				fields["currencies"] = fmt.Sprintf("%q is not a supported ISO 4217 currency code (see /api/currencies)", c)
 				break

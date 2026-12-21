@@ -1,5 +1,7 @@
 package money
 
+import "strings"
+
 // currencyMinorUnits maps active ISO 4217 alphabetic codes to their number of
 // minor-unit digits (the "exponent"). Most currencies use 2; the exceptions are
 // listed explicitly. Source: ISO 4217 list one (active codes), precious metals
@@ -43,6 +45,11 @@ func init() {
 		currencyMinorUnits[c] = 4
 	}
 }
+
+// NormalizeCode trims surrounding whitespace and upper-cases a currency code
+// as sent by a client ("  usd " -> "USD"), the form in which codes are stored
+// and looked up. It does not check that the code is known; see KnownCurrency.
+func NormalizeCode(code string) string { return strings.ToUpper(strings.TrimSpace(code)) }
 
 // MinorUnits returns the number of decimal places for an ISO 4217 code and
 // whether the code is known.

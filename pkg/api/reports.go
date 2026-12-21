@@ -175,7 +175,7 @@ const DefaultReportFXTimeout = 30 * time.Second
 // not set, the user's base currency. A code that is not a supported
 // currency is a field error.
 func (s *Server) reportCurrency(c *gin.Context, fields map[string]string) string {
-	if raw := strings.ToUpper(strings.TrimSpace(c.Query("currency"))); raw != "" {
+	if raw := money.NormalizeCode(c.Query("currency")); raw != "" {
 		if _, ok := money.MinorUnits(raw); !ok {
 			fields["currency"] = "must be a supported ISO 4217 currency code (see /api/currencies)"
 		}

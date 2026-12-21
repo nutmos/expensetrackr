@@ -122,7 +122,7 @@ func (b *Balance) inputTypeField(in string) string {
 }
 
 func (b *Balance) inputCurrencyField(in string) (scale int, known bool, out string) {
-	b.Currency = strings.ToUpper(strings.TrimSpace(in))
+	b.Currency = money.NormalizeCode(in)
 	scale, known = money.MinorUnits(b.Currency)
 	if b.Currency == "" {
 		return scale, known, "is required"
