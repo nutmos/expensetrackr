@@ -61,7 +61,7 @@ test.describe("login and logout", () => {
       await expect(bob.locator("#user-name")).toHaveText("Bob Example");
 
       await bob.goto("/balances");
-      await expect(bob.locator("#b-groups")).toContainText("Payment accounts (0)");
+      await expect(bob.locator("#b-list-status")).toContainText("No balances to show");
       await expect(bob.getByText("Alice's wallet")).toHaveCount(0);
 
       // Another user's balance is not found, even by its uid.

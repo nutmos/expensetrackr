@@ -218,6 +218,7 @@
           <label id="fx-field" hidden><span>Received amount (<span id="fx-currency"></span>)</span>
             <input id="to_amount" data-calc="keypad" name="to_amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Amount received">
             <small class="muted"><span id="fx-rate"></span> <button type="button" class="linklike" id="fx-reset" hidden>Use market rate</button></small>
+            <small class="muted" id="fx-note">Market rates are ECB reference rates from <a href="https://frankfurter.dev" target="_blank" rel="noopener">Frankfurter</a> (or <a href="https://github.com/fawazahmed0/exchange-api" target="_blank" rel="noopener">currency-api</a> for currencies the ECB does not publish). Type the amount yourself to use your own rate.</small>
             <span id="fx-conv" class="fx-conv" hidden aria-live="polite"></span>
             <small class="err" data-for="to_amount"></small>
             <small class="err" data-for="to_currency"></small>
@@ -274,7 +275,7 @@
             <small class="err" data-for="note"></small>
           </label>
         </div>
-        <p class="muted small" id="auto-adjust-note">Saving updates the selected balance(s) automatically: an expense lowers an account’s balance or raises a card’s debt, income raises a balance, a transfer moves the amount from source to destination, an asset purchase pays like an expense and raises the asset’s value, an asset sale lowers the asset’s value by the principal and credits the account with the principal plus the gain (or minus the loss), a debt repayment lowers the account’s balance by the principal plus any interest and fees, and the card’s or loan’s debt by the principal. The currency must match the (source) balance’s currency; a transfer between balances in different currencies credits the received amount, converted at the ECB reference rate from <a href="https://frankfurter.dev" target="_blank" rel="noopener">Frankfurter</a> (or, for currencies the ECB does not publish, the <a href="https://github.com/fawazahmed0/exchange-api" target="_blank" rel="noopener">currency-api</a>) unless you type it yourself. Editing a balance adjustment or beginning balance moves its balance by the difference.</p>
+        <p class="muted small" id="auto-adjust-note" aria-live="polite"></p>
         <div class="conflict" id="conflict" role="alert" hidden>
           <p class="conflict-msg"></p>
           <button type="button" class="conflict-reload">Reload latest transaction</button>
@@ -595,11 +596,23 @@
             <button type="button" class="secondary" data-preset="all">All time</button>
           </span>
         </form>
-        <p class="muted small">Expenses (including the interest and fees of debt repayments and losses on asset sales), and income including returns on investment and gains on asset sales. Transfers, asset purchases, the principal of debt repayments and asset sales, and balance adjustments are not counted. "All currencies" adds every currency up in your base currency (Settings) at current exchange rates; each currency is then shown separately, unconverted.</p>
+        <div class="report-help">
+          <p class="muted small">Income and expenses in the chosen dates, by category.</p>
+          <details class="muted small"><summary>What’s counted</summary>
+            <p>Expenses include the interest and fees of debt repayments and losses on asset sales; income includes returns on investment and gains on asset sales. Transfers, asset purchases, the principal of debt repayments and asset sales, and balance adjustments are not counted.</p>
+            <p>“All currencies” adds every currency up in your base currency (Settings) at the exchange rate of each day; each currency is then shown separately, unconverted.</p>
+          </details>
+        </div>
       </div>
 
       <div id="report-assets-liabilities" class="report" hidden>
-        <p class="muted small">Current balances of assets (payment accounts, other assets) and debts of liabilities (credit cards, other liabilities); hidden balances are left out. "All currencies" adds every currency up in your base currency (Settings) at current exchange rates; each currency is then shown separately, unconverted.</p>
+        <div class="report-help">
+          <p class="muted small">What you own and what you owe now, by balance.</p>
+          <details class="muted small"><summary>What’s counted</summary>
+            <p>Assets are payment accounts and other assets; liabilities are the debts of credit cards and other liabilities. Hidden balances are left out.</p>
+            <p>“All currencies” adds every currency up in your base currency (Settings) at the latest exchange rates; each currency is then shown separately, unconverted.</p>
+          </details>
+        </div>
       </div>
 
       <div id="report-balance-transactions" class="report" hidden>
@@ -616,7 +629,13 @@
           </span>
           <button type="button" id="rb-export" disabled title="Opens the print dialog: choose “Save as PDF”">Export PDF</button>
         </form>
-        <p class="muted small">Every transaction that moved the balance, oldest first, in the balance's currency. Pick several balances (or Select all) to get a summary row for each, then a statement per balance. For a credit card or other liability, “In” lowers the debt (payments) and “Out” raises it (charges). Export PDF opens the print dialog: choose “Save as PDF”.</p>
+        <div class="report-help">
+          <p class="muted small">Every transaction that moved the balance, oldest first, in its currency.</p>
+          <details class="muted small"><summary>How to read it</summary>
+            <p>Pick several balances (or Select all) to get a summary row for each, then a statement per balance. For a credit card or other liability, “In” lowers the debt (payments) and “Out” raises it (charges).</p>
+            <p>Export PDF opens the print dialog: choose “Save as PDF”.</p>
+          </details>
+        </div>
       </div>
 
       <div id="report-balance-movement" class="report" hidden>
@@ -638,7 +657,12 @@
             <button type="button" class="secondary" data-preset="all">All time</button>
           </span>
         </form>
-        <p class="muted small">The balance at the end of each day, week (Monday to Sunday) or month, in the balance's currency. Pick several balances to compare them: each currency gets its own chart, with a line per balance. For a credit card or other liability the line is the debt. “Auto” picks days for up to two months, weeks for up to two years, then months.</p>
+        <div class="report-help">
+          <p class="muted small">The balance at the end of each day, week or month, in its currency.</p>
+          <details class="muted small"><summary>How to read it</summary>
+            <p>Pick several balances to compare them: each currency gets its own chart, with a line per balance. For a credit card or other liability the line is the debt. Weeks run Monday to Sunday; “Auto” picks days for up to two months, weeks for up to two years, then months.</p>
+          </details>
+        </div>
       </div>
 
       <div id="report-budgets" class="report" hidden>
@@ -651,7 +675,12 @@
             <button type="button" class="secondary" data-month="1" aria-label="Next month">Next →</button>
           </span>
         </form>
-        <p class="muted small">What you spent in each expense category with a monthly budget, counted like the expenses of “Income &amp; expenses” (split parts under their own category, debt interest and fees, losses on asset sales). Expenses in another currency are converted into the budget's currency. Set a budget when you <a href="/categories">add or edit a category</a>.</p>
+        <div class="report-help">
+          <p class="muted small">Spending in the chosen month in each category with a budget. Set budgets when you <a href="/categories">add or edit a category</a>.</p>
+          <details class="muted small"><summary>What’s counted</summary>
+            <p>Expenses are counted like in “Income &amp; expenses”: split parts under their own category, debt interest and fees, and losses on asset sales. Expenses in another currency are converted into the budget’s currency at the exchange rate of the day they were spent.</p>
+          </details>
+        </div>
       </div>
 
       <p id="report-status" class="muted" role="status"></p>

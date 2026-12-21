@@ -41,7 +41,7 @@ const fallbackParallel = 4
 // ErrUnavailable. Every date gets a rate, or the call returns an error.
 func (c *Client) RatesOn(ctx context.Context, from, to string, dates []string, loc *time.Location, network bool) (map[string]Quote, error) {
 	from, to = strings.ToUpper(from), strings.ToUpper(to)
-	now := c.now()
+	now := c.Clock.Now()
 	byReq := map[string][]string{} // requested date -> dates asked for
 	for _, d := range dates {
 		r := requestedDate(d, loc, now)

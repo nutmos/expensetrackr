@@ -52,10 +52,7 @@ func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 func (s *Server) budgetsReport(c *gin.Context) {
 	fields := map[string]string{}
 	loc := queryZone(c, fields)
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
-	}
+	now := s.Clock.Now
 	start := timerange.StartOfMonth(now().In(loc))
 	if raw := strings.TrimSpace(c.Query("month")); raw != "" {
 		m, err := timerange.ParseMonth(raw, loc)
@@ -367,10 +364,7 @@ func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 	}
 	// Hidden balances are left out of the report.
 	items := slices.DeleteFunc(all, func(b balance.Balance) bool { return b.Hidden })
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
-	}
+	now := s.Clock.Now
 	out := report.AssetsLiabilities{
 		Report:     report.AssetsLiabilitiesID,
 		AsOf:       now().UTC().Format(time.RFC3339),
@@ -434,10 +428,7 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
-	}
+	now := s.Clock.Now
 	var end time.Time
 	if to != nil {
 		end = to.In(loc)
