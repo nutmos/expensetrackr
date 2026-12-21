@@ -36,7 +36,7 @@ so all Go code other than `cmd/` lives under `pkg/`.
 ## Test
 
 ```bash
-make check        # fmt-check + vet + test
+make check        # fmt-check + vet + lint + web-check + test
 # or individually
 make fmt          # gofmt -s -w cmd pkg
 make vet          # go vet ./...
@@ -45,17 +45,19 @@ make test         # go test ./...
 
 | Target      | Does                                                        |
 |-------------|-------------------------------------------------------------|
-| `build`     | `go build -o bin/expense-server ./cmd/server`               |
+| `web`       | bundle the web page's TypeScript (`pkg/web/src`) into the scripts the server embeds |
+| `web-check` | type-check that TypeScript with `tsc` (needs Node 22+)      |
+| `build`     | `web`, then `go build -o bin/expense-server ./cmd/server`   |
 | `build-mcp` | `go build -o bin/expense-mcp ./cmd/mcp` (MCP server, [docs/mcp.md](mcp.md)) |
 | `run`       | `build`, then `./bin/expense-server -addr $(ADDR)` against `EXPENSE_DATABASE_URL` (default: the local Postgres) |
-| `test`      | `go test ./...`                                             |
-| `test-race` | `go test -race ./...` with `CGO_ENABLED=1` (needs a C compiler) |
+| `test`      | `web`, then `go test ./...`                                 |
+| `test-race` | `web`, then `go test -race ./...` with `CGO_ENABLED=1` (needs a C compiler) |
 | `e2e`       | `build`, then the end-to-end tests in `e2e/` (needs Node and Postgres; see below). `E2E_ARGS` passes Playwright options |
 | `vulncheck` | `govulncheck ./...`: known vulnerabilities your code can reach |
 | `vet`       | `go vet ./...`                                              |
 | `fmt`       | `gofmt -s -w cmd pkg`                                       |
 | `fmt-check` | fails if any file needs gofmt                               |
-| `check`     | `fmt-check` + `vet` + `test`                                |
+| `check`     | `fmt-check` + `vet` + `lint` + `web-check` + `test`         |
 | `up`        | build the image and start server + Postgres in Docker (`compose.yaml`); wait until healthy |
 | `down`      | stop the Docker server and Postgres; data is kept           |
 | `logs`      | follow the Docker server's logs                             |
@@ -75,13 +77,36 @@ and never touch the development data. Without `EXPENSE_TEST_DATABASE_URL`
 (e.g. plain `go test` without the Makefile) those tests are **skipped** with a
 message; in CI (`CI=true`) a missing URL is a failure instead.
 
+## Web page code
+
+The page's code is TypeScript in `pkg/web/src/`: ES modules, no framework and
+no runtime dependencies. Two tools work on it:
+
+- **`make web`** bundles `src/main.ts` and everything it imports into
+  `pkg/web/static/app.js` with [esbuild](https://esbuild.github.io), which is
+  pinned as a Go tool in `go.mod`, so building needs **no Node**. `make build`,
+  `run`, `test` and `e2e` run it first. esbuild strips the types without
+  checking them.
+- **`make web-check`** type-checks with `tsc` (`strict`), using the TypeScript
+  version in `pkg/web/package.json`. This one needs Node; CI runs it too.
+
+The built `.js` files are not committed. Run `make web` before a plain
+`go build`, `go run` or `go test`, and after changing a `.ts` file: a server
+built without `app.js` stops at startup and says so.
+
+`src/api.ts` holds the types of the API's responses. It is written by hand to
+match `pkg/apidoc/openapi.yaml`, so change both together. `src/dom.ts` has the
+typed element lookups (`$input("#amount").value`).
+`src/swagger-initializer.ts` is the odd one out: it is built on its own, into
+`pkg/apidoc/swagger-ui/`.
+
 ## End-to-end tests
 
 `e2e/` holds browser tests (issue #230) written with
 [Playwright](https://playwright.dev): they start the **real server binary**
 against a **fresh Postgres schema** and use the web page the way a person
 would, in Chromium. They catch what the Go handler tests cannot: the
-JavaScript of the page, the routing, the CSP, and the page and the API
+code of the page, the routing, the CSP, and the page and the API
 working together.
 
 ```bash
@@ -141,7 +166,7 @@ confirmation) plus, where it matters, the resulting API state.
 
 The **CI** workflow ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
 ends with a **CI passed** job that depends on every other job (build, Docker
-image, format check, vet, tests, race tests, end-to-end tests, lint). It runs even when one of
+image, format check, vet, web type check, tests, race tests, end-to-end tests, lint). It runs even when one of
 them fails and fails itself unless all of them succeeded (a failed, cancelled
 or skipped job counts as a failure).
 
@@ -244,9 +269,11 @@ pkg/mcp/                           MCP server over stdio, a client of the HTTP A
   client.go                        HTTP client (Bearer token, If-Match, API errors with hints)
   tools.go                         the tools: list balances / categories / transactions, get, create, update (partial), delete
 pkg/web/embed.go                   embeds web/static into the binary
-pkg/web/static/                    index.html (all views), style.css, router.js (history router + shared helpers),
-                                   transactions.js, balances.js, categories.js (list + form page each), settings.js,
-                                   reports.js (report views and bar charts)
+pkg/web/static/                    index.html (all views), style.css; app.js is built here by `make web`
+pkg/web/src/                       the page's TypeScript (see "Web page code"): main.ts (entry point),
+                                   router.ts (history router + shared helpers), dom.ts, api.ts (API types),
+                                   transactions.ts, balances.ts, categories.ts (list + form page each), settings.ts,
+                                   reports.ts (report views and charts), calc.ts, combobox.ts, multiselect.ts
 pkg/apidoc/                        the API description, embedded into the binary
   openapi.yaml                     hand-written OpenAPI 3.0 spec (the source of truth for the docs)
   apidoc.go                        serves GET /api/openapi.yaml, /api/openapi.json and /swagger/

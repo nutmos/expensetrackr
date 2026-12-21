@@ -7,11 +7,28 @@
 // Inputs marked data-calc="keypad" also get a calculator button that opens an
 // on-screen keypad, since phone decimal keypads have no + − × ÷ keys.
 
+declare global {
+  interface HTMLInputElement {
+    /** Set by Calc.setup: the preview line, and the keypad and its button. */
+    _calcPreview?: HTMLElement;
+    _calcPad?: HTMLElement;
+    _calcToggle?: HTMLButtonElement;
+  }
+}
+
+/** The exact value n / d. */
+interface Fraction {
+  n: bigint;
+  d: bigint;
+}
+/** A number (dp: the decimals typed) or an operator. */
+type Token = { num: Fraction; dp: number; op?: undefined } | { op: string; num?: undefined };
+
 // ---- Exact evaluation -------------------------------------------------
 // A value is a fraction {n, d} of BigInts with d > 0.
-const pow10 = (k) => 10n ** BigInt(k);
-const gcd = (a, b) => { a = a < 0n ? -a : a; while (b) [a, b] = [b, a % b]; return a; };
-function frac(n, d) {
+const pow10 = (k: number) => 10n ** BigInt(k);
+const gcd = (a: bigint, b: bigint) => { a = a < 0n ? -a : a; while (b) [a, b] = [b, a % b]; return a; };
+function frac(n: bigint, d: bigint): Fraction {
   if (d < 0n) { n = -n; d = -d; }
   const g = gcd(n, d) || 1n;
   return { n: n / g, d: d / g };
@@ -19,9 +36,9 @@ function frac(n, d) {
 
 // Tokens: numbers, + - * / ( ). Thousands separators (",") and spaces are
 // ignored; ×, ÷, x and the typographic minus/dash are accepted as operators.
-function tokenize(src) {
+function tokenize(src: string): Token[] | null {
   const s = src.replace(/[,\s_]/g, "").replace(/[×xX]/g, "*").replace(/÷/g, "/").replace(/[−–]/g, "-");
-  const out = [];
+  const out: Token[] = [];
   let i = 0;
   while (i < s.length) {
     const m = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i));
@@ -41,12 +58,13 @@ function tokenize(src) {
 // Recursive descent: expr = term (("+"|"-") term)*,
 // term = factor (("*"|"/") factor)*, factor = ("+"|"-") factor | num | "(" expr ")".
 // Returns {value, dp} (dp: the most decimals typed in any number) or null.
-function evaluate(src) {
-  const toks = tokenize(String(src));
-  if (!toks || !toks.length) return null;
+function evaluate(src: string): { value: Fraction; dp: number } | null {
+  const parsed = tokenize(String(src));
+  if (!parsed || !parsed.length) return null;
+  const toks = parsed;
   let pos = 0, dp = 0;
   const peek = () => toks[pos] && toks[pos].op;
-  function factor() {
+  function factor(): Fraction {
     const t = toks[pos];
     if (!t) throw 0;
     if (t.op === "-" || t.op === "+") { pos++; const v = factor(); return t.op === "-" ? { n: -v.n, d: v.d } : v; }
@@ -62,7 +80,7 @@ function evaluate(src) {
     dp = Math.max(dp, t.dp);
     return t.num;
   }
-  function term() {
+  function term(): Fraction {
     let v = factor();
     while (peek() === "*" || peek() === "/") {
       const op = toks[pos++].op, r = factor();
@@ -72,7 +90,7 @@ function evaluate(src) {
     }
     return v;
   }
-  function expr() {
+  function expr(): Fraction {
     let v = term();
     while (peek() === "+" || peek() === "-") {
       const op = toks[pos++].op, r = term();
@@ -90,7 +108,7 @@ function evaluate(src) {
 
 // The fraction rounded half up (away from zero) to `scale` decimals, as a
 // plain decimal string without trailing zeros ("150", "12.5", "-3.33").
-function format(v, scale) {
+function format(v: Fraction, scale: number) {
   const neg = v.n < 0n, n = neg ? -v.n : v.n, m = pow10(scale);
   const r = (n * m * 2n + v.d) / (v.d * 2n);
   let s = (r / m).toString();
@@ -102,33 +120,33 @@ function format(v, scale) {
 }
 
 // True when the text is more than a plain (optionally signed) number.
-function isExpression(v) {
+function isExpression(v: string) {
   const s = String(v).trim();
   return s !== "" && !/^[-+−]?\s*[\d,]*\.?\d*$/.test(s);
 }
 
 // Decimals to round a field's result to: 2 unless the page provides a lookup
 // (transactions.ts: the scale of the field's currency).
-let scaleFor = () => 2;
-function setScale(fn) { scaleFor = fn; }
+let scaleFor: (input: HTMLInputElement) => number = () => 2;
+function setScale(fn: (input: HTMLInputElement) => number) { scaleFor = fn; }
 
 // Result text for an input's current expression, or null if it is not one
 // (undefined if it is one that cannot be calculated).
-function resultFor(input) {
+function resultFor(input: HTMLInputElement) {
   if (!isExpression(input.value)) return null;
   const r = evaluate(input.value);
   return r ? format(r.value, scaleFor(input)) : undefined;
 }
 
 // ---- Fields -----------------------------------------------------------
-function errEl(input) {
+function errEl(input: HTMLInputElement) {
   const form = input.form;
   return form && input.name ? form.querySelector(`.err[data-for="${input.name}"]`) : null;
 }
 
 // Replace an expression with its result. Returns false if it could not be
 // calculated (the field is then marked with an error).
-function commit(input) {
+function commit(input: HTMLInputElement) {
   const res = resultFor(input);
   const preview = input._calcPreview;
   if (res === null) { if (preview) preview.textContent = ""; return true; }
@@ -142,13 +160,13 @@ function commit(input) {
   if (preview) preview.textContent = "";
   input.classList.remove("invalid");
   const e = errEl(input);
-  if (e && e.textContent.startsWith("Can’t calculate")) e.textContent = "";
+  if (e?.textContent?.startsWith("Can’t calculate")) e.textContent = "";
   // Live previews and conversions listen for "input".
   input.dispatchEvent(new Event("input", { bubbles: true }));
   return true;
 }
 
-function updatePreview(input) {
+function updatePreview(input: HTMLInputElement) {
   const p = input._calcPreview;
   if (!p) return;
   const res = resultFor(input);
@@ -164,9 +182,9 @@ const KEYS = [
   ["0", ".", "⌫", "+"],
   ["C", "(", ")", "="],
 ];
-const KEY_LABEL = { "⌫": "Backspace", "C": "Clear", "÷": "Divide", "×": "Multiply", "−": "Minus", "+": "Plus", "=": "Calculate" };
+const KEY_LABEL: Partial<Record<string, string>> = { "⌫": "Backspace", "C": "Clear", "÷": "Divide", "×": "Multiply", "−": "Minus", "+": "Plus", "=": "Calculate" };
 
-function buildKeypad(input) {
+function buildKeypad(input: HTMLInputElement) {
   const pad = document.createElement("div");
   pad.className = "calc-keypad";
   pad.hidden = true;
@@ -177,7 +195,8 @@ function buildKeypad(input) {
     b.type = "button";
     b.textContent = k;
     b.className = /[0-9.]/.test(k) ? "secondary" : k === "=" ? "calc-eq" : "secondary calc-op";
-    if (KEY_LABEL[k]) b.setAttribute("aria-label", KEY_LABEL[k]);
+    const label = KEY_LABEL[k];
+    if (label) b.setAttribute("aria-label", label);
     b.addEventListener("click", () => {
       if (k === "=") { commit(input); return; }
       if (k === "C") input.value = "";
@@ -191,7 +210,7 @@ function buildKeypad(input) {
   return pad;
 }
 
-function setup(input) {
+function setup(input: HTMLInputElement) {
   if (input._calcPreview) return; // already set up
   const preview = document.createElement("small");
   preview.className = "calc-preview muted";
@@ -201,11 +220,11 @@ function setup(input) {
 
   // Inputs that share a row (± toggle, interest + fees, amount + currency)
   // get their preview under the row.
-  let anchor = input.closest(".signed-row, .charges-row, .foreign-row, .split-row") || input;
+  let anchor: Element = input.closest(".signed-row, .charges-row, .foreign-row, .split-row") || input;
   if (input.dataset.calc === "keypad") {
     const row = document.createElement("span");
     row.className = "calc-row";
-    input.parentNode.insertBefore(row, input);
+    input.before(row);
     row.appendChild(input);
     const pad = buildKeypad(input);
     const toggle = document.createElement("button");
@@ -242,11 +261,11 @@ function setup(input) {
 }
 
 // Close the keypads and clear previews, e.g. when a form is reset/refilled.
-function reset(root) {
-  (root || document).querySelectorAll("input[data-calc]").forEach((input) => {
+function reset(root?: ParentNode) {
+  (root || document).querySelectorAll<HTMLInputElement>("input[data-calc]").forEach((input) => {
     if (input._calcPreview) input._calcPreview.textContent = "";
-    if (input._calcPad) {
-      input._calcPad.hidden = true;
+    if (input._calcPad) input._calcPad.hidden = true;
+    if (input._calcToggle) {
       input._calcToggle.setAttribute("aria-expanded", "false");
       input._calcToggle.classList.remove("active");
     }
@@ -256,10 +275,10 @@ function reset(root) {
 // Before any submit handler (capture phase on document): calculate every
 // expression in the form; stop the submit if one cannot be calculated.
 document.addEventListener("submit", (ev) => {
-  let bad = null;
-  ev.target.querySelectorAll("input[data-calc]").forEach((input) => {
+  let bad: HTMLInputElement | null = null;
+  for (const input of (ev.target as HTMLFormElement).querySelectorAll<HTMLInputElement>("input[data-calc]")) {
     if (!commit(input) && !bad) bad = input;
-  });
+  }
   if (bad) {
     ev.preventDefault();
     ev.stopImmediatePropagation();
@@ -268,7 +287,7 @@ document.addEventListener("submit", (ev) => {
 }, true);
 
 document.addEventListener("DOMContentLoaded", () => {
-  document.querySelectorAll("input[data-calc]").forEach(setup);
+  document.querySelectorAll<HTMLInputElement>("input[data-calc]").forEach(setup);
 });
 
 // setup is exported for inputs added later (e.g. split rows).

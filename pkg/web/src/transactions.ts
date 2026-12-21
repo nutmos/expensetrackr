@@ -1,65 +1,122 @@
 // Transactions: list page (/transactions) and add/edit page
 // (/transactions/new, /transactions/<uid>/edit).
 // All user data is rendered with textContent / input .value (never innerHTML).
+import type {
+  AdjustmentDirection, Balance, BalanceList, BalanceType, Category, CategoryList, CategoryType, ConversionRate, ExchangeRate,
+  Reply, Transaction, TransactionList, TransactionType, TransactionWriteType, VersionedReply,
+} from "./api";
 import { Calc } from "./calc";
 import { Combobox } from "./combobox";
+import { $, $button, $form, $input, $select, $table, errText } from "./dom";
 import { App } from "./router";
+import type { RouteParams, ShareInfo, StatusKind } from "./router";
 
-const { $, cell } = App;
-const form = $("#transaction-form");
+/** One part of a split in a request body. */
+interface SplitPayload {
+  amount: string;
+  category_uid: string;
+  note?: string;
+}
+
+/** Body of POST /api/transactions and PUT /api/transactions/:uid. */
+interface TransactionPayload {
+  type: TransactionType;
+  amount?: string;
+  currency: string;
+  balance_uid: string;
+  spent_at: string;
+  note: string;
+  to_balance_uid?: string;
+  to_amount?: string;
+  category_uid?: string;
+  splits?: SplitPayload[];
+  adjustment_direction?: AdjustmentDirection;
+  interest_amount?: string;
+  fee_amount?: string;
+  close_account?: boolean;
+  gain_loss?: string;
+  entire_asset_sale?: boolean;
+  foreign_amount?: string;
+  foreign_currency?: string;
+}
+
+/** The currencies of a cross-currency transfer. */
+interface CurrencyPair {
+  from: string;
+  to: string;
+}
+
+/** A market rate loaded for the form; day: the date it was asked for. */
+interface Quote extends CurrencyPair {
+  rate: string;
+  date: string;
+  day: string;
+  source?: ExchangeRate["source"];
+}
+
+/** The rows of one day in the list: its <tbody> and heading cells. */
+interface DayGroup {
+  body: HTMLTableSectionElement;
+  items: Transaction[];
+  spentTd: HTMLTableCellElement;
+  curTd: HTMLTableCellElement;
+}
+
+const { cell } = App;
+const form = $form("#transaction-form");
 // Date and time are separate fields (issue #163): a date picker and an
 // hour:minute time; seconds and milliseconds are always saved as 0.
-const spentDateInput = $("#spent_date");
-const spentTimeInput = $("#spent_time");
+const spentDateInput = $input("#spent_date");
+const spentTimeInput = $input("#spent_time");
 const statusEl = $("#form-status");
 // The list has one <tbody> per day, headed by the date and that day's
 // spent total (issue #282); rows show only the time.
-const txTable = $("#transaction-table");
-let dayGroups = new Map(); // "YYYY-MM-DD" -> {body, items, spentTd, curTd}
+const txTable = $table("#transaction-table");
+let dayGroups = new Map<string, DayGroup>(); // by "YYYY-MM-DD"
 const listStatus = $("#list-status");
 const totalsEl = $("#totals");
 const fmtAmount = App.fmtAmount;
-const loadMoreBtn = $("#tx-load-more");
+const loadMoreBtn = $button("#tx-load-more");
 // The list loads PAGE_SIZE rows at a time; "Load more" fetches the next
 // page with the API's next_cursor (issue #86).
 const PAGE_SIZE = 100;
-let loaded = []; // rows shown in the list, in order
-let nextCursor = null; // cursor for the next page, or null on the last one
+let loaded: Transaction[] = []; // rows shown in the list, in order
+let nextCursor: string | null = null; // cursor for the next page, or null on the last one
 const LIST = "/transactions";
 const LS_KEY = "expense-log:last";
 // Form state: null on the add page, else the transaction being edited.
-let editing = null;
+let editing: Transaction | null = null;
 // All balances (for the source/destination dropdowns), from GET /api/balances.
-let allBalances = [];
+let allBalances: Balance[] = [];
 // All categories (dropdown + list names), from GET /api/categories.
-let allCategories = [];
+let allCategories: Category[] = [];
 // Cross-currency transfer state: fxManual is true once the user typed the
 // received amount (then it is sent as to_amount); otherwise the server
 // converts with the Frankfurter rate and the field shows a preview.
 let fxManual = false;
 let fxGen = 0;
-let fxTimer = null;
-// Last market rate loaded for the form ({from, to, date, rate, day}); lets
+let fxTimer: number | undefined;
+// Last market rate loaded for the form ; lets
 // an amount change re-convert at once instead of waiting for a lookup.
-let fxQuote = null;
+let fxQuote: Quote | null = null;
 // Bumped on every page entry so a slow response for a page we already
 // left is ignored.
 let gen = 0;
 
-const pad = (n, w = 2) => String(Math.abs(n)).padStart(w, "0");
+const pad = (n: number, w = 2) => String(Math.abs(n)).padStart(w, "0");
 
 // "YYYY-MM-DD" and "HH:MM" in the browser's local time (values for the
 // date and time inputs).
-function toDateValue(d) {
+function toDateValue(d: Date) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
-function toTimeValue(d) {
+function toTimeValue(d: Date) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 // "+08:00" style offset for the given instant in the browser's time zone
 // (computed per date, so daylight-saving changes are handled).
-function offsetString(d) {
+function offsetString(d: Date) {
   const mins = -d.getTimezoneOffset();
   const sign = mins >= 0 ? "+" : "-";
   return `${sign}${pad(Math.floor(Math.abs(mins) / 60))}:${pad(Math.abs(mins) % 60)}`;
@@ -67,23 +124,23 @@ function offsetString(d) {
 
 // RFC 3339 timestamp in the browser's zone with seconds zeroed,
 // e.g. 2026-10-06T21:06:00+08:00.
-function toRFC3339(d) {
+function toRFC3339(d: Date) {
   return `${toDateValue(d)}T${toTimeValue(d)}:00${offsetString(d)}`;
 }
 
 // The entered date ("YYYY-MM-DD") and time ("HH:MM", any seconds ignored)
 // as a browser-local Date, or null if either is missing or invalid.
-function parseLocalInput(date, time) {
+function parseLocalInput(date: string, time: string) {
   const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || "");
   const tm = /^(\d{2}):(\d{2})/.exec(time || "");
   if (!dm || !tm) return null;
   const d = new Date(+dm[1], +dm[2] - 1, +dm[3], +tm[1], +tm[2], 0, 0);
-  return isNaN(d) ? null : d;
+  return isNaN(d.getTime()) ? null : d;
 }
 
 // Put an instant into the date and time fields (device-local, minute precision).
-function setSpentAt(d) {
-  const ok = d && !isNaN(d);
+function setSpentAt(d: Date) {
+  const ok = !isNaN(d.getTime());
   spentDateInput.value = ok ? toDateValue(d) : "";
   spentTimeInput.value = ok ? toTimeValue(d) : "";
   showPickerText();
@@ -97,9 +154,10 @@ function showPickerText() {
   const d = parseLocalInput(date, "00:00");
   const dateText = d ? App.fmtDate(d) : "";
   const timeText = /^\d{2}:\d{2}/.test(time) ? App.fmtTime(time.slice(0, 5)) : "";
-  for (const [inp, text] of [[spentDateInput, dateText], [spentTimeInput, timeText]]) {
-    inp.parentElement.querySelector(".picker-text").textContent = text;
-    inp.parentElement.classList.toggle("has-value", !!text);
+  for (const [inp, text] of [[spentDateInput, dateText], [spentTimeInput, timeText]] as const) {
+    const field = inp.parentElement as HTMLElement;
+    $(".picker-text", field).textContent = text;
+    field.classList.toggle("has-value", !!text);
   }
 }
 
@@ -125,27 +183,30 @@ function updatePreview() {
 
 // "DD MMM YYYY HH:mm" (12-hour on a 12-hour device) in the device's time
 // zone (raw value if unparsable).
-const shownTime = (rfc3339) => App.fmtDateTime(rfc3339);
+const shownTime = (rfc3339: string) => App.fmtDateTime(rfc3339);
 
-const setStatus = (text, kind) => App.setStatus(statusEl, text, kind);
+const setStatus = (text: string, kind?: StatusKind) => App.setStatus(statusEl, text, kind);
 const conflictBox = $("#conflict");
 
-function rememberDefaults(currency, balanceUID) {
+function rememberDefaults(currency: string, balanceUID: string) {
   try { localStorage.setItem(LS_KEY, JSON.stringify({ currency, balance_uid: balanceUID })); } catch (_) {}
 }
 
 function restoreDefaults() {
   try {
     const v = JSON.parse(localStorage.getItem(LS_KEY) || "{}");
-    if (v.currency) App.setCurrency($("#currency"), v.currency);
-    if (v.balance_uid) $("#balance_uid").value = v.balance_uid;
+    if (v.currency) App.setCurrency($select("#currency"), v.currency);
+    if (v.balance_uid) $select("#balance_uid").value = v.balance_uid;
   } catch (_) {}
   // Default the currency to the selected account's currency.
   currencyFromBalance();
 }
 
+/** A value for some transaction types. */
+type ByType<T> = Partial<Record<TransactionType, T>>;
+
 // Which balance types may be the source (balance_uid) for each type.
-const SOURCE_TYPES = {
+const SOURCE_TYPES: Record<TransactionType, BalanceType[]> = {
   expense: ["payment_account", "credit_card"],
   income: ["payment_account", "credit_card"],
   transfer: ["payment_account", "credit_card", "other_asset", "other_liability"],
@@ -159,7 +220,7 @@ const SOURCE_TYPES = {
   beginning_balance: ["payment_account", "credit_card", "other_asset", "other_liability"],
 };
 // Which balance types may be the destination (to_balance_uid).
-const DEST_TYPES = {
+const DEST_TYPES: ByType<BalanceType[]> = {
   transfer: SOURCE_TYPES.transfer,
   asset_purchase: ["other_asset"],
   // Link only: the investment the return came from; its value does not change.
@@ -167,19 +228,19 @@ const DEST_TYPES = {
   asset_sale: ["other_asset"],
   repay_debt: ["credit_card", "other_liability"],
 };
-const DEST_HINT = {
+const DEST_HINT: ByType<string> = {
   transfer: "Any balance (e.g. pay a credit card, save to an asset, repay a loan).",
   asset_purchase: "Other assets only (the asset you bought).",
   return_on_investment: "Other assets only (the investment this return is tied to).",
   asset_sale: "Other assets only (its value goes down by the principal).",
   repay_debt: "Credit cards and other liabilities (its debt goes down).",
 };
-const DEST_LABEL = { return_on_investment: "Investment", asset_sale: "Asset sold", repay_debt: "Debt repaid" };
+const DEST_LABEL: ByType<string> = { return_on_investment: "Investment", asset_sale: "Asset sold", repay_debt: "Debt repaid" };
 // Category type used by each transaction type (asset purchases use expense
 // categories; returns on investment use income categories; an asset sale
 // uses an income category for a gain and an expense category for a loss).
-const CATEGORY_TYPE = { expense: "expense", income: "income", asset_purchase: "expense", return_on_investment: "income", repay_debt: "expense" };
-function categoryType(t) {
+const CATEGORY_TYPE: ByType<CategoryType> = { expense: "expense", income: "income", asset_purchase: "expense", return_on_investment: "income", repay_debt: "expense" };
+function categoryType(t: TransactionType) {
   if (t === "asset_sale") return isLoss() ? "expense" : "income";
   return CATEGORY_TYPE[t];
 }
@@ -187,35 +248,35 @@ function categoryType(t) {
 // repayment may have an (expense) category for its interest and fees only,
 // and an asset sale one for its gain or loss only, so their category field
 // is shown only while those are filled in.
-const NO_CATEGORY = new Set(["transfer", "repay_debt", "asset_sale", "balance_adjustment", "beginning_balance"]);
+const NO_CATEGORY = new Set<TransactionType>(["transfer", "repay_debt", "asset_sale", "balance_adjustment", "beginning_balance"]);
 // Whether the category field applies to type t in the current form.
-function categoryShown(t) {
+function categoryShown(t: TransactionType) {
   return !NO_CATEGORY.has(t) || (t === "repay_debt" && hasCharges()) || (t === "asset_sale" && hasGainLoss());
 }
 // Gain / loss typed into the form (asset sales only); a leading "-" is a loss.
-function hasGainLoss() { return /[1-9]/.test($("#gain_loss").value); }
-function isLoss() { return $("#gain_loss").value.trim().startsWith("-"); }
+function hasGainLoss() { return /[1-9]/.test($input("#gain_loss").value); }
+function isLoss() { return $input("#gain_loss").value.trim().startsWith("-"); }
 // Total received and gain / loss of an asset sale fill each other in
 // (issue #204): received = principal + gain_loss. saleFrom is the input
 // the user typed in last; changing the principal (or the currency) keeps
 // that one and recomputes the other. Exact via BigInt minor units.
-let saleFrom = "gain";
-function saleMinor(v, scale) {
+let saleFrom: "gain" | "received" = "gain";
+function saleMinor(v: string, scale: number) {
   const neg = v.startsWith("-");
   const [i, f = ""] = v.replace("-", "").split(".");
   const n = BigInt(i + f.padEnd(scale, "0"));
   return neg ? -n : n;
 }
-function saleFormat(n, scale) { return (n < 0n ? "-" : "") + formatMinor(n < 0n ? -n : n, scale); }
+function saleFormat(n: bigint, scale: number) { return (n < 0n ? "-" : "") + formatMinor(n < 0n ? -n : n, scale); }
 function syncSale() {
-  const recv = $("#sale_received"), gain = $("#gain_loss"), err = $("#sale-received-err");
+  const recv = $input("#sale_received"), gain = $input("#gain_loss"), err = $("#sale-received-err");
   err.textContent = "";
   if (currentType() !== "asset_sale") return;
-  const p = $("#amount").value.trim();
+  const p = $input("#amount").value.trim();
   const g = gain.value.trim();
   const r = recv.value.trim().replace(/[,\s]/g, "");
   const principalOK = /^\d+(\.\d+)?$/.test(p);
-  const scaleOf = (...vs) => Math.max(currencyScale.get($("#currency").value.toUpperCase()) ?? 0, ...vs.map((v) => (v.split(".")[1] || "").length));
+  const scaleOf = (...vs: string[]) => Math.max(currencyScale.get($select("#currency").value.toUpperCase()) ?? 0, ...vs.map((v) => (v.split(".")[1] || "").length));
   if (saleFrom === "received") {
     if (!r) { if (gain.value) { gain.value = ""; fillCategories(currentType()); } return; }
     if (!/^\d+(\.\d+)?$/.test(r)) { err.textContent = "Enter a positive amount, e.g. 1050.00."; return; }
@@ -239,11 +300,11 @@ function syncSale() {
 // (the principal was already recovered) fills in 0: everything received
 // is then a gain (issue #257).
 function principalFromAsset() {
-  if (currentType() !== "asset_sale" || !$("#entire_asset_sale").checked) return;
-  const b = balanceByUID($("#to_balance_uid").value);
+  if (currentType() !== "asset_sale" || !$input("#entire_asset_sale").checked) return;
+  const b = balanceByUID($select("#to_balance_uid").value);
   const v = b ? String(b.balance ?? "").trim() : "";
   if (/^\d+(\.\d+)?$/.test(v)) {
-    $("#amount").value = v;
+    $input("#amount").value = v;
     syncSale();
   }
 }
@@ -251,24 +312,24 @@ function principalFromAsset() {
 // while it is on) fills in the principal with the remaining debt; the user
 // can still change it afterwards.
 function principalFromDebt() {
-  if (currentType() !== "repay_debt" || !$("#close_account").checked) return;
-  const b = balanceByUID($("#to_balance_uid").value);
+  if (currentType() !== "repay_debt" || !$input("#close_account").checked) return;
+  const b = balanceByUID($select("#to_balance_uid").value);
   const v = b ? String(b.debt ?? "").trim() : "";
   if (/^\d+(\.\d+)?$/.test(v) && /[1-9]/.test(v)) {
-    $("#amount").value = v;
+    $input("#amount").value = v;
     updateChargesTotal();
   }
 }
 // Interest / fees typed into the form (debt repayments only).
-function hasCharges() { return /[1-9]/.test($("#interest_amount").value) || /[1-9]/.test($("#fee_amount").value); }
+function hasCharges() { return /[1-9]/.test($input("#interest_amount").value) || /[1-9]/.test($input("#fee_amount").value); }
 // "Total paid" line under the interest/fee inputs, exact via BigInt.
 function updateChargesTotal() {
   const out = $("#charges-total");
   out.textContent = "";
   if (currentType() !== "repay_debt" || !hasCharges()) return;
-  const parts = [$("#amount").value, $("#interest_amount").value, $("#fee_amount").value].map((v) => v.trim()).filter(Boolean);
+  const parts = [$input("#amount").value, $input("#interest_amount").value, $input("#fee_amount").value].map((v) => v.trim()).filter(Boolean);
   if (!parts.every((v) => /^\d+(\.\d+)?$/.test(v))) return;
-  const cur = $("#currency").value.toUpperCase();
+  const cur = $select("#currency").value.toUpperCase();
   const scale = Math.max(currencyScale.get(cur) ?? 0, ...parts.map((v) => (v.split(".")[1] || "").length));
   const total = parts.reduce((s, v) => {
     const [i, f = ""] = v.split(".");
@@ -281,12 +342,12 @@ function updateChargesTotal() {
 // category and note. While split, the single category field is hidden and
 // the amount is the total of the parts (read-only; the server computes it,
 // so it is not sent).
-const SPLIT_TYPES = new Set(["expense", "income"]);
+const SPLIT_TYPES = new Set<TransactionType>(["expense", "income"]);
 const MAX_SPLITS = 50;
 let splitting = false;
-const splitRows = () => [...$("#splits-list").querySelectorAll(".split-row")];
+const splitRows = () => [...$("#splits-list").querySelectorAll<HTMLElement>(".split-row")];
 // Options of a split's category select: the categories of the type's kind.
-function fillSplitCategory(sel, t, keep) {
+function fillSplitCategory(sel: HTMLSelectElement, t: TransactionType, keep?: string) {
   const want = keep ?? sel.value;
   const ct = categoryType(t);
   sel.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Category…" }));
@@ -301,19 +362,19 @@ function renumberSplits() {
   splitRows().forEach((row, i) => {
     for (const f of ["amount", "category_uid", "note"]) {
       const name = `splits[${i}].${f}`;
-      const input = row.querySelector(`[data-split="${f}"]`);
+      const input = $input(`[data-split="${f}"]`, row); // category_uid: a select
       input.name = name;
       input.setAttribute("aria-label", `Split ${i + 1} ${f === "category_uid" ? "category" : f}`);
-      row.querySelector(`.err[data-split="${f}"]`).dataset.for = name;
+      $(`.err[data-split="${f}"]`, row).dataset.for = name;
     }
-    const rm = row.querySelector(".split-remove");
+    const rm = $button(".split-remove", row);
     rm.setAttribute("aria-label", `Remove split ${i + 1}`);
   });
   const n = splitRows().length;
-  for (const rm of $("#splits-list").querySelectorAll(".split-remove")) rm.disabled = n <= 2;
-  $("#split-add").disabled = n >= MAX_SPLITS;
+  for (const rm of $("#splits-list").querySelectorAll<HTMLButtonElement>(".split-remove")) rm.disabled = n <= 2;
+  $button("#split-add").disabled = n >= MAX_SPLITS;
 }
-function addSplitRow(sp = {}) {
+function addSplitRow(sp: Partial<SplitPayload> = {}) {
   const row = document.createElement("div");
   row.className = "split-row";
   const amount = Object.assign(document.createElement("input"), { type: "text", inputMode: "decimal", autocomplete: "off", placeholder: "Amount", className: "split-amount", value: sp.amount || "" });
@@ -344,35 +405,35 @@ function addSplitRow(sp = {}) {
 // The amount field shows the total of the split amounts (exact, BigInt).
 function updateSplitTotal() {
   if (!splitting) return;
-  const parts = splitRows().map((r) => r.querySelector(".split-amount").value.trim().replace(/[,\s]/g, "")).filter(Boolean);
+  const parts = splitRows().map((r) => $input(".split-amount", r).value.trim().replace(/[,\s]/g, "")).filter(Boolean);
   if (!parts.every((v) => /^\d+(\.\d+)?$/.test(v))) return; // an expression or a typo: keep the last total
-  const scale = Math.max(currencyScale.get($("#currency").value.toUpperCase()) ?? 0, ...parts.map((v) => (v.split(".")[1] || "").length));
+  const scale = Math.max(currencyScale.get($select("#currency").value.toUpperCase()) ?? 0, ...parts.map((v) => (v.split(".")[1] || "").length));
   const total = parts.reduce((sum, v) => {
     const [i, f = ""] = v.split(".");
     return sum + BigInt(i + f.padEnd(scale, "0"));
   }, 0n);
   const next = parts.length ? formatMinor(total, scale) : "";
-  if ($("#amount").value !== next) {
-    $("#amount").value = next;
-    $("#amount").dispatchEvent(new Event("input", { bubbles: true }));
+  if ($input("#amount").value !== next) {
+    $input("#amount").value = next;
+    $input("#amount").dispatchEvent(new Event("input", { bubbles: true }));
   }
 }
 // Turn split mode on (with the given splits, or the current amount and
 // category plus an empty row) or off (the first split's category becomes
 // the category; the total stays as the amount).
-function setSplitting(on, splits) {
-  const amount = $("#amount");
+function setSplitting(on: boolean, splits?: SplitPayload[]) {
+  const amount = $input("#amount");
   if (on && !splitting) {
     $("#splits-list").replaceChildren();
-    const init = splits && splits.length ? splits : [{ amount: amount.value.trim(), category_uid: $("#category_uid").value }, {}];
+    const init: Partial<SplitPayload>[] = splits && splits.length ? splits : [{ amount: amount.value.trim(), category_uid: $select("#category_uid").value }, {}];
     splitting = true;
     init.forEach((sp) => addSplitRow(sp));
   } else if (!on && splitting) {
     const first = splitRows()[0];
-    const cat = first ? first.querySelector(".split-category").value : "";
+    const cat = first ? $select(".split-category", first).value : "";
     splitting = false;
     $("#splits-list").replaceChildren();
-    if (cat) $("#category_uid").value = cat;
+    if (cat) $select("#category_uid").value = cat;
   }
   $("#splits-field").hidden = !splitting;
   amount.readOnly = splitting;
@@ -385,8 +446,8 @@ function setSplitting(on, splits) {
 // Payload splits as the API takes them.
 function splitPayload() {
   return splitRows().map((r) => {
-    const sp = { amount: r.querySelector(".split-amount").value.trim(), category_uid: r.querySelector(".split-category").value };
-    const note = r.querySelector(".split-note").value.trim();
+    const sp: SplitPayload = { amount: $input(".split-amount", r).value.trim(), category_uid: $select(".split-category", r).value };
+    const note = $input(".split-note", r).value.trim();
     if (note) sp.note = note;
     return sp;
   });
@@ -394,9 +455,9 @@ function splitPayload() {
 
 // Types that may record a foreign-currency amount (reference only; never
 // moves a balance). Transfers use to_amount instead.
-const FOREIGN_TYPES = new Set(["expense", "income", "asset_purchase", "return_on_investment"]);
-const SOURCE_LABEL = { expense: "Payment account", income: "Received into", transfer: "From (source)", asset_purchase: "Paid from", return_on_investment: "Received into", asset_sale: "Received into", repay_debt: "Paid from", balance_adjustment: "Adjusted balance", beginning_balance: "Balance" };
-const SOURCE_HINT = {
+const FOREIGN_TYPES = new Set<TransactionType>(["expense", "income", "asset_purchase", "return_on_investment"]);
+const SOURCE_LABEL: Record<TransactionType, string> = { expense: "Payment account", income: "Received into", transfer: "From (source)", asset_purchase: "Paid from", return_on_investment: "Received into", asset_sale: "Received into", repay_debt: "Paid from", balance_adjustment: "Adjusted balance", beginning_balance: "Balance" };
+const SOURCE_HINT: Record<TransactionType, string> = {
   expense: "Payment accounts and credit cards.",
   income: "Payment accounts and credit cards (e.g. cash rebates).",
   transfer: "Any balance.",
@@ -409,7 +470,7 @@ const SOURCE_HINT = {
 };
 // What saving does to the balances, one sentence for the selected type
 // (issue #279), shown above Save.
-const EFFECT = {
+const EFFECT: Record<TransactionType, string> = {
   expense: "Lowers the account’s balance, or raises the card’s debt.",
   income: "Raises the account’s balance, or lowers the card’s debt.",
   transfer: "Moves the amount from the source to the destination.",
@@ -421,47 +482,47 @@ const EFFECT = {
   beginning_balance: "Editing it moves its balance by the difference.",
 };
 // Display names of transaction types (the API uses the lowercase values).
-const TYPE_LABEL = { expense: "Expense", income: "Income", transfer: "Transfer", asset_purchase: "Asset Purchase", return_on_investment: "Return on Investment", asset_sale: "Asset Sale", repay_debt: "Repay Debt", balance_adjustment: "Balance Adjustment", beginning_balance: "Beginning Balance" };
+const TYPE_LABEL: Record<TransactionType, string> = { expense: "Expense", income: "Income", transfer: "Transfer", asset_purchase: "Asset Purchase", return_on_investment: "Return on Investment", asset_sale: "Asset Sale", repay_debt: "Repay Debt", balance_adjustment: "Balance Adjustment", beginning_balance: "Beginning Balance" };
 // Types recorded by the server (by balance edits and with each balance):
 // editable, but they keep their type; they have a direction (+/−).
-const SERVER_TYPES = new Set(["balance_adjustment", "beginning_balance"]);
+const SERVER_TYPES = new Set<TransactionType>(["balance_adjustment", "beginning_balance"]);
 // Account column text: "from → to"; a return on investment and an asset
 // sale flow from the asset into the receiving account.
-function accountText(e) {
+function accountText(e: Transaction) {
   if (e.type === "return_on_investment" || e.type === "asset_sale") return `${e.to_account || "?"} → ${e.account || "?"}`;
   if (DEST_TYPES[e.type]) return `${e.account || "?"} → ${e.to_account || "?"}`;
   return e.account || "";
 }
-const LIABILITY = new Set(["credit_card", "other_liability"]);
+const LIABILITY = new Set<BalanceType>(["credit_card", "other_liability"]);
 // Minor-unit digits per currency code, from GET /api/currencies (scale).
-let currencyScale = new Map();
+let currencyScale = new Map<string, number>();
 // Decimals a calculated amount (issue #206) is rounded to: the currency of
 // the field (received amount: the destination's; foreign amount: the
 // chosen foreign currency; otherwise the transaction's), else 2.
 Calc.setScale((input) => {
-  let cur = $("#currency").value;
+  let cur = $select("#currency").value;
   if (input.id === "to_amount") { const p = fxPair(); if (p) cur = p.to; }
-  else if (input.id === "foreign_amount") cur = $("#foreign_currency").value;
+  else if (input.id === "foreign_amount") cur = $select("#foreign_currency").value;
   return currencyScale.get(String(cur || "").toUpperCase()) ?? 2;
 });
 
 // Amount shown in a balance option (issues #28, #188): assets show their
 // balance, liabilities their debt as a positive amount; negatives (an
 // overdrawn account, a card in credit) in brackets.
-function balanceAmountText(b) {
+function balanceAmountText(b: Balance) {
   const v = String((LIABILITY.has(b.type) ? b.debt : b.balance) ?? "0").trim() || "0";
   const scale = currencyScale.get(b.currency);
-  const opts = { style: "currency", currency: b.currency };
-  if (Number.isInteger(scale)) { opts.minimumFractionDigits = scale; opts.maximumFractionDigits = scale; }
+  const opts: Intl.NumberFormatOptions = { style: "currency", currency: b.currency };
+  if (scale !== undefined) { opts.minimumFractionDigits = scale; opts.maximumFractionDigits = scale; }
   const neg = v.startsWith("-") && !/^-0*\.?0*$/.test(v);
   const abs = v.replace(/^[-+]/, "");
-  let text;
-  try { text = new Intl.NumberFormat(undefined, opts).format(abs); } catch (_) { text = abs; }
+  let text: string;
+  try { text = new Intl.NumberFormat(undefined, opts).format(abs as `${number}`); } catch (_) { text = abs; }
   return neg ? `(${text})` : text;
 }
 // Plural headings for <optgroup>s in the balance dropdowns, matching
 // the Balances list page. Empty types are omitted.
-const BALANCE_TYPE_GROUP = {
+const BALANCE_TYPE_GROUP: Record<BalanceType, string> = {
   payment_account: "Payment accounts",
   credit_card: "Credit cards",
   other_asset: "Other assets",
@@ -470,11 +531,11 @@ const BALANCE_TYPE_GROUP = {
 // "Wallet · $50.00": name and current amount (no uid, code or type).
 // The type is the optgroup heading; typing a group name (e.g. "card")
 // still lists that group because the combobox matches against it.
-function balanceLabel(b) {
+function balanceLabel(b: Balance) {
   return `${b.name} · ${balanceAmountText(b)}`;
 }
 
-function fillSelect(sel, types, keep) {
+function fillSelect(sel: HTMLSelectElement, types: BalanceType[], keep: string) {
   sel.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Select a balance…" }));
   for (const type of types) {
     // Hidden balances are offered only when already selected (editing an
@@ -494,25 +555,25 @@ function fillSelect(sel, types, keep) {
   if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
 }
 
-function currentType() { return $("#type").value || "expense"; }
+function currentType() { return ($select("#type").value || "expense") as TransactionType; }
 
 // ---- Cross-currency transfers (docs/exchange-rates.md) --------------------
 
-const balanceByUID = (uid) => allBalances.find((x) => x.uid === uid);
+const balanceByUID = (uid: string) => allBalances.find((x) => x.uid === uid);
 // Decimal string -> BigInt minor units at scale (null if not a plain decimal).
-function toMinor(str, scale) {
+function toMinor(str: string, scale: number) {
   const m = /^(\d+)(?:\.(\d+))?$/.exec(String(str).trim());
   if (!m) return null;
   const frac = (m[2] || "");
   if (frac.length > scale) return null;
   return BigInt(m[1] + frac.padEnd(scale, "0"));
 }
-function minorToString(v, scale) {
+function minorToString(v: bigint, scale: number) {
   let s = v.toString().padStart(scale + 1, "0");
   return scale ? s.slice(0, -scale) + "." + s.slice(-scale) : s;
 }
 // amount (source scale) * rate, rounded half up to the destination scale.
-function convert(amount, fromScale, rate, toScale) {
+function convert(amount: string, fromScale: number, rate: string, toScale: number) {
   const a = toMinor(amount, fromScale);
   const rm = /^(\d+)(?:\.(\d+))?$/.exec(rate);
   if (a === null || !rm) return null;
@@ -532,7 +593,7 @@ const RATE_SIG = 10;   // like the server's exchange_rate / conversion_rates
 const SHOW_SIG = 6;    // display rounding; the full value is in the tooltip
 // num/den (positive BigInts) as a decimal string with sig significant
 // digits, rounded half up, trailing zeros trimmed. "" if not positive.
-function roundSig(num, den, sig) {
+function roundSig(num: bigint, den: bigint, sig: number) {
   if (num <= 0n || den <= 0n) return "";
   const lo = 10n ** BigInt(sig - 1), hi = 10n ** BigInt(sig);
   let n = num, d = den, k = 0; // value = (n/d) / 10^k
@@ -546,7 +607,7 @@ function roundSig(num, den, sig) {
   return (str.slice(0, -k) + "." + str.slice(-k)).replace(/\.?0+$/, "");
 }
 // "0.0397" -> [397n, 10000n]; null if not a plain positive decimal.
-function decimalFrac(str) {
+function decimalFrac(str: string): [bigint, bigint] | null {
   const m = /^(\d+)(?:\.(\d+))?$/.exec(String(str ?? "").trim());
   if (!m) return null;
   const num = BigInt(m[1] + (m[2] || "")), den = 10n ** BigInt((m[2] || "").length);
@@ -554,14 +615,14 @@ function decimalFrac(str) {
 }
 // Display form of a rate string: SHOW_SIG significant digits (but never
 // fewer than its whole-number digits, e.g. 1 BTC = 4123456 USD).
-function showRate(rate) {
+function showRate(rate: string) {
   const f = decimalFrac(rate);
   if (!f) return "";
   return roundSig(f[0], f[1], Math.max(SHOW_SIG, (f[0] / f[1]).toString().length));
 }
 // Both directions from the form values, with the server's formula:
 // to_amount / amount and amount / to_amount (exact, from minor units).
-function formConversionRates(p, amount, toAmount) {
+function formConversionRates(p: CurrencyPair, amount: string, toAmount: string): ConversionRate[] | null {
   const fs = currencyScale.get(p.from) ?? 2, ts = currencyScale.get(p.to) ?? 2;
   const a = toMinor(amount, fs), t = toMinor(toAmount, ts);
   if (a === null || t === null || a <= 0n || t <= 0n) return null;
@@ -572,13 +633,13 @@ function formConversionRates(p, amount, toAmount) {
   ];
 }
 // [{from,to,rate}] -> ["1 THB = 0.0397 SGD", "1 SGD = 25.1889 THB"] ([] when absent).
-function conversionLines(rates) {
+function conversionLines(rates: ConversionRate[] | null) {
   if (!Array.isArray(rates)) return [];
   return rates.filter((r) => r && r.from && r.to && showRate(r.rate))
     .map((r) => ({ text: `1 ${r.from} = ${showRate(r.rate)} ${r.to}`, full: `1 ${r.from} = ${r.rate} ${r.to}` }));
 }
 // Render both directions under the Received amount field (hidden if none).
-function renderConversion(rates) {
+function renderConversion(rates: ConversionRate[] | null) {
   const box = $("#fx-conv");
   const lines = $("#fx-field").hidden ? [] : conversionLines(rates);
   box.replaceChildren(...lines.map((l) => {
@@ -593,34 +654,34 @@ function renderConversion(rates) {
 // Live preview from the current Amount and Received amount.
 function updateConversion() {
   const p = fxPair();
-  renderConversion(p ? formConversionRates(p, $("#amount").value, $("#to_amount").value) : null);
+  renderConversion(p ? formConversionRates(p, $input("#amount").value, $input("#to_amount").value) : null);
 }
 
-function fxPair() {
+function fxPair(): CurrencyPair | null {
   if (currentType() !== "transfer") return null;
-  const src = balanceByUID($("#balance_uid").value);
-  const dst = balanceByUID($("#to_balance_uid").value);
+  const src = balanceByUID($select("#balance_uid").value);
+  const dst = balanceByUID($select("#to_balance_uid").value);
   if (!src || !dst) return null;
-  const from = ($("#currency").value || src.currency).toUpperCase();
+  const from = ($select("#currency").value || src.currency).toUpperCase();
   if (from === dst.currency) return null;
   return { from, to: dst.currency };
 }
-function setRateLine(text) { $("#fx-rate").textContent = text; }
-function showManualRate(p) {
-  const r = formConversionRates(p, $("#amount").value, $("#to_amount").value);
+function setRateLine(text: string) { $("#fx-rate").textContent = text; }
+function showManualRate(p: CurrencyPair) {
+  const r = formConversionRates(p, $input("#amount").value, $input("#to_amount").value);
   setRateLine(r ? "Rates from your amounts:" : `Enter the amount received in ${p.to}.`);
-  $("#fx-reset").hidden = false;
+  $button("#fx-reset").hidden = false;
   updateConversion();
 }
 // Show/hide the received-amount field and refresh the preview.
-function updateFx(immediate) {
+function updateFx(immediate?: boolean) {
   const p = fxPair();
   $("#fx-field").hidden = !p;
   clearTimeout(fxTimer);
   if (!p) { fxGen++; renderConversion(null); return; }
   $("#fx-currency").textContent = App.currencyText(p.to);
   if (fxManual) { showManualRate(p); return; }
-  $("#fx-reset").hidden = true;
+  $button("#fx-reset").hidden = true;
   const q = fxQuote;
   if (q && q.from === p.from && q.to === p.to && q.day === fxDay()) {
     // Same pair and date as the rate already loaded: convert right away.
@@ -633,15 +694,15 @@ function updateFx(immediate) {
 }
 function fxDay() { return spentDateInput.value || ""; }
 // "ECB" or "currency-api": who published a fetched rate (rate_source / source).
-function rateSourceName(src) { return src === "currency_api" ? "currency-api" : "ECB"; }
+function rateSourceName(src: string | null | undefined) { return src === "currency_api" ? "currency-api" : "ECB"; }
 // Fill Received amount from a market quote and refresh both rate lines.
-function applyQuote(p, q) {
-  const conv = convert($("#amount").value, currencyScale.get(p.from) ?? 2, q.rate, currencyScale.get(p.to) ?? 2);
-  $("#to_amount").value = conv && !/^0*\.?0*$/.test(conv) ? conv : "";
+function applyQuote(p: CurrencyPair, q: Quote) {
+  const conv = convert($input("#amount").value, currencyScale.get(p.from) ?? 2, q.rate, currencyScale.get(p.to) ?? 2);
+  $input("#to_amount").value = conv && !/^0*\.?0*$/.test(conv) ? conv : "";
   setRateLine(`${rateSourceName(q.source)} market rate of ${q.date} (1 ${p.from} = ${q.rate} ${p.to}):`);
   updateConversion();
 }
-async function fetchRate(p) {
+async function fetchRate(p: CurrencyPair) {
   const my = ++fxGen;
   const local = fxDay();
   const q = new URLSearchParams({ from: p.from, to: p.to });
@@ -649,10 +710,10 @@ async function fetchRate(p) {
   setRateLine("Looking up the exchange rate…");
   try {
     const res = await fetch("/api/exchange-rates?" + q);
-    const body = await res.json().catch(() => ({}));
+    const body: Reply<ExchangeRate> = await res.json().catch(() => ({}));
     if (my !== fxGen || fxManual) return;
     if (!res.ok) {
-      $("#to_amount").value = "";
+      $input("#to_amount").value = "";
       renderConversion(null);
       setRateLine((res.status === 422 ? `No market rate for ${p.from} → ${p.to}.` : "The exchange-rate service is unavailable.") + " Enter the amount received.");
       return;
@@ -660,25 +721,25 @@ async function fetchRate(p) {
     fxQuote = { from: p.from, to: p.to, rate: body.rate, date: body.date, day: local };
     applyQuote(p, fxQuote);
   } catch (err) {
-    if (my === fxGen) setRateLine("Could not load the exchange rate: " + err.message);
+    if (my === fxGen) setRateLine("Could not load the exchange rate: " + errText(err));
   }
 }
 
 // Re-render dropdowns for the selected type, keeping selections when valid.
-function applyType(keepFrom, keepTo) {
+function applyType(keepFrom?: string, keepTo?: string) {
   const t = currentType();
   $("#balance-label").textContent = SOURCE_LABEL[t];
   $("#balance-hint").textContent = SOURCE_HINT[t];
   $("#auto-adjust-note").textContent = EFFECT[t] || "";
-  fillSelect($("#balance_uid"), SOURCE_TYPES[t], keepFrom ?? $("#balance_uid").value);
+  fillSelect($select("#balance_uid"), SOURCE_TYPES[t], keepFrom ?? $select("#balance_uid").value);
   const dest = DEST_TYPES[t];
   $("#to-field").hidden = !dest;
   if (dest) {
     $("#to-label").textContent = DEST_LABEL[t] || "To (destination)";
-    $("#to-hint").textContent = DEST_HINT[t];
+    $("#to-hint").textContent = DEST_HINT[t] ?? "";
   }
   fillCategories(t);
-  fillSelect($("#to_balance_uid"), dest || [], keepTo ?? $("#to_balance_uid").value);
+  fillSelect($select("#to_balance_uid"), dest || [], keepTo ?? $select("#to_balance_uid").value);
   $("#foreign-field").hidden = !FOREIGN_TYPES.has(t);
   $("#charges-field").hidden = t !== "repay_debt";
   $("#sale-field").hidden = t !== "asset_sale";
@@ -709,7 +770,7 @@ function applyType(keepFrom, keepTo) {
 
 // The form's heading names the type (issue #284), so the type menu stays
 // hidden until "Change type" opens it.
-const EDIT_NOUN = { expense: "expense", income: "income", transfer: "transfer", asset_purchase: "asset purchase", return_on_investment: "return on investment", asset_sale: "asset sale", repay_debt: "debt repayment", balance_adjustment: "balance adjustment", beginning_balance: "beginning balance" };
+const EDIT_NOUN: Record<TransactionType, string> = { expense: "expense", income: "income", transfer: "transfer", asset_purchase: "asset purchase", return_on_investment: "return on investment", asset_sale: "asset sale", repay_debt: "debt repayment", balance_adjustment: "balance adjustment", beginning_balance: "beginning balance" };
 function updateTitle() {
   const t = currentType();
   if (!editing) { $("#form-title").textContent = NEW_TITLE[t] || "Add a transaction"; return; }
@@ -717,9 +778,9 @@ function updateTitle() {
   const sign = SERVER_TYPES.has(t) && e.adjustment_direction === "decrease" ? "−" : "";
   $("#form-title").textContent = `Edit ${EDIT_NOUN[t] || "transaction"}: ${sign}${e.amount} ${e.currency}, ${shownTime(e.spent_at)}`;
 }
-function showTypeField(on) {
+function showTypeField(on: boolean) {
   $("#type-field").hidden = !on;
-  $("#type-change").hidden = on || $("#type").disabled;
+  $button("#type-change").hidden = on || $select("#type").disabled;
 }
 
 // Currency (issue #284): normally the selected account's, shown as text
@@ -727,11 +788,11 @@ function showTypeField(on) {
 // The menu also opens when the currency differs from the account's.
 let currencyOpen = false;
 function syncCurrency() {
-  const code = $("#currency").value;
-  const b = balanceByUID($("#balance_uid").value);
+  const code = $select("#currency").value;
+  const b = balanceByUID($select("#balance_uid").value);
   if (b && code && code !== b.currency) currencyOpen = true;
   $("#currency-field").hidden = !currencyOpen;
-  $("#currency-change").hidden = currencyOpen;
+  $button("#currency-change").hidden = currencyOpen;
   $("#currency-unit").textContent = code ? App.currencyText(code) : "—";
   $("#currency-source").textContent = currencyOpen ? "" : code
     ? (b ? `In ${b.currency}, the currency of ${b.name}.` : `In ${code}.`)
@@ -740,7 +801,7 @@ function syncCurrency() {
 function openCurrency() {
   currencyOpen = true;
   syncCurrency();
-  $("#currency")._combo.input.focus();
+  $select("#currency")._combo?.input.focus();
 }
 
 // Balance adjustments: what the direction does to the selected balance
@@ -749,9 +810,9 @@ function openCurrency() {
 function updateDirectionHint() {
   const t = currentType();
   if (!SERVER_TYPES.has(t)) return;
-  const b = balanceByUID($("#balance_uid").value);
+  const b = balanceByUID($select("#balance_uid").value);
   const what = b && LIABILITY.has(b.type) ? "debt" : "balance";
-  const down = $("#adjustment_direction").value === "decrease";
+  const down = $select("#adjustment_direction").value === "decrease";
   $("#direction-hint").textContent = t === "beginning_balance"
     ? (down ? `The ${what} started below zero, at minus the amount.` : `The ${what} started at the amount.`)
     : (down ? `Lowers the ${what} by the amount.` : `Raises the ${what} by the amount.`);
@@ -761,12 +822,12 @@ function updateDirectionHint() {
 // transfers, debt repayments without interest or fees and asset sales
 // without a gain or loss (categoryShown). Required for every type not in NO_CATEGORY (the server
 // reports a missing one under category_uid).
-function fillCategories(t, keep) {
-  const sel = $("#category_uid");
+function fillCategories(t: TransactionType, keep?: string) {
+  const sel = $select("#category_uid");
   const want = keep ?? sel.value;
   $("#category-field").hidden = !categoryShown(t) || splitting;
-  $("#split-on").hidden = !SPLIT_TYPES.has(t);
-  for (const r of splitRows()) fillSplitCategory(r.querySelector(".split-category"), t);
+  $button("#split-on").hidden = !SPLIT_TYPES.has(t);
+  for (const r of splitRows()) fillSplitCategory($select(".split-category", r), t);
   $("#category-label").textContent = t === "repay_debt" ? "Category of interest & fees (optional)"
     : t === "asset_sale" ? `Category of the ${isLoss() ? "loss" : "gain"} (optional)` : "Category";
   const ct = categoryType(t);
@@ -786,12 +847,12 @@ function fillCategories(t, keep) {
 // Types a new transaction can have (balance_adjustment is recorded only by
 // manual balance edits). /transactions/new without one of these shows the
 // type picker first.
-const NEW_TYPES = new Set(["expense", "income", "transfer", "asset_purchase", "return_on_investment", "asset_sale", "repay_debt"]);
+const NEW_TYPES = new Set<string>(["expense", "income", "transfer", "asset_purchase", "return_on_investment", "asset_sale", "repay_debt"]);
 // Form heading for each type on /transactions/new?type=<type>.
-const NEW_TITLE = { expense: "Add an expense", income: "Add income", transfer: "Add a transfer", asset_purchase: "Add an asset purchase", return_on_investment: "Add a return on investment", asset_sale: "Sell an asset", repay_debt: "Repay a debt" };
+const NEW_TITLE: ByType<string> = { expense: "Add an expense", income: "Add income", transfer: "Add a transfer", asset_purchase: "Add an asset purchase", return_on_investment: "Add a return on investment", asset_sale: "Sell an asset", repay_debt: "Repay a debt" };
 
 // Show the type picker or the form (exactly one).
-function showPicker(on) {
+function showPicker(on: boolean) {
   $("#tx-type-picker").hidden = !on;
   $(".form-head").hidden = on;
   if (on) $("#type-hint").hidden = true;
@@ -800,14 +861,14 @@ function showPicker(on) {
 
 // ?balance=<uid> on /transactions/new (issue #235: "+ Add transaction" on
 // a balance's page): the balance to preselect, if it is a valid uid.
-function presetBalanceUID(query) {
+function presetBalanceUID(query: URLSearchParams | undefined) {
   const v = ((query && query.get("balance")) || "").toLowerCase();
   return App.isUUID(v) ? v : "";
 }
 
 // Where balance `b` fits for type `t`: "from" (source), "to" (destination)
 // or "" (neither). The source wins when both fit (a transfer).
-function presetSlot(t, b) {
+function presetSlot(t: TransactionType, b: Balance | undefined) {
   if (!b) return "";
   if ((SOURCE_TYPES[t] || []).includes(b.type)) return "from";
   if ((DEST_TYPES[t] || []).includes(b.type)) return "to";
@@ -816,10 +877,10 @@ function presetSlot(t, b) {
 
 // The type picker carries ?balance= on to the form, and with a balance
 // shows only the types that can use it.
-async function preparePicker(presetUID, my) {
-  const choices = [...document.querySelectorAll("#tx-type-picker .type-choice")];
+async function preparePicker(presetUID: string, my: number) {
+  const choices = [...document.querySelectorAll<HTMLAnchorElement>("#tx-type-picker .type-choice")];
   for (const a of choices) {
-    const u = new URL(a.getAttribute("href"), location.origin);
+    const u = new URL(a.getAttribute("href") ?? "", location.origin);
     if (presetUID) u.searchParams.set("balance", presetUID); else u.searchParams.delete("balance");
     a.setAttribute("href", u.pathname + u.search);
     a.hidden = false;
@@ -830,22 +891,22 @@ async function preparePicker(presetUID, my) {
   const b = balanceByUID(presetUID);
   if (!b) return; // unknown balance: offer every type, the form just won't preselect it
   for (const a of choices) {
-    const t = new URL(a.href, location.origin).searchParams.get("type");
+    const t = new URL(a.href, location.origin).searchParams.get("type") as TransactionWriteType;
     a.hidden = !presetSlot(t, b);
   }
 }
 
-async function enterForm(params, query) {
+async function enterForm(params: RouteParams, query?: URLSearchParams) {
   const my = ++gen;
   editing = null;
-  const newType = query ? query.get("type") : null;
+  const newType = query?.get("type") ?? "";
   const presetUID = params.uid ? "" : presetBalanceUID(query);
   if (!params.uid && !NEW_TYPES.has(newType)) {
     // Step 1 of adding: pick the type, then the form opens with it set.
     showPicker(true);
     await preparePicker(presetUID, my);
     if (my !== gen) return;
-    const first = [...document.querySelectorAll("#tx-type-picker .type-choice")].find((a) => !a.hidden);
+    const first = [...document.querySelectorAll<HTMLAnchorElement>("#tx-type-picker .type-choice")].find((a) => !a.hidden);
     if (first) first.focus();
     return;
   }
@@ -853,65 +914,65 @@ async function enterForm(params, query) {
   form.reset();
   App.clearErrors(form);
   App.hideConflict(conflictBox);
-  $("#delete-btn").hidden = true; // shown once an existing transaction loads
+  $button("#delete-btn").hidden = true; // shown once an existing transaction loads
   setStatus("");
   form.hidden = false;
-  $("#submit-btn").disabled = false;
-  $("#type").disabled = false;
+  $button("#submit-btn").disabled = false;
+  $select("#type").disabled = false;
   $("#type-hint").hidden = true;
   showTypeField(false);
   currencyOpen = false;
-  $("#balance_uid").disabled = false;
-  $("#type").value = newType && NEW_TYPES.has(newType) ? newType : "expense";
-  $("#note").value = "";
-  $("#amount").value = "";
-  $("#currency").value = "";
-  $("#to_amount").value = "";
-  $("#foreign_amount").value = "";
-  $("#foreign_currency").value = "";
-  $("#interest_amount").value = "";
-  $("#fee_amount").value = "";
-  $("#gain_loss").value = "";
-  $("#sale_received").value = "";
+  $select("#balance_uid").disabled = false;
+  $select("#type").value = NEW_TYPES.has(newType) ? newType : "expense";
+  $input("#note").value = "";
+  $input("#amount").value = "";
+  $select("#currency").value = "";
+  $input("#to_amount").value = "";
+  $input("#foreign_amount").value = "";
+  $select("#foreign_currency").value = "";
+  $input("#interest_amount").value = "";
+  $input("#fee_amount").value = "";
+  $input("#gain_loss").value = "";
+  $input("#sale_received").value = "";
   saleFrom = "gain";
-  $("#entire_asset_sale").checked = false;
-  $("#close_account").checked = false;
+  $input("#entire_asset_sale").checked = false;
+  $input("#close_account").checked = false;
   setSplitting(false);
   Calc.reset(form);
   fxManual = false;
   fxQuote = null;
   renderConversion(null);
   if (!params.uid) {
-    $("#submit-btn").textContent = "Save transaction";
-    await Promise.all([loadBalancesList(), loadCategoriesList(), App.fillCurrencySelect($("#currency"), { mine: true }), App.fillCurrencySelect($("#foreign_currency"), { mine: true })]);
+    $button("#submit-btn").textContent = "Save transaction";
+    await Promise.all([loadBalancesList(), loadCategoriesList(), App.fillCurrencySelect($select("#currency"), { mine: true }), App.fillCurrencySelect($select("#foreign_currency"), { mine: true })]);
     if (my !== gen) return;
     // Opened from a balance's page: preselect that balance where it fits
     // this type (it can still be changed). Otherwise the remembered
     // account and currency.
     const pre = balanceByUID(presetUID);
     const slot = presetSlot(currentType(), pre);
-    if (slot === "from") {
+    if (pre && slot === "from") {
       applyType(pre.uid, "");
       currencyFromBalance();
     } else {
-      applyType("", slot === "to" ? pre.uid : "");
+      applyType("", pre && slot === "to" ? pre.uid : "");
       restoreDefaults();
     }
     setNow();
-    if (slot) $(slot === "from" ? "#balance_uid" : "#to_balance_uid").dispatchEvent(new Event("change"));
+    if (slot) $select(slot === "from" ? "#balance_uid" : "#to_balance_uid").dispatchEvent(new Event("change"));
     syncCurrency();
     // The amount comes first (issue #284); the account then fills in the
     // currency (issue #137).
-    $("#amount").focus();
+    $input("#amount").focus();
     return;
   }
   $("#form-title").textContent = "Edit transaction";
-  $("#submit-btn").textContent = "Save changes";
+  $button("#submit-btn").textContent = "Save changes";
   form.hidden = true; // until loaded
-  let e;
+  let e: Transaction;
   try {
-    const [res] = await Promise.all([fetch(`/api/transactions/${params.uid}`), loadBalancesList(), loadCategoriesList(), App.fillCurrencySelect($("#currency"), { mine: true }), App.fillCurrencySelect($("#foreign_currency"), { mine: true })]);
-    const body = await res.json().catch(() => ({}));
+    const [res] = await Promise.all([fetch(`/api/transactions/${params.uid}`), loadBalancesList(), loadCategoriesList(), App.fillCurrencySelect($select("#currency"), { mine: true }), App.fillCurrencySelect($select("#foreign_currency"), { mine: true })]);
+    const body: Reply<Transaction> = await res.json().catch(() => ({}));
     if (my !== gen) return;
     if (!res.ok) {
       setStatus(res.status === 404 ? "This transaction does not exist (it may have been deleted)." : body.error || `Could not load transaction (${res.status})`, "bad");
@@ -919,47 +980,47 @@ async function enterForm(params, query) {
     }
     e = body;
   } catch (err) {
-    if (my === gen) setStatus("Network error: " + err.message, "bad");
+    if (my === gen) setStatus("Network error: " + errText(err), "bad");
     return;
   }
   editing = e;
   form.hidden = false;
   const isAdj = SERVER_TYPES.has(e.type);
   const isBegin = e.type === "beginning_balance";
-  $("#amount").value = e.amount;
-  App.setCurrency($("#currency"), e.currency);
-  $("#type").value = e.type || "expense";
+  $input("#amount").value = e.amount;
+  App.setCurrency($select("#currency"), e.currency);
+  $select("#type").value = e.type || "expense";
   // A balance adjustment (recorded by a manual balance edit) or beginning
   // balance (recorded with its balance) can be edited, but it keeps its
   // type; a beginning balance also stays on its balance.
-  $("#type").disabled = isAdj;
+  $select("#type").disabled = isAdj;
   showTypeField(false);
   $("#type-hint").hidden = !isAdj;
   $("#type-hint").textContent = isBegin
     ? "A beginning balance keeps its type and balance. It must not be dated after the balance's other transactions; an earlier transaction moves it back."
     : "A balance adjustment keeps its type.";
-  $("#balance_uid").disabled = isBegin;
+  $select("#balance_uid").disabled = isBegin;
   // Deletable from here too (balance adjustments included, issue #194);
   // a beginning balance goes only together with its balance.
-  $("#delete-btn").hidden = isBegin;
-  if (isAdj) $("#adjustment_direction").value = e.adjustment_direction === "decrease" ? "decrease" : "increase";
+  $button("#delete-btn").hidden = isBegin;
+  if (isAdj) $select("#adjustment_direction").value = e.adjustment_direction === "decrease" ? "decrease" : "increase";
   // Stored conversion: shown as saved; it is kept unless the amount, date
   // or balances change (then the market rate is looked up again) or the
   // received amount is edited (manual).
   fxManual = e.rate_source === "manual";
-  $("#interest_amount").value = e.interest_amount || "";
-  $("#fee_amount").value = e.fee_amount || "";
-  $("#gain_loss").value = e.gain_loss || "";
+  $input("#interest_amount").value = e.interest_amount || "";
+  $input("#fee_amount").value = e.fee_amount || "";
+  $input("#gain_loss").value = e.gain_loss || "";
   saleFrom = "gain";
-  $("#entire_asset_sale").checked = !!e.entire_asset_sale;
-  $("#close_account").checked = !!e.close_account;
+  $input("#entire_asset_sale").checked = !!e.entire_asset_sale;
+  $input("#close_account").checked = !!e.close_account;
   applyType(e.balance_uid, e.to_balance_uid || "");
   syncCurrency();
   fillCategories(currentType(), e.category_uid || "");
   if (e.splits && e.splits.length) setSplitting(true, e.splits);
-  $("#note").value = e.note || "";
-  $("#foreign_amount").value = e.foreign_amount || "";
-  App.setCurrency($("#foreign_currency"), e.foreign_currency || "");
+  $input("#note").value = e.note || "";
+  $input("#foreign_amount").value = e.foreign_amount || "";
+  App.setCurrency($select("#foreign_currency"), e.foreign_currency || "");
   // Show the saved instant converted to the device's local time; saving
   // re-stamps it with the device's current offset.
   setSpentAt(new Date(e.spent_at));
@@ -969,78 +1030,78 @@ async function enterForm(params, query) {
     fxGen++;
     $("#fx-field").hidden = false;
     $("#fx-currency").textContent = App.currencyText(e.to_currency);
-    $("#to_amount").value = e.to_amount;
-    $("#fx-reset").hidden = !fxManual;
+    $input("#to_amount").value = e.to_amount;
+    $button("#fx-reset").hidden = !fxManual;
     setRateLine(fxManual ? "Rates from your amounts:"
       : `${rateSourceName(e.rate_source)} market rate of ${e.rate_date} (1 ${e.currency} = ${e.exchange_rate} ${e.to_currency}); effective rates:`);
     // Saved transaction: show the API's conversion_rates as returned.
     renderConversion(e.conversion_rates);
   }
-  $("#amount").focus();
+  $input("#amount").focus();
 }
 
-async function submitTransaction(ev) {
+async function submitTransaction(ev: SubmitEvent) {
   ev.preventDefault();
   App.clearErrors(form);
   setStatus("");
 
   const type = currentType();
-  const payload = {
+  const payload: TransactionPayload = {
     type,
-    amount: $("#amount").value.trim(),
-    currency: $("#currency").value.toUpperCase(),
-    balance_uid: $("#balance_uid").value.trim(),
+    amount: $input("#amount").value.trim(),
+    currency: $select("#currency").value.toUpperCase(),
+    balance_uid: $select("#balance_uid").value.trim(),
     spent_at: composedSpentAt() || "",
-    note: $("#note").value.trim(),
+    note: $input("#note").value.trim(),
   };
-  if (DEST_TYPES[type]) payload.to_balance_uid = $("#to_balance_uid").value.trim();
-  if (SERVER_TYPES.has(type)) payload.adjustment_direction = $("#adjustment_direction").value;
+  if (DEST_TYPES[type]) payload.to_balance_uid = $select("#to_balance_uid").value.trim();
+  if (SERVER_TYPES.has(type)) payload.adjustment_direction = $select("#adjustment_direction").value as AdjustmentDirection;
   if (splitting && SPLIT_TYPES.has(type)) {
     // The server adds the split amounts up into the amount.
     delete payload.amount;
     payload.splits = splitPayload();
-  } else if (categoryShown(type) && $("#category_uid").value) payload.category_uid = $("#category_uid").value;
+  } else if (categoryShown(type) && $select("#category_uid").value) payload.category_uid = $select("#category_uid").value;
   // Interest, fees and the close-account flag of a debt repayment;
   // omitting them on an edit means none / false (PUT is a full replace).
   if (type === "repay_debt") {
-    const ia = $("#interest_amount").value.trim(), fa = $("#fee_amount").value.trim();
+    const ia = $input("#interest_amount").value.trim(), fa = $input("#fee_amount").value.trim();
     if (ia) payload.interest_amount = ia;
     if (fa) payload.fee_amount = fa;
-    if ($("#close_account").checked) payload.close_account = true;
+    if ($input("#close_account").checked) payload.close_account = true;
   }
   // Gain / loss and the entire-asset flag of an asset sale; omitted on an
   // edit means none / false (PUT is a full replace).
   if (type === "asset_sale") {
-    const gl = $("#gain_loss").value.trim();
+    const gl = $input("#gain_loss").value.trim();
     if (gl) payload.gain_loss = gl;
-    if ($("#entire_asset_sale").checked) payload.entire_asset_sale = true;
+    if ($input("#entire_asset_sale").checked) payload.entire_asset_sale = true;
   }
   // Received amount: sent only when typed by the user; otherwise the server
   // converts with the market rate (and keeps a saved conversion on edit if
   // nothing it depends on changed).
-  if (fxPair() && fxManual) payload.to_amount = $("#to_amount").value.trim();
+  if (fxPair() && fxManual) payload.to_amount = $input("#to_amount").value.trim();
   // Optional foreign-currency amount (reference only). Sent when either half
   // is filled so the server can report the missing one; omitting both on an
   // edit clears it (PUT is a full replace).
   if (FOREIGN_TYPES.has(type)) {
-    const fa = $("#foreign_amount").value.trim(), fc = $("#foreign_currency").value.toUpperCase();
+    const fa = $input("#foreign_amount").value.trim(), fc = $select("#foreign_currency").value.toUpperCase();
     if (fa) payload.foreign_amount = fa;
     if (fc) payload.foreign_currency = fc;
   }
 
-  const isEdit = !!editing;
-  const url = isEdit ? `/api/transactions/${editing.uid}` : "/api/transactions";
-  const btn = $("#submit-btn");
+  const isEdit = editing !== null;
+  const url = editing ? `/api/transactions/${editing.uid}` : "/api/transactions";
+  const btn = $button("#submit-btn");
   btn.disabled = true;
   App.hideConflict(conflictBox);
   try {
     const res = await fetch(url, {
       method: isEdit ? "PUT" : "POST",
-      headers: { "Content-Type": "application/json", ...(isEdit ? App.ifMatch(editing.version) : {}) },
+      headers: { "Content-Type": "application/json", ...(editing ? App.ifMatch(editing.version) : {}) },
       body: JSON.stringify(payload),
     });
-    const body = await res.json().catch(() => ({}));
-    if (isEdit && res.status === 409 && body.code === "version_conflict") {
+    const body: VersionedReply<Transaction> = await res.json().catch(() => ({}));
+    if (editing && res.status === 409 && body.code === "version_conflict") {
       const cur = body.current || {};
       const uid = editing.uid;
       App.showConflict(conflictBox,
@@ -1065,7 +1126,7 @@ async function submitTransaction(ev) {
     editing = null;
     App.returnToList(LIST, App.BALANCE_PAGE_RE);
   } catch (err) {
-    setStatus("Network error: " + err.message, "bad");
+    setStatus("Network error: " + errText(err), "bad");
   } finally {
     btn.disabled = false;
   }
@@ -1081,7 +1142,7 @@ async function deleteFromForm() {
   const revert = e.type === "balance_adjustment"
     ? `\n\nThis balance adjustment ${e.adjustment_direction === "decrease" ? "lowered" : "raised"} ${acct}; deleting it reverts that change.` : "";
   if (!confirm(`Delete ${e.amount} ${e.currency} (${acct}) at ${shownTime(e.spent_at)}?${revert}`)) return;
-  const btn = $("#delete-btn");
+  const btn = $button("#delete-btn");
   btn.disabled = true;
   setStatus("");
   try {
@@ -1101,7 +1162,7 @@ async function deleteFromForm() {
     editing = null;
     App.returnToList(LIST, App.BALANCE_PAGE_RE);
   } catch (err) {
-    setStatus("Network error: " + err.message, "bad");
+    setStatus("Network error: " + errText(err), "bad");
   } finally {
     btn.disabled = false;
   }
@@ -1111,17 +1172,17 @@ async function deleteFromForm() {
 
 function filterParams() {
   const params = new URLSearchParams();
-  const from = $("#filter-from").value;
-  const to = $("#filter-to").value;
+  const from = $input("#filter-from").value;
+  const to = $input("#filter-to").value;
   // Date filters are whole days in this device's time zone.
   App.setDateRange(params, from, to);
-  if ($("#filter-type").value) params.set("type", $("#filter-type").value);
-  const q = $("#filter-q").value.trim();
+  if ($select("#filter-type").value) params.set("type", $select("#filter-type").value);
+  const q = $input("#filter-q").value.trim();
   if (q) params.set("q", q);
   return params;
 }
 
-function formatMinor(minor, scale) {
+function formatMinor(minor: bigint, scale: number) {
   let s = minor.toString();
   if (scale > 0) {
     s = s.padStart(scale + 1, "0");
@@ -1141,7 +1202,7 @@ function formatMinor(minor, scale) {
 // {kind: "expense"|"income", v: minor units (BigInt), scale}, or null.
 // Transfers, asset purchases, the principal of debt repayments and asset
 // sales, balance adjustments and beginning balances don't count.
-function totalPart(e) {
+function totalPart(e: Transaction): { kind: CategoryType; v: bigint; scale: number } | null {
   const t = e.type || "expense";
   const gl = t === "asset_sale" ? BigInt(e.gain_loss_minor || 0) : 0n;
   const kind = t === "return_on_investment" ? "income" : t === "repay_debt" ? "expense"
@@ -1153,8 +1214,8 @@ function totalPart(e) {
   return { kind, v, scale: (e.amount.split(".")[1] || "").length };
 }
 
-function renderTotals(items) {
-  const sums = new Map(); // currency -> {scale, expense, income}
+function renderTotals(items: Transaction[]) {
+  const sums = new Map<string, { scale: number; expense: bigint; income: bigint }>(); // by currency
   for (const e of items) {
     const p = totalPart(e);
     if (!p) continue;
@@ -1177,7 +1238,7 @@ function renderTotals(items) {
     cur.className = "totals-cur";
     cur.textContent = App.currencyText(code);
     row.append(cur);
-    for (const [label, v, cls] of [["Spent", expense, "amt-expense"], ["Received", income, "amt-income"]]) {
+    for (const [label, v, cls] of [["Spent", expense, "amt-expense"], ["Received", income, "amt-income"]] as const) {
       const item = document.createElement("span");
       item.className = "totals-item";
       const l = document.createElement("span");
@@ -1195,14 +1256,14 @@ function renderTotals(items) {
 
 // Category name for a transaction, looked up client-side by category_uid
 // (transactions carry only the uid).
-function categoryName(uid) {
+function categoryName(uid: string | null) {
   if (!uid) return "";
   const c = allCategories.find((x) => x.uid === uid);
   return c ? c.name : "(unknown category)";
 }
 // Category column text: the category, or a split transaction's categories
 // (each once, in order), e.g. "Groceries + Household".
-function categoryText(e) {
+function categoryText(e: Transaction) {
   if (!e.splits || !e.splits.length) return categoryName(e.category_uid);
   return [...new Set(e.splits.map((sp) => categoryName(sp.category_uid)))].join(" + ");
 }
@@ -1210,12 +1271,12 @@ function categoryText(e) {
 // Refetched every time the form opens, so amounts reflect the latest saves.
 async function loadBalancesList() {
   const list = await App.loadCurrencies();
-  currencyScale = new Map(list.filter((c) => Number.isInteger(c.scale)).map((c) => [c.code, c.scale]));
+  currencyScale = new Map(list.flatMap((c): [string, number][] => (c.scale !== undefined && Number.isInteger(c.scale) ? [[c.code, c.scale]] : [])));
   try {
     // Hidden ones too: an edited transaction may use one (fillSelect keeps
     // them out of the choices otherwise).
     const res = await fetch("/api/balances?include_hidden=true");
-    const body = await res.json();
+    const body: BalanceList = await res.json();
     if (res.ok) allBalances = body.balances || [];
   } catch (_) { /* keep previous list */ }
 }
@@ -1223,7 +1284,7 @@ async function loadBalancesList() {
 async function loadCategoriesList() {
   try {
     const res = await fetch("/api/categories");
-    const body = await res.json();
+    const body: CategoryList = await res.json();
     if (res.ok) allCategories = body.categories || [];
   } catch (_) { /* keep previous list */ }
 }
@@ -1232,31 +1293,31 @@ async function loadCategoriesList() {
 // add/edit round trips, reloads and the back button. Without a range in the
 // URL the list shows the date range last applied on any transaction list
 // (within 24 hours), else the current month (issue #183).
-async function enterList(_params, query) {
+async function enterList(_params: RouteParams, query: URLSearchParams) {
   const range = App.dateFilter(query);
-  $("#filter-from").value = range.from;
-  $("#filter-to").value = range.to;
+  $input("#filter-from").value = range.from;
+  $input("#filter-to").value = range.to;
   const ft = query.get("type") || "";
-  $("#filter-type").value = [...$("#filter-type").options].some((o) => o.value === ft) ? ft : "";
-  $("#filter-q").value = query.get("q") || "";
+  $select("#filter-type").value = [...$select("#filter-type").options].some((o) => o.value === ft) ? ft : "";
+  $input("#filter-q").value = query.get("q") || "";
   const highlight = App.takeFlash("transactions");
   await loadTransactions(highlight);
 }
 
 function applyFilters() {
-  App.rememberDateFilter($("#filter-from").value, $("#filter-to").value);
+  App.rememberDateFilter($input("#filter-from").value, $input("#filter-to").value);
   const q = new URLSearchParams();
-  if ($("#filter-from").value) q.set("from", $("#filter-from").value);
-  if ($("#filter-to").value) q.set("to", $("#filter-to").value);
-  if ($("#filter-type").value) q.set("type", $("#filter-type").value);
-  if ($("#filter-q").value.trim()) q.set("q", $("#filter-q").value.trim());
+  if ($input("#filter-from").value) q.set("from", $input("#filter-from").value);
+  if ($input("#filter-to").value) q.set("to", $input("#filter-to").value);
+  if ($select("#filter-type").value) q.set("type", $select("#filter-type").value);
+  if ($input("#filter-q").value.trim()) q.set("q", $input("#filter-q").value.trim());
   App.replaceQuery(q.toString());
   $("#flash-transactions").hidden = true;
   loadTransactions();
 }
 
 // One list row, with an Edit/Share menu (balance adjustments too).
-function transactionRow(e, highlightUID) {
+function transactionRow(e: Transaction, highlightUID?: string | null) {
   const tr = document.createElement("tr");
   tr.dataset.uid = String(e.uid);
   if (highlightUID && e.uid === highlightUID) tr.classList.add("just-saved");
@@ -1312,7 +1373,7 @@ function transactionRow(e, highlightUID) {
   }
   if (e.interest_amount || e.fee_amount) {
     // Debt repayment charges: paid on top of the principal (amount).
-    const parts = [];
+    const parts: string[] = [];
     if (e.interest_amount) parts.push(`${fmtAmount(e.interest_amount)} interest`);
     if (e.fee_amount) parts.push(`${fmtAmount(e.fee_amount)} fees`);
     const ch = document.createElement("span");
@@ -1332,7 +1393,7 @@ function transactionRow(e, highlightUID) {
     // Asset sale: the principal is the amount; the gain or loss changes
     // what the account received.
     const loss = String(e.gain_loss || "").startsWith("-");
-    const parts = [];
+    const parts: string[] = [];
     if (e.gain_loss) parts.push(`${loss ? "−" : "+"} ${fmtAmount(String(e.gain_loss).replace(/^-/, ""))} ${loss ? "loss" : "gain"}`);
     if (e.entire_asset_sale) parts.push("entire asset");
     const gl = document.createElement("span");
@@ -1349,7 +1410,7 @@ function transactionRow(e, highlightUID) {
   }
   if (fxRow) tr.classList.add("fx-row");
   acctTd.classList.add("acct");
-  tr.append(timeTd, typeTd, amountTd, cell(fxRow ? `${App.currencyText(e.currency)} → ${App.currencyText(e.to_currency)}` : App.currencyText(e.currency), "cur"), acctTd, cell(categoryText(e), "cat"), cell(e.note || "", "note"));
+  tr.append(timeTd, typeTd, amountTd, cell(fxRow ? `${App.currencyText(e.currency)} → ${App.currencyText(e.to_currency ?? "")}` : App.currencyText(e.currency), "cur"), acctTd, cell(categoryText(e), "cat"), cell(e.note || "", "note"));
   const actions = document.createElement("td");
   actions.className = "actions-cell";
   // One actions menu (issue #276); Delete is on the edit page.
@@ -1364,7 +1425,7 @@ function transactionRow(e, highlightUID) {
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 // "Sat 20 Dec", with the year when it isn't the current one.
-function dayLabel(d) {
+function dayLabel(d: Date) {
   const [dd, mon, yyyy] = App.fmtDate(d).split(" ");
   const label = `${WEEKDAYS[d.getDay()]} ${Number(dd)} ${mon}`;
   return d.getFullYear() === new Date().getFullYear() ? label : `${label} ${yyyy}`;
@@ -1372,7 +1433,7 @@ function dayLabel(d) {
 
 // A day's <tbody> and its heading row: the date over Time and Type, the
 // day's spent total over Amount and Currency (one line per currency).
-function dayGroup(key, d) {
+function dayGroup(key: string, d: Date): DayGroup {
   const body = document.createElement("tbody");
   body.className = "day";
   const head = document.createElement("tr");
@@ -1398,8 +1459,8 @@ function dayGroup(key, d) {
 }
 
 // Fill in a day's spent total from its loaded rows.
-function fillDaySpent(g) {
-  const sums = new Map(); // currency -> {scale, v}
+function fillDaySpent(g: DayGroup) {
+  const sums = new Map<string, { scale: number; v: bigint }>(); // by currency
   for (const e of g.items) {
     const p = totalPart(e);
     if (!p || p.kind !== "expense") continue;
@@ -1407,7 +1468,7 @@ function fillDaySpent(g) {
     cur.v += p.v;
     sums.set(e.currency, cur);
   }
-  const amounts = [], codes = [];
+  const amounts: HTMLElement[] = [], codes: HTMLElement[] = [];
   for (const [code, { scale, v }] of sums) {
     const a = document.createElement("span");
     a.textContent = fmtAmount(formatMinor(v, scale));
@@ -1429,15 +1490,15 @@ function fillDaySpent(g) {
 
 // Put rows into their day groups; reset starts the list over. The list is
 // newest first, so a later page can continue the last day.
-function renderRows(items, highlightUID, reset) {
+function renderRows(items: Transaction[], highlightUID: string | null | undefined, reset: boolean) {
   if (reset) {
     for (const b of [...txTable.tBodies]) b.remove();
     dayGroups = new Map();
   }
-  const touched = new Set();
+  const touched = new Set<DayGroup>();
   for (const e of items) {
     const d = new Date(e.spent_at);
-    const key = isNaN(d) ? "" : toDateValue(d);
+    const key = isNaN(d.getTime()) ? "" : toDateValue(d);
     let g = dayGroups.get(key);
     if (!g) {
       g = dayGroup(key, d);
@@ -1452,7 +1513,7 @@ function renderRows(items, highlightUID, reset) {
 }
 
 // What the Share button (issue #247) hands over for a transaction.
-function shareInfo(e) {
+function shareInfo(e: Transaction): ShareInfo {
   const sign = e.type === "balance_adjustment" || e.type === "beginning_balance"
     ? (e.adjustment_direction === "decrease" ? "−" : "+") : "";
   const parts = [`${sign}${e.amount} ${e.currency}`, shownTime(e.spent_at)];
@@ -1472,7 +1533,7 @@ function shareInfo(e) {
 
 // GET one page of the list with the current filters; cursor = null for
 // the first page.
-async function fetchPage(cursor) {
+async function fetchPage(cursor: string | null): Promise<{ res: Response; body: Reply<TransactionList> }> {
   const params = filterParams();
   params.set("limit", String(PAGE_SIZE));
   if (cursor) params.set("cursor", cursor);
@@ -1481,7 +1542,7 @@ async function fetchPage(cursor) {
 }
 
 function showListState() {
-  const searching = $("#filter-q").value.trim() !== "";
+  const searching = $input("#filter-q").value.trim() !== "";
   if (loaded.length === 0) {
     // Explain what search looks at, now the placeholder no longer does (issue #283).
     listStatus.textContent = searching
@@ -1498,7 +1559,7 @@ function showListState() {
   renderTotals(loaded);
 }
 
-async function loadTransactions(highlightUID) {
+async function loadTransactions(highlightUID?: string | null) {
   const my = ++gen;
   listStatus.textContent = "Loading…";
   loadMoreBtn.hidden = true;
@@ -1518,7 +1579,7 @@ async function loadTransactions(highlightUID) {
     nextCursor = body.next_cursor || null;
     showListState();
   } catch (err) {
-    if (my === gen) listStatus.textContent = "Failed to load transactions: " + err.message;
+    if (my === gen) listStatus.textContent = "Failed to load transactions: " + errText(err);
   }
 }
 
@@ -1544,7 +1605,7 @@ async function loadMore() {
     showListState();
   } catch (err) {
     if (my !== gen) return;
-    listStatus.textContent = "Failed to load more transactions: " + err.message;
+    listStatus.textContent = "Failed to load more transactions: " + errText(err);
     loadMoreBtn.disabled = false;
     loadMoreBtn.textContent = "Load more";
   }
@@ -1554,11 +1615,11 @@ loadMoreBtn.addEventListener("click", loadMore);
 // ---- Init ----------------------------------------------------------------
 
 // Searchable dropdowns (issue #24); the Type select stays a plain select.
-Combobox.enhance($("#balance_uid"));
-Combobox.enhance($("#to_balance_uid"));
-Combobox.enhance($("#category_uid"));
-Combobox.enhance($("#currency")); // issue #25; search matches code and name
-Combobox.enhance($("#foreign_currency"), { clearable: true });
+Combobox.enhance($select("#balance_uid"));
+Combobox.enhance($select("#to_balance_uid"));
+Combobox.enhance($select("#category_uid"));
+Combobox.enhance($select("#currency")); // issue #25; search matches code and name
+Combobox.enhance($select("#foreign_currency"), { clearable: true });
 
 for (const inp of [spentDateInput, spentTimeInput]) {
   inp.addEventListener("input", updatePreview);
@@ -1566,88 +1627,88 @@ for (const inp of [spentDateInput, spentTimeInput]) {
   // opens on the date currently entered.
   inp.addEventListener("click", () => { try { inp.showPicker(); } catch (_) {} });
 }
-$("#type").addEventListener("change", () => applyType());
+$select("#type").addEventListener("change", () => applyType());
 // A transaction's currency must match its (source) balance: picking a
 // balance fills in its currency (still selectable; the server reports a
 // mismatch under the currency field).
 function currencyFromBalance() {
-  const b = allBalances.find((x) => x.uid === $("#balance_uid").value);
-  if (b) App.setCurrency($("#currency"), b.currency);
+  const b = allBalances.find((x) => x.uid === $select("#balance_uid").value);
+  if (b) App.setCurrency($select("#currency"), b.currency);
   syncCurrency();
 }
-$("#balance_uid").addEventListener("change", () => { currencyFromBalance(); fxAuto(); updateDirectionHint(); });
-$("#adjustment_direction").addEventListener("change", updateDirectionHint);
+$select("#balance_uid").addEventListener("change", () => { currencyFromBalance(); fxAuto(); updateDirectionHint(); });
+$select("#adjustment_direction").addEventListener("change", updateDirectionHint);
 // Changing what the conversion depends on goes back to the market rate
 // (like the API: a PUT without to_amount refetches).
 function fxAuto() { fxManual = false; updateFx(); }
-$("#to_balance_uid").addEventListener("change", fxAuto);
-$("#currency").addEventListener("change", fxAuto);
-$("#currency").addEventListener("change", syncCurrency);
-$("#currency-change").addEventListener("click", openCurrency);
-$("#type-change").addEventListener("click", () => { showTypeField(true); $("#type").focus(); });
+$select("#to_balance_uid").addEventListener("change", fxAuto);
+$select("#currency").addEventListener("change", fxAuto);
+$select("#currency").addEventListener("change", syncCurrency);
+$button("#currency-change").addEventListener("click", openCurrency);
+$button("#type-change").addEventListener("click", () => { showTypeField(true); $select("#type").focus(); });
 // The currency code sits beside the amount, between it and the calculator
 // button (calc.ts builds that row on DOMContentLoaded, before this runs).
 document.addEventListener("DOMContentLoaded", () => {
   const unit = Object.assign(document.createElement("span"), { id: "currency-unit", className: "unit" });
   unit.setAttribute("aria-hidden", "true");
-  $("#amount").after(unit);
-  $("#amount").parentNode.classList.add("with-unit");
+  $input("#amount").after(unit);
+  $input("#amount").parentElement?.classList.add("with-unit");
 });
 for (const id of ["#interest_amount", "#fee_amount"]) {
   $(id).addEventListener("input", () => { fillCategories(currentType()); updateChargesTotal(); });
 }
-$("#amount").addEventListener("input", updateChargesTotal);
-$("#amount").addEventListener("input", syncSale);
-$("#gain_loss").addEventListener("input", () => { saleFrom = "gain"; fillCategories(currentType()); syncSale(); });
-$("#sale_received").addEventListener("input", () => { saleFrom = "received"; syncSale(); });
-$("#entire_asset_sale").addEventListener("change", principalFromAsset);
-$("#to_balance_uid").addEventListener("change", principalFromAsset);
-$("#close_account").addEventListener("change", principalFromDebt);
-$("#to_balance_uid").addEventListener("change", principalFromDebt);
-$("#currency").addEventListener("change", updateChargesTotal);
-$("#currency").addEventListener("change", syncSale);
-$("#amount").addEventListener("input", () => { if (fxManual) { const p = fxPair(); if (p) showManualRate(p); } else updateFx(); });
+$input("#amount").addEventListener("input", updateChargesTotal);
+$input("#amount").addEventListener("input", syncSale);
+$input("#gain_loss").addEventListener("input", () => { saleFrom = "gain"; fillCategories(currentType()); syncSale(); });
+$input("#sale_received").addEventListener("input", () => { saleFrom = "received"; syncSale(); });
+$input("#entire_asset_sale").addEventListener("change", principalFromAsset);
+$select("#to_balance_uid").addEventListener("change", principalFromAsset);
+$input("#close_account").addEventListener("change", principalFromDebt);
+$select("#to_balance_uid").addEventListener("change", principalFromDebt);
+$select("#currency").addEventListener("change", updateChargesTotal);
+$select("#currency").addEventListener("change", syncSale);
+$input("#amount").addEventListener("input", () => { if (fxManual) { const p = fxPair(); if (p) showManualRate(p); } else updateFx(); });
 // The market rate depends on the date only.
 spentDateInput.addEventListener("change", () => { updatePreview(); if (!fxManual) updateFx(); });
 spentTimeInput.addEventListener("change", updatePreview);
-$("#to_amount").addEventListener("input", () => { fxManual = true; fxGen++; const p = fxPair(); if (p) showManualRate(p); });
-$("#fx-reset").addEventListener("click", () => { fxAuto(); updateFx(true); });
+$input("#to_amount").addEventListener("input", () => { fxManual = true; fxGen++; const p = fxPair(); if (p) showManualRate(p); });
+$button("#fx-reset").addEventListener("click", () => { fxAuto(); updateFx(true); });
 // Picking a type replaces the picker in history, so Back (and Cancel /
 // Save, which return to the list) skip it.
 $("#tx-type-picker").addEventListener("click", (ev) => {
   if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-  const a = ev.target.closest("a.type-choice");
+  const a = (ev.target as Element).closest<HTMLAnchorElement>("a.type-choice");
   if (!a) return;
   ev.preventDefault();
   const u = new URL(a.href, location.href);
   App.navigate(u.pathname + u.search, { replace: true });
 });
-$("#split-on").addEventListener("click", () => {
+$button("#split-on").addEventListener("click", () => {
   setSplitting(true);
   const second = splitRows()[1];
-  if (second) second.querySelector(".split-amount").focus();
+  if (second) $input(".split-amount", second).focus();
 });
-$("#split-off").addEventListener("click", () => { setSplitting(false); $("#category_uid")._combo.input.focus(); });
-$("#split-add").addEventListener("click", () => { addSplitRow().querySelector(".split-amount").focus(); });
-$("#currency").addEventListener("change", updateSplitTotal);
-$("#now-btn").addEventListener("click", setNow);
-$("#cancel-btn").addEventListener("click", cancelForm);
-$("#delete-btn").addEventListener("click", deleteFromForm);
+$button("#split-off").addEventListener("click", () => { setSplitting(false); $select("#category_uid")._combo?.input.focus(); });
+$button("#split-add").addEventListener("click", () => { $input(".split-amount", addSplitRow()).focus(); });
+$select("#currency").addEventListener("change", updateSplitTotal);
+$button("#now-btn").addEventListener("click", setNow);
+$button("#cancel-btn").addEventListener("click", cancelForm);
+$button("#delete-btn").addEventListener("click", deleteFromForm);
 form.addEventListener("submit", submitTransaction);
 // Filters apply as soon as they change; there is no Filter button (issue
 // #283). Search waits for a pause in typing; Enter applies it at once.
 // loadTransactions drops responses overtaken by a later change.
-let searchTimer = 0;
+let searchTimer: number | undefined;
 function applyNow() { clearTimeout(searchTimer); applyFilters(); }
-$("#filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); applyNow(); });
-$("#filter-q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(applyFilters, 300); });
-$("#filter-q").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); applyNow(); } });
+$form("#filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); applyNow(); });
+$input("#filter-q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(applyFilters, 300); });
+$input("#filter-q").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); applyNow(); } });
 for (const id of ["#filter-from", "#filter-to", "#filter-type"]) $(id).addEventListener("change", applyNow);
-$("#filter-clear").addEventListener("click", () => {
-  $("#filter-from").value = "";
-  $("#filter-to").value = "";
-  $("#filter-type").value = "";
-  $("#filter-q").value = "";
+$button("#filter-clear").addEventListener("click", () => {
+  $input("#filter-from").value = "";
+  $input("#filter-to").value = "";
+  $select("#filter-type").value = "";
+  $input("#filter-q").value = "";
   applyNow();
 });
 

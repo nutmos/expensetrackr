@@ -4,10 +4,29 @@
 // still fires "change". The combobox only shows option labels, never values.
 // Usage: Combobox.enhance(selectEl, { clearable: true })
 
-const valueDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+declare global {
+  interface HTMLSelectElement {
+    /** Set by Combobox.enhance. */
+    _combo?: ComboboxHandle;
+  }
+}
+
+export interface ComboboxHandle {
+  input: HTMLInputElement;
+  /** Show the select's current value, options and state. */
+  sync: () => void;
+  open: (filter?: string) => void;
+  close: () => void;
+}
+
+// The native accessor, which enhance shadows on each select.
+const nativeValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value") as {
+  get(this: HTMLSelectElement): string;
+  set(this: HTMLSelectElement, v: string): void;
+};
 let seq = 0;
 
-function enhance(sel, opts = {}) {
+function enhance(sel: HTMLSelectElement, opts: { clearable?: boolean } = {}): ComboboxHandle {
   if (sel._combo) return sel._combo;
   const id = "cb-" + (sel.id || ++seq);
   const clearable = !!opts.clearable;
@@ -51,7 +70,7 @@ function enhance(sel, opts = {}) {
   sel.tabIndex = -1;
   sel.setAttribute("aria-hidden", "true");
 
-  let shown = []; // [{value, text, el}]
+  let shown: { value: string; el: HTMLElement }[] = [];
   let active = -1;
   // Set while a mouse pick is in progress: the option is hidden on
   // mousedown, so the click that follows lands on whatever was under it,
@@ -72,7 +91,7 @@ function enhance(sel, opts = {}) {
     input.classList.toggle("invalid", sel.classList.contains("invalid"));
   }
 
-  function setActive(i) {
+  function setActive(i: number) {
     shown.forEach((s, j) => s.el.setAttribute("aria-selected", j === i ? "true" : "false"));
     shown.forEach((s, j) => s.el.classList.toggle("active", j === i));
     active = i;
@@ -82,14 +101,14 @@ function enhance(sel, opts = {}) {
     } else input.removeAttribute("aria-activedescendant");
   }
 
-  function optionMatches(o, q) {
+  function optionMatches(o: HTMLOptionElement, q: string) {
     if (!q) return true;
     if (o.textContent.toLowerCase().includes(q)) return true;
     const g = o.parentElement;
-    return !!(g && g.tagName === "OPTGROUP" && (g.label || "").toLowerCase().includes(q));
+    return !!(g instanceof HTMLOptGroupElement && (g.label || "").toLowerCase().includes(q));
   }
 
-  function addOption(o, idx) {
+  function addOption(o: HTMLOptionElement, idx: number) {
     const li = document.createElement("li");
     li.id = `${id}-opt-${idx}`;
     li.className = "combo-option" + (o.value === "" ? " combo-none" : "");
@@ -106,7 +125,7 @@ function enhance(sel, opts = {}) {
     shown.push({ value: o.value, el: li });
   }
 
-  function render(filter) {
+  function render(filter?: string) {
     const q = (filter || "").trim().toLowerCase();
     list.replaceChildren();
     shown = [];
@@ -114,9 +133,9 @@ function enhance(sel, opts = {}) {
     // Walk children so <optgroup> headings stay above their options.
     // Keyboard navigation only uses `shown` (real options), never headers.
     [...sel.children].forEach((node) => {
-      if (node.tagName === "OPTGROUP") {
-        const visible = [...node.children].filter((o) => {
-          if (o.tagName !== "OPTION") return false;
+      if (node instanceof HTMLOptGroupElement) {
+        const visible = [...node.children].filter((o): o is HTMLOptionElement => {
+          if (!(o instanceof HTMLOptionElement)) return false;
           if (o.value === "" && (!clearable || q)) return false;
           return optionMatches(o, q);
         });
@@ -127,7 +146,7 @@ function enhance(sel, opts = {}) {
         header.textContent = node.label;
         list.append(header);
         visible.forEach((o) => addOption(o, idx++));
-      } else if (node.tagName === "OPTION") {
+      } else if (node instanceof HTMLOptionElement) {
         if (node.value === "" && (!clearable || q)) return; // placeholder only as "clear" choice
         if (!optionMatches(node, q)) return;
         addOption(node, idx++);
@@ -145,7 +164,7 @@ function enhance(sel, opts = {}) {
     setActive(q ? (shown.length ? 0 : -1) : cur);
   }
 
-  function open(filter) {
+  function open(filter?: string) {
     if (sel.disabled) return;
     render(filter);
     list.hidden = false;
@@ -159,9 +178,9 @@ function enhance(sel, opts = {}) {
     active = -1;
   }
 
-  function choose(value) {
+  function choose(value: string) {
     const changed = sel.value !== value;
-    valueDesc.set.call(sel, value);
+    nativeValue.set.call(sel, value);
     close();
     syncInput();
     if (changed) sel.dispatchEvent(new Event("change", { bubbles: true }));
@@ -218,10 +237,10 @@ function enhance(sel, opts = {}) {
   // error class, disabled state, form.reset().
   Object.defineProperty(sel, "value", {
     configurable: true,
-    get() { return valueDesc.get.call(this); },
-    set(v) { valueDesc.set.call(this, v); syncInput(); },
+    get(this: HTMLSelectElement) { return nativeValue.get.call(this); },
+    set(this: HTMLSelectElement, v: string) { nativeValue.set.call(this, v); syncInput(); },
   });
-  new MutationObserver(() => { syncInput(); if (!list.hidden) render(input.value === (selected() || {}).textContent ? "" : input.value); })
+  new MutationObserver(() => { syncInput(); if (!list.hidden) render(input.value === selected()?.textContent ? "" : input.value); })
     .observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "disabled"] });
   if (sel.form) sel.form.addEventListener("reset", () => setTimeout(syncInput));
 

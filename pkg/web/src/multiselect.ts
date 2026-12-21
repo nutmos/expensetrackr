@@ -8,9 +8,24 @@
 // reloads on change does not reload on every tick.
 // Usage: Multiselect.enhance(selectEl, { noun: "balance", nouns: "balances" })
 
+declare global {
+  interface HTMLSelectElement {
+    /** Set by Multiselect.enhance. */
+    _msel?: MultiselectHandle;
+  }
+}
+
+export interface MultiselectHandle {
+  button: HTMLButtonElement;
+  /** Show the select's current options and choice. */
+  sync: () => void;
+  open: () => void;
+  close: (focusButton: boolean) => void;
+}
+
 let seq = 0;
 
-function enhance(sel, opts = {}) {
+function enhance(sel: HTMLSelectElement, opts: { noun?: string; nouns?: string; label?: string } = {}): MultiselectHandle {
   if (sel._msel) return sel._msel;
   const id = "ms-" + (sel.id || ++seq);
   const noun = opts.noun || "item", nouns = opts.nouns || noun + "s";
@@ -67,22 +82,22 @@ function enhance(sel, opts = {}) {
   sel.tabIndex = -1;
   sel.setAttribute("aria-hidden", "true");
 
-  let shown = []; // options the search shows
+  let shown: HTMLOptionElement[] = []; // options the search shows
   let before = ""; // the choice when the panel opened
 
   const options = () => [...sel.options].filter((o) => o.value !== "");
   const key = () => options().filter((o) => o.selected).map((o) => o.value).join(",");
 
-  function optionMatches(o, q) {
+  function optionMatches(o: HTMLOptionElement, q: string) {
     if (!q) return true;
     if (o.textContent.toLowerCase().includes(q)) return true;
     const g = o.parentElement;
-    return !!(g && g.tagName === "OPTGROUP" && (g.label || "").toLowerCase().includes(q));
+    return !!(g instanceof HTMLOptGroupElement && (g.label || "").toLowerCase().includes(q));
   }
 
   function syncSummary() {
     const all = options(), chosen = all.filter((o) => o.selected);
-    let text;
+    let text: string;
     if (!all.length) text = (sel.options[0] && sel.options[0].textContent) || `No ${nouns}`;
     else if (!chosen.length) text = `Choose ${nouns}`;
     else if (chosen.length === all.length && all.length > 1) text = `All ${nouns} (${all.length})`;
@@ -105,7 +120,7 @@ function enhance(sel, opts = {}) {
     noneBtn.disabled = !shown.some((o) => o.selected);
   }
 
-  function addOption(o, grouped) {
+  function addOption(o: HTMLOptionElement, grouped: boolean) {
     const li = document.createElement("li");
     li.className = "msel-option" + (grouped ? " msel-grouped" : "");
     const label = document.createElement("label");
@@ -129,8 +144,8 @@ function enhance(sel, opts = {}) {
     shown = [];
     // Walk children so <optgroup> headings stay above their options.
     [...sel.children].forEach((node) => {
-      if (node.tagName === "OPTGROUP") {
-        const visible = [...node.children].filter((o) => o.tagName === "OPTION" && o.value !== "" && optionMatches(o, q));
+      if (node instanceof HTMLOptGroupElement) {
+        const visible = [...node.children].filter((o): o is HTMLOptionElement => o instanceof HTMLOptionElement && o.value !== "" && optionMatches(o, q));
         if (!visible.length) return;
         const header = document.createElement("li");
         header.className = "msel-group";
@@ -138,7 +153,7 @@ function enhance(sel, opts = {}) {
         header.textContent = node.label;
         list.append(header);
         visible.forEach((o) => addOption(o, true));
-      } else if (node.tagName === "OPTION" && node.value !== "" && optionMatches(node, q)) {
+      } else if (node instanceof HTMLOptionElement && node.value !== "" && optionMatches(node, q)) {
         addOption(node, false);
       }
     });
@@ -151,7 +166,7 @@ function enhance(sel, opts = {}) {
     syncTools();
   }
 
-  function setShown(on) {
+  function setShown(on: boolean) {
     for (const o of shown) o.selected = on;
     render();
     syncSummary();
@@ -167,7 +182,7 @@ function enhance(sel, opts = {}) {
     search.focus();
   }
 
-  function close(focusButton) {
+  function close(focusButton: boolean) {
     if (panel.hidden) return;
     panel.hidden = true;
     button.setAttribute("aria-expanded", "false");
@@ -179,7 +194,7 @@ function enhance(sel, opts = {}) {
   // The widget usually sits in a <label>, whose control is the button: a
   // click on the panel's empty space or headings must not press it.
   panel.addEventListener("click", (ev) => {
-    if (!ev.target.closest("label, input, button")) ev.preventDefault();
+    if (!(ev.target as Element).closest("label, input, button")) ev.preventDefault();
   });
   search.addEventListener("input", render);
   search.addEventListener("keydown", (ev) => {
@@ -205,9 +220,9 @@ function enhance(sel, opts = {}) {
       close(true);
     }
   }, true);
-  document.addEventListener("pointerdown", (ev) => { if (!wrap.contains(ev.target)) close(false); });
+  document.addEventListener("pointerdown", (ev) => { if (!wrap.contains(ev.target as Node)) close(false); });
   wrap.addEventListener("focusout", (ev) => {
-    if (ev.relatedTarget && !wrap.contains(ev.relatedTarget)) close(false);
+    if (ev.relatedTarget && !wrap.contains(ev.relatedTarget as Node)) close(false);
   });
 
   // Keep in sync with script changes: replaced or (de)selected options.

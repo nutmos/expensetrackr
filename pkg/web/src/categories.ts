@@ -1,28 +1,40 @@
 // Categories: list page (/categories) and add/edit page (/categories/new,
 // /categories/<uid>/edit).
 // All user data is rendered with textContent / input .value (never innerHTML).
+import type { ApiError, Category, CategoryList, CategoryType, Reply } from "./api";
 import { Combobox } from "./combobox";
+import { $, $button, $form, $input, $select, errText } from "./dom";
 import { App } from "./router";
+import type { RouteParams, StatusKind } from "./router";
 
-const { $, cell, button, link } = App;
-const form = $("#category-form");
+/** Body of POST /api/categories and PUT /api/categories/:uid. */
+interface CategoryPayload {
+  name: string;
+  type: CategoryType;
+  description: string;
+  budget?: string;
+  budget_currency?: string;
+}
+
+const { cell, button, link } = App;
+const form = $form("#category-form");
 const statusEl = $("#c-form-status");
 const listStatus = $("#c-list-status");
 const groupsEl = $("#c-groups");
 const LIST = "/categories";
-const TYPES = [
+const TYPES: { id: CategoryType; label: string }[] = [
   { id: "expense", label: "Expense categories" },
   { id: "income", label: "Income categories" },
 ];
 
-let editing = null; // category being edited (edit page), or null
+let editing: Category | null = null; // category being edited (edit page), or null
 let gen = 0; // ignore responses for pages we already left
 
-const setStatus = (text, kind) => App.setStatus(statusEl, text, kind);
+const setStatus = (text: string, kind?: StatusKind) => App.setStatus(statusEl, text, kind);
 
 // Budgets are for expense categories only (issue #250).
 function syncBudgetField() {
-  $("#c-budget-field").hidden = $("#c-type").value !== "expense";
+  $("#c-budget-field").hidden = $select("#c-type").value !== "expense";
 }
 
 // The currency a new budget starts in: the one the user spends in most,
@@ -31,14 +43,14 @@ async function budgetCurrency() {
   try {
     const res = await fetch("/api/categories?type=expense");
     if (!res.ok) return "";
-    const body = await res.json();
+    const body: CategoryList = await res.json();
     return body.default_budget_currency || "";
   } catch (_) { return ""; }
 }
 
 // ---- Form page: /categories/new and /categories/<uid>/edit -----------------
 
-async function enterForm(params, query) {
+async function enterForm(params: RouteParams, query: URLSearchParams) {
   const my = ++gen;
   editing = null;
   form.reset();
@@ -46,72 +58,73 @@ async function enterForm(params, query) {
   setStatus("");
   form.hidden = false;
   // The type is fixed once the category exists (issue #185).
-  $("#c-type").disabled = !!params.uid;
+  $select("#c-type").disabled = !!params.uid;
   $("#c-type-hint").hidden = !params.uid;
-  const curSel = $("#c-budget-currency");
+  const curSel = $select("#c-budget-currency");
   if (!params.uid) {
     $("#c-form-title").textContent = "Add a category";
-    $("#c-submit-btn").textContent = "Save category";
-    if (query.get("type") === "income") $("#c-type").value = "income";
+    $button("#c-submit-btn").textContent = "Save category";
+    if (query.get("type") === "income") $select("#c-type").value = "income";
     syncBudgetField();
-    $("#c-name").focus();
+    $input("#c-name").focus();
     const [, cur] = await Promise.all([App.fillCurrencySelect(curSel, { mine: true }), budgetCurrency()]);
     if (my === gen && cur && !curSel.value) App.setCurrency(curSel, cur);
     return;
   }
   $("#c-form-title").textContent = "Edit category";
-  $("#c-submit-btn").textContent = "Save changes";
+  $button("#c-submit-btn").textContent = "Save changes";
   form.hidden = true; // until loaded
-  let c;
+  let c: Reply<Category>;
+  let defaultBudgetCurrency = "";
   try {
     const [res, , base] = await Promise.all([fetch(`/api/categories/${params.uid}`), App.fillCurrencySelect(curSel, { mine: true }), budgetCurrency()]);
     c = await res.json().catch(() => ({}));
-    c.defaultBudgetCurrency = base;
+    defaultBudgetCurrency = base;
     if (my !== gen) return;
     if (!res.ok) {
       setStatus(res.status === 404 ? "This category does not exist (it may have been deleted)." : c.error || `Could not load category (${res.status})`, "bad");
       return;
     }
   } catch (err) {
-    if (my === gen) setStatus("Network error: " + err.message, "bad");
+    if (my === gen) setStatus("Network error: " + errText(err), "bad");
     return;
   }
   editing = c;
   form.hidden = false;
   $("#c-form-title").textContent = `Edit category “${c.name}”`;
-  $("#c-name").value = c.name;
-  $("#c-type").value = c.type;
-  $("#c-description").value = c.description || "";
-  $("#c-budget").value = c.budget || "";
-  App.setCurrency(curSel, c.budget_currency || c.defaultBudgetCurrency || "");
+  $input("#c-name").value = c.name;
+  $select("#c-type").value = c.type;
+  $input("#c-description").value = c.description || "";
+  $input("#c-budget").value = c.budget || "";
+  App.setCurrency(curSel, c.budget_currency || defaultBudgetCurrency || "");
   syncBudgetField();
-  $("#c-name").focus();
+  $input("#c-name").focus();
 }
 
-async function submit(ev) {
+async function submit(ev: SubmitEvent) {
   ev.preventDefault();
   App.clearErrors(form);
   setStatus("");
-  const isEdit = !!editing;
-  const payload = {
-    name: $("#c-name").value.trim(),
-    type: isEdit ? editing.type : $("#c-type").value, // the type cannot change
-    description: $("#c-description").value.trim(),
+  const isEdit = editing !== null;
+  const payload: CategoryPayload = {
+    name: $input("#c-name").value.trim(),
+    type: editing ? editing.type : $select("#c-type").value as CategoryType, // the type cannot change
+    description: $input("#c-description").value.trim(),
   };
-  const budget = $("#c-budget").value.trim();
+  const budget = $input("#c-budget").value.trim();
   if (payload.type === "expense" && budget) {
     payload.budget = budget;
-    payload.budget_currency = $("#c-budget-currency").value;
+    payload.budget_currency = $select("#c-budget-currency").value;
   }
-  const btn = $("#c-submit-btn");
+  const btn = $button("#c-submit-btn");
   btn.disabled = true;
   try {
-    const res = await fetch(isEdit ? `/api/categories/${editing.uid}` : "/api/categories", {
+    const res = await fetch(editing ? `/api/categories/${editing.uid}` : "/api/categories", {
       method: isEdit ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const body = await res.json().catch(() => ({}));
+    const body: Reply<Category> = await res.json().catch(() => ({}));
     if (!res.ok) {
       App.showFieldErrors(form, body.fields);
       let msg = body.error || `Request failed (${res.status})`;
@@ -123,7 +136,7 @@ async function submit(ev) {
     editing = null;
     App.returnToList(LIST);
   } catch (err) {
-    setStatus("Network error: " + err.message, "bad");
+    setStatus("Network error: " + errText(err), "bad");
   } finally {
     btn.disabled = false;
   }
@@ -133,13 +146,13 @@ function cancelForm() { App.returnToList(LIST); }
 
 // ---- List page: /categories -------------------------------------------------
 
-async function remove(c) {
+async function remove(c: Category) {
   if (!confirm(`Delete ${c.type} category “${c.name}”?`)) return;
   const flashEl = $("#flash-categories");
   const res = await fetch(`/api/categories/${c.uid}`, { method: "DELETE" });
   if (!res.ok && res.status !== 404) {
     // e.g. 409: still used by transactions.
-    const body = await res.json().catch(() => ({}));
+    const body: Partial<ApiError> = await res.json().catch(() => ({}));
     flashEl.textContent = body.error || `Delete failed (${res.status})`;
     flashEl.className = "flash bad";
     flashEl.hidden = false;
@@ -151,7 +164,7 @@ async function remove(c) {
   await loadCategories();
 }
 
-function render(items, highlightUID) {
+function render(items: Category[], highlightUID?: string | null) {
   groupsEl.replaceChildren();
   for (const t of TYPES) {
     const rows = items.filter((c) => c.type === t.id);
@@ -192,7 +205,7 @@ function render(items, highlightUID) {
       );
       tr.append(nameTd, cell(c.description || "", "note"));
       if (t.id === "expense") {
-        tr.append(cell(c.budget ? `${App.fmtAmount(c.budget)} ${App.currencyText(c.budget_currency)}` : "—", c.budget ? "num budget" : "num muted budget"));
+        tr.append(cell(c.budget ? `${App.fmtAmount(c.budget)} ${App.currencyText(c.budget_currency ?? "")}` : "—", c.budget ? "num budget" : "num muted budget"));
       }
       tr.append(actions);
       tbody.append(tr);
@@ -205,12 +218,12 @@ function render(items, highlightUID) {
   }
 }
 
-async function loadCategories(highlightUID) {
+async function loadCategories(highlightUID?: string | null) {
   const my = ++gen;
   listStatus.textContent = "Loading…";
   try {
     const res = await fetch("/api/categories");
-    const body = await res.json();
+    const body: Reply<CategoryList> = await res.json();
     if (my !== gen) return;
     if (!res.ok) {
       listStatus.textContent = body.error || `Failed (${res.status})`;
@@ -221,16 +234,16 @@ async function loadCategories(highlightUID) {
     render(body.categories, highlightUID);
     listStatus.textContent = body.count === 0 ? "No categories yet." : `${body.count} categor${body.count === 1 ? "y" : "ies"}.`;
   } catch (err) {
-    if (my === gen) listStatus.textContent = "Failed to load categories: " + err.message;
+    if (my === gen) listStatus.textContent = "Failed to load categories: " + errText(err);
   }
 }
 
 // ---- Init ----------------------------------------------------------------
 
 form.addEventListener("submit", submit);
-$("#c-type").addEventListener("change", syncBudgetField);
-Combobox.enhance($("#c-budget-currency"));
-$("#c-cancel-btn").addEventListener("click", cancelForm);
+$select("#c-type").addEventListener("change", syncBudgetField);
+Combobox.enhance($select("#c-budget-currency"));
+$button("#c-cancel-btn").addEventListener("click", cancelForm);
 
 App.route("/categories", { view: "#view-categories", section: "categories", title: "Categories", enter: () => loadCategories(App.takeFlash("categories")) });
 const formRoute = { view: "#view-category-form", section: "categories", enter: enterForm, onEscape: cancelForm };

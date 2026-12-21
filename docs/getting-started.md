@@ -66,12 +66,13 @@ cd /workspace/expense-service    # repo root
 make db-up                       # start the local Postgres (Docker) and wait until ready
 make run                         # build bin/expense-server, serve http://127.0.0.1:8080
 
-# the same without make
+# the same with plain go commands
 export EXPENSE_DATABASE_URL='postgres://expense:expense@127.0.0.1:5432/expense?sslmode=disable'
+make web                         # build the web page's scripts first (needs no Node)
 CGO_ENABLED=0 go build -o bin/expense-server ./cmd/server
 ./bin/expense-server -addr 127.0.0.1:8080
 
-# or straight from source (EXPENSE_DATABASE_URL set as above)
+# or straight from source (EXPENSE_DATABASE_URL set and `make web` run as above)
 go run ./cmd/server
 ```
 

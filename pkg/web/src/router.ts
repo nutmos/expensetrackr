@@ -10,19 +10,72 @@
 //   /reports, /reports/<id>     reports (reports.ts)
 // Navigation between them uses history.pushState, so the browser back and
 // forward buttons work and every page can be bookmarked or reloaded.
-const $ = (sel, root = document) => root.querySelector(sel);
+import type { ApiError, CurrencyInfo, Me, Preferences, Reply } from "./api";
+import { $, $button, $form, $input, $link, errText } from "./dom";
+
+declare global {
+  interface HTMLElement {
+    /** A Share button's own content and timer while it shows "Copied ✓". */
+    _shareContent?: ChildNode[];
+    _shareTimer?: number;
+  }
+}
+
+/** What a Share button hands over (see shareText). */
+export interface ShareInfo {
+  summary: string;
+  kind: string;
+  uid: string;
+  api: string;
+  mcp?: string;
+  url: string;
+}
+
+/** The `:name` parts of a route's path; uid is a valid, lowercase UUID. */
+export type RouteParams = Partial<Record<string, string>>;
+
+export interface RouteOptions {
+  /** Selector of the .view to show. */
+  view: string;
+  /** The tab to mark as current. */
+  section: string;
+  title: string;
+  enter?: (params: RouteParams, query: URLSearchParams) => unknown;
+  /** The form's cancel handler: Escape and the "← List" link call it. */
+  onEscape?: () => void;
+}
+
+interface Route extends RouteOptions {
+  re: RegExp;
+  names: string[];
+}
+
+/** YYYY-MM-DD bounds, inclusive; "" = no bound. */
+export interface DateRange {
+  from: string;
+  to: string;
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Class of a status line: green, red or plain. */
+export type StatusKind = "ok" | "bad" | "";
+/** A decimal string from the API; empty and missing ones show as "". */
+type Amount = string | number | null | undefined;
+type DateValue = string | Date | null | undefined;
+/** The built-in fallback list has only code and name. */
+type CurrencyOption = Pick<CurrencyInfo, "code" | "name"> & Partial<CurrencyInfo>;
 
 // ---- Shared DOM helpers ----------------------------------------------------
 
-function cell(text, cls) {
+function cell(text: string, cls?: string) {
   const td = document.createElement("td");
   td.textContent = text;
   if (cls) td.className = cls;
   return td;
 }
 
-function button(text, cls, onClick) {
+function button(text: string, cls: string, onClick: (ev: MouseEvent) => void) {
   const b = document.createElement("button");
   b.type = "button";
   b.className = cls;
@@ -32,7 +85,7 @@ function button(text, cls, onClick) {
 }
 
 // An in-app link (router-handled; still a real href for new tabs).
-function link(text, href, cls) {
+function link(text: string, href: string, cls?: string) {
   const a = document.createElement("a");
   a.href = href;
   a.className = cls || "";
@@ -46,7 +99,7 @@ function link(text, href, cls) {
 // MCP tool), and a link to its page. Phones and tablets use the system
 // share sheet; elsewhere the text is copied to the clipboard. The uid is
 // only put in the shared text, never rendered on the page.
-function shareText({ summary, kind, uid, api, mcp, url }) {
+function shareText({ summary, kind, uid, api, mcp, url }: ShareInfo) {
   return [
     summary,
     `${kind} uid: ${uid}`,
@@ -70,14 +123,14 @@ function shareIcon() {
   return svg;
 }
 
-async function share(btn, info) {
+async function share(btn: HTMLElement, info: ShareInfo) {
   const text = shareText(info);
-  if (!btn._shareContent) btn._shareContent = [...btn.childNodes];
-  const done = (msg) => {
+  const content = (btn._shareContent ??= [...btn.childNodes]);
+  const done = (msg: string) => {
     // Icon buttons show a check mark; text buttons say "Copied ✓".
     btn.replaceChildren(btn.classList.contains("share-icon-btn") ? "✓" : msg);
     clearTimeout(btn._shareTimer);
-    btn._shareTimer = setTimeout(() => btn.replaceChildren(...btn._shareContent), 2000);
+    btn._shareTimer = setTimeout(() => btn.replaceChildren(...content), 2000);
   };
   const touch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
   if (touch && navigator.share) {
@@ -85,7 +138,7 @@ async function share(btn, info) {
       await navigator.share({ title: info.summary, text });
       return;
     } catch (err) {
-      if (err && err.name === "AbortError") return; // the user closed the sheet
+      if (err instanceof Error && err.name === "AbortError") return; // the user closed the sheet
     }
   }
   try {
@@ -99,8 +152,8 @@ async function share(btn, info) {
 
 // A compact Share icon button for a table row; info() is called on click,
 // so it reflects the current URL and data.
-function shareButton(info) {
-  const b = button("", "edit share-btn share-icon-btn", (ev) => share(ev.currentTarget, info()));
+function shareButton(info: () => ShareInfo) {
+  const b = button("", "edit share-btn share-icon-btn", (ev) => share(ev.currentTarget as HTMLElement, info()));
   b.append(shareIcon());
   b.title = "Share: copy a link and reference to this record, e.g. for an AI agent";
   b.setAttribute("aria-label", "Share");
@@ -114,8 +167,8 @@ function shareButton(info) {
 // element in <body> placed with position: fixed, so the table's scrolling
 // wrapper does not clip it. Keyboard: Enter/Space/↓ open it on the first
 // item, ↑/↓ move, Escape closes and returns focus, Tab closes.
-let rowMenuEl = null;
-let rowMenuTrigger = null;
+let rowMenuEl: HTMLElement | null = null;
+let rowMenuTrigger: HTMLElement | null = null;
 
 function dotsIcon() {
   const NS = "http://www.w3.org/2000/svg";
@@ -125,9 +178,9 @@ function dotsIcon() {
   svg.setAttribute("class", "row-menu-icon");
   for (const cx of [5, 12, 19]) {
     const c = document.createElementNS(NS, "circle");
-    c.setAttribute("cx", cx);
-    c.setAttribute("cy", 12);
-    c.setAttribute("r", 1.9);
+    c.setAttribute("cx", String(cx));
+    c.setAttribute("cy", "12");
+    c.setAttribute("r", "1.9");
     svg.append(c);
   }
   return svg;
@@ -146,7 +199,7 @@ function pencilIcon() {
   return svg;
 }
 
-function closeRowMenu(focusTrigger) {
+function closeRowMenu(focusTrigger: boolean) {
   if (!rowMenuEl || rowMenuEl.hidden) return;
   rowMenuEl.hidden = true;
   rowMenuEl.replaceChildren();
@@ -160,6 +213,7 @@ function closeRowMenu(focusTrigger) {
 }
 
 function placeRowMenu() {
+  if (!rowMenuTrigger || !rowMenuEl) return;
   const r = rowMenuTrigger.getBoundingClientRect();
   const m = rowMenuEl.getBoundingClientRect();
   const gap = 4;
@@ -174,14 +228,15 @@ function placeRowMenu() {
 
 function ensureRowMenu() {
   if (rowMenuEl) return rowMenuEl;
-  rowMenuEl = document.createElement("div");
-  rowMenuEl.className = "row-menu";
-  rowMenuEl.setAttribute("role", "menu");
-  rowMenuEl.hidden = true;
-  document.body.append(rowMenuEl);
-  rowMenuEl.addEventListener("keydown", (ev) => {
-    const items = [...rowMenuEl.querySelectorAll('[role="menuitem"]')];
-    const i = items.indexOf(document.activeElement);
+  const menu = document.createElement("div");
+  rowMenuEl = menu;
+  menu.className = "row-menu";
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+  document.body.append(menu);
+  menu.addEventListener("keydown", (ev) => {
+    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const i = items.indexOf(document.activeElement as HTMLElement);
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       ev.preventDefault();
       const step = ev.key === "ArrowDown" ? 1 : -1;
@@ -198,14 +253,15 @@ function ensureRowMenu() {
     }
   });
   document.addEventListener("pointerdown", (ev) => {
-    if (rowMenuEl.hidden) return;
-    if (rowMenuEl.contains(ev.target) || rowMenuTrigger?.contains(ev.target)) return;
+    if (menu.hidden) return;
+    const target = ev.target as Node;
+    if (menu.contains(target) || rowMenuTrigger?.contains(target)) return;
     closeRowMenu(false);
   });
   // The menu is fixed to the viewport: on scroll it follows its button,
   // and closes once the button has left the screen.
   const follow = () => {
-    if (rowMenuEl.hidden || !rowMenuTrigger) return;
+    if (menu.hidden || !rowMenuTrigger) return;
     const r = rowMenuTrigger.getBoundingClientRect();
     if (!rowMenuTrigger.isConnected || r.bottom < 0 || r.top > window.innerHeight) closeRowMenu(false);
     else placeRowMenu();
@@ -213,10 +269,10 @@ function ensureRowMenu() {
   window.addEventListener("scroll", follow, { capture: true, passive: true });
   window.addEventListener("resize", follow);
   window.addEventListener("popstate", () => closeRowMenu(false));
-  return rowMenuEl;
+  return menu;
 }
 
-function openRowMenu(trigger, build, focusFirst) {
+function openRowMenu(trigger: HTMLElement, build: () => HTMLElement[], focusFirst: boolean) {
   const menu = ensureRowMenu();
   closeRowMenu(false);
   rowMenuTrigger = trigger;
@@ -226,13 +282,13 @@ function openRowMenu(trigger, build, focusFirst) {
   trigger.setAttribute("aria-expanded", "true");
   trigger.closest("tr")?.classList.add("menu-open");
   placeRowMenu();
-  if (focusFirst) menu.querySelector('[role="menuitem"]')?.focus();
+  if (focusFirst) menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
 }
 
 // A row's actions button. editHref: the record's edit page; shareInfo():
 // what Share hands over (see share above); label: names the record for
 // screen readers, e.g. "Actions for 30.00 USD, Mistake".
-function rowMenu({ editHref, shareInfo, label }) {
+function rowMenu({ editHref, shareInfo, label }: { editHref?: string; shareInfo?: () => ShareInfo; label?: string }) {
   const trigger = document.createElement("button");
   trigger.type = "button";
   trigger.className = "row-menu-btn";
@@ -243,7 +299,7 @@ function rowMenu({ editHref, shareInfo, label }) {
   trigger.append(dotsIcon());
 
   const build = () => {
-    const items = [];
+    const items: HTMLElement[] = [];
     if (editHref) {
       const edit = link("", editHref, "row-menu-item");
       const text = document.createElement("span");
@@ -290,13 +346,13 @@ function rowMenu({ editHref, shareInfo, label }) {
   return trigger;
 }
 
-function clearErrors(form) {
+function clearErrors(form: HTMLElement) {
   form.querySelectorAll(".err").forEach((el) => (el.textContent = ""));
   form.querySelectorAll("input, select").forEach((el) => el.classList.remove("invalid"));
 }
 
 // Field errors from a 422 body next to the matching inputs (by name).
-function showFieldErrors(form, fields) {
+function showFieldErrors(form: HTMLElement, fields: Record<string, string> | undefined) {
   for (const [name, msg] of Object.entries(fields || {})) {
     const errEl = form.querySelector(`.err[data-for="${CSS.escape(name)}"]`);
     if (errEl) errEl.textContent = msg;
@@ -305,34 +361,34 @@ function showFieldErrors(form, fields) {
   }
 }
 
-function setStatus(el, text, kind) {
+function setStatus(el: HTMLElement, text: string, kind?: StatusKind) {
   el.textContent = text;
   el.className = kind || "";
 }
 
 // Optimistic locking: a record's ETag value for If-Match.
-function ifMatch(version) { return { "If-Match": `"${version}"` }; }
+function ifMatch(version: number) { return { "If-Match": `"${version}"` }; }
 
 // Show a version-conflict box (409 version_conflict) with a reload button.
-function showConflict(box, text, onReload) {
-  box.querySelector(".conflict-msg").textContent = text;
-  box.querySelector(".conflict-reload").onclick = onReload;
+function showConflict(box: HTMLElement, text: string, onReload: () => void) {
+  $(".conflict-msg", box).textContent = text;
+  $(".conflict-reload", box).onclick = onReload;
   box.hidden = false;
 }
-function hideConflict(box) { box.hidden = true; }
+function hideConflict(box: HTMLElement) { box.hidden = true; }
 
 // ---- Flash messages (shown once on the next list render) -------------------
 
-let flash = null; // {list, text, uid}
+let flash: { list: string; text: string; uid?: string } | null = null;
 
-function setFlash(list, text, uid) { flash = { list, text, uid }; }
+function setFlash(list: string, text: string, uid?: string) { flash = { list, text, uid }; }
 
 // Show (and consume) the flash for list `name` (or any of an array of
 // names) in #flash-<target> (default: #flash-<name>); returns the uid to
 // highlight.
-function takeFlash(name, target) {
+function takeFlash(name: string | string[], target?: string): string | null {
   const names = Array.isArray(name) ? name : [name];
-  const el = $(`#flash-${target || names[0]}`);
+  const el = document.querySelector<HTMLElement>(`#flash-${target || names[0]}`);
   if (!flash || !names.includes(flash.list)) {
     if (el) el.hidden = true;
     return null;
@@ -345,24 +401,24 @@ function takeFlash(name, target) {
 
 // ---- Router ----------------------------------------------------------------
 
-const routes = []; // {re, view, section, title, enter}
+const routes: Route[] = [];
 
 // route("/balances/:uid/edit", {view, section, title, enter(params, query)})
-function route(pattern, opts) {
-  const names = [];
+function route(pattern: string, opts: RouteOptions) {
+  const names: string[] = [];
   const re = new RegExp("^" + pattern.replace(/:([a-z]+)/g, (_, n) => { names.push(n); return "([^/]+)"; }) + "/?$");
   routes.push({ re, names, ...opts });
 }
 
-let current = null; // {route, path, url}
+let current: { route: Route; path: string; url: string } | null = null;
 
 function currentURL() { return location.pathname + location.search; }
 
-function match(pathname) {
+function match(pathname: string) {
   for (const r of routes) {
     const m = r.re.exec(pathname);
     if (!m) continue;
-    const params = {};
+    const params: RouteParams = {};
     r.names.forEach((n, i) => (params[n] = decodeURIComponent(m[i + 1])));
     if (params.uid !== undefined) {
       params.uid = params.uid.toLowerCase();
@@ -381,14 +437,15 @@ function render() {
     path = location.pathname;
   }
   // Old hash links (/#balances) from before real paths: map them once.
-  const legacy = { "#transactions": "/transactions", "#balances": "/balances", "#categories": "/categories" };
-  if (path === "/" && legacy[location.hash]) {
-    history.replaceState(history.state, "", legacy[location.hash]);
+  const legacy: Partial<Record<string, string>> = { "#transactions": "/transactions", "#balances": "/balances", "#categories": "/categories" };
+  const legacyPath = legacy[location.hash];
+  if (path === "/" && legacyPath) {
+    history.replaceState(history.state, "", legacyPath);
     path = location.pathname;
   }
   if (path === "/") path = "/transactions";
   const m = match(path);
-  document.querySelectorAll(".view").forEach((v) => (v.hidden = true));
+  document.querySelectorAll<HTMLElement>(".view").forEach((v) => (v.hidden = true));
   const section = m ? m.r.section : "";
   for (const s of ["transactions", "balances", "categories", "reports", "settings"]) {
     const tab = $(`#tab-${s}`);
@@ -411,7 +468,7 @@ function render() {
 
 // Go to an in-app URL, adding a history entry (or replacing the current one).
 // The new entry remembers where we came from so "Save"/"Cancel" can go back.
-function navigate(url, { replace = false } = {}) {
+function navigate(url: string, { replace = false } = {}) {
   const state = { from: replace ? (history.state && history.state.from) || null : currentURL() };
   if (replace) history.replaceState(state, "", url);
   else history.pushState(state, "", url);
@@ -424,7 +481,7 @@ function navigate(url, { replace = false } = {}) {
 // opened directly) replace this entry with the list. `alsoFrom` (a RegExp
 // of paths) names other pages to step back to the same way, e.g. a
 // balance's transactions page for the transaction form.
-function returnToList(listPath, alsoFrom) {
+function returnToList(listPath: string, alsoFrom?: RegExp) {
   const from = history.state && history.state.from;
   if (from) {
     const fromPath = new URL(from, location.origin).pathname;
@@ -437,7 +494,7 @@ function returnToList(listPath, alsoFrom) {
 }
 
 // Remember the current list URL (incl. filters) without a new history entry.
-function replaceQuery(search) {
+function replaceQuery(search: string) {
   history.replaceState(history.state, "", location.pathname + (search ? "?" + search : ""));
   if (current) current.url = currentURL();
 }
@@ -445,7 +502,7 @@ function replaceQuery(search) {
 // Intercept clicks on same-origin links that the router knows.
 document.addEventListener("click", (ev) => {
   if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-  const a = ev.target.closest("a[href]");
+  const a = (ev.target as Element).closest<HTMLAnchorElement>("a[href]");
   if (!a || a.target || a.hasAttribute("download")) return;
   // "← List" on a form page behaves like Cancel (keeps the list's filters).
   if (a.classList.contains("back-link") && current && current.route.onEscape) {
@@ -474,15 +531,15 @@ document.addEventListener("keydown", (ev) => {
 // ---- Currencies (issue #25) -------------------------------------------
 // The list comes from GET /api/currencies (pkg/money is the source of
 // truth). Fetched once; a small built-in list is used if it can't load.
-const FALLBACK_CURRENCIES = ["AUD", "EUR", "GBP", "JPY", "MYR", "SGD", "THB", "USD"].map((code) => ({ code, name: "" }));
-let currenciesP = null;
+const FALLBACK_CURRENCIES: CurrencyOption[] = ["AUD", "EUR", "GBP", "JPY", "MYR", "SGD", "THB", "USD"].map((code) => ({ code, name: "" }));
+let currenciesP: Promise<CurrencyOption[]> | null = null;
 // Display-only flag emoji per code (the API's "flag"); never submitted.
-const currencyFlags = new Map();
-function loadCurrencies() {
+const currencyFlags = new Map<string, string>();
+function loadCurrencies(): Promise<CurrencyOption[]> {
   if (!currenciesP) {
     currenciesP = fetch("/api/currencies")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((b) => (b.currencies && b.currencies.length ? b.currencies : FALLBACK_CURRENCIES))
+      .then((b: { currencies?: CurrencyInfo[] }): CurrencyOption[] => (b.currencies && b.currencies.length ? b.currencies : FALLBACK_CURRENCIES))
       .catch(() => { currenciesP = null; return FALLBACK_CURRENCIES; })
       .then((list) => { for (const c of list) if (c.flag) currencyFlags.set(c.code, c.flag); return list; });
   }
@@ -490,13 +547,13 @@ function loadCurrencies() {
 }
 // "🇹🇭 THB" for display (just "THB" if the flag is unknown or not loaded);
 // a no-break space keeps the flag on the same line as its code.
-function currencyText(code) {
+function currencyText(code: string) {
   const f = currencyFlags.get(code);
   return f ? `${f}\u00a0${code}` : code || "";
 }
 // Select `code` in a currency <select>, adding an option if it is unknown
 // (so a stored value is never silently dropped).
-function setCurrency(sel, code) {
+function setCurrency(sel: HTMLSelectElement, code: string | null | undefined) {
   code = (code || "").toUpperCase();
   if (code && ![...sel.options].some((o) => o.value === code)) {
     sel.append(Object.assign(document.createElement("option"), { value: code, textContent: currencyText(code) }));
@@ -506,27 +563,27 @@ function setCurrency(sel, code) {
 // The signed-in user's preferences (preferences in GET /api/auth/me).
 // Read on every call, so a change in Settings applies at once; {} if they
 // can't be read.
-async function loadPreferences() {
+async function loadPreferences(): Promise<Partial<Preferences>> {
   try {
     const res = await fetch("/api/auth/me");
     if (!res.ok) return {};
-    const me = await res.json();
+    const me: Me = await res.json();
     return me.preferences || {};
   } catch (_) { return {}; }
 }
 // The codes a "mine" currency picker offers: the user's currencies plus
 // the base currency, or null (every currency) when none are chosen.
-function myCurrencyCodes(prefs) {
+function myCurrencyCodes(prefs: Partial<Preferences> | null) {
   const list = (prefs && prefs.currencies) || [];
   if (!list.length) return null;
-  return new Set(prefs.base_currency ? [...list, prefs.base_currency] : list);
+  return new Set(prefs?.base_currency ? [...list, prefs.base_currency] : list);
 }
 // Fill a currency <select> with "🇹🇭 THB · Baht" style options (value =
 // plain code; the flag is only in the label, so search by code/name works).
 // With { mine: true } only the currencies chosen in Settings (and the base
 // currency) are offered, when the user chose any; the value already
 // selected is always kept, so editing an older record never loses it.
-async function fillCurrencySelect(sel, opts = {}) {
+async function fillCurrencySelect(sel: HTMLSelectElement, opts: { mine?: boolean } = {}) {
   const [all, prefs] = await Promise.all([loadCurrencies(), opts.mine ? loadPreferences() : null]);
   const mine = myCurrencyCodes(prefs);
   const list = mine ? all.filter((c) => mine.has(c.code)) : all;
@@ -540,20 +597,20 @@ async function fillCurrencySelect(sel, opts = {}) {
 
 // "3361.50" -> "3,361.50" in the viewer's locale (display only; keeps the
 // API's digits and scale). Signs (-, +, −) are kept. Empty stays empty.
-function fmtAmount(v) {
+function fmtAmount(v: Amount) {
   const s = String(v ?? "").trim();
   if (!s) return s;
   const m = /^([+\-\u2212]?)(\d+(?:\.\d+)?)$/.exec(s);
   if (!m) return s;
   const scale = (m[2].split(".")[1] || "").length;
   const opts = { minimumFractionDigits: scale, maximumFractionDigits: scale };
-  try { return m[1] + new Intl.NumberFormat(undefined, opts).format(m[2]); } catch (_) { return s; }
+  try { return m[1] + new Intl.NumberFormat(undefined, opts).format(m[2] as `${number}`); } catch (_) { return s; }
 }
 
 // A balance amount for display (issue #188): "-1234.50" -> "(1,234.50)",
 // accounting style; a non-negative amount is fmtAmount. Colour is up to the
 // caller (assets plain, liability debts in .debt-text).
-function fmtBalance(v) {
+function fmtBalance(v: Amount) {
   const s = String(v ?? "").trim();
   const m = /^[-\u2212](\d+(?:\.\d+)?)$/.exec(s);
   if (!m) return fmtAmount(s);
@@ -566,18 +623,18 @@ function fmtBalance(v) {
 // one friendly date-time format across the web UI; issue #234: the time
 // follows the device's 12/24-hour preference).
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const toDate = (v) => {
+const toDate = (v: DateValue) => {
   if (v === null || v === undefined || v === "") return null;
   const d = v instanceof Date ? v : new Date(v);
-  return isNaN(d) ? undefined : d;
+  return isNaN(d.getTime()) ? undefined : d;
 };
-const p2 = (n) => String(n).padStart(2, "0");
+const p2 = (n: number) => String(n).padStart(2, "0");
 
 // True when the device prefers a 12-hour clock. Browsers expose the OS
 // setting through the default locale's hour cycle (h11/h12 = 12-hour);
 // falls back to checking for a day-period ("AM"/"PM") in a formatted time.
-let hour12Cache = null;
-function uses12Hour() {
+let hour12Cache: boolean | null = null;
+function uses12Hour(): boolean {
   if (hour12Cache !== null) return hour12Cache;
   hour12Cache = false;
   try {
@@ -591,7 +648,7 @@ function uses12Hour() {
 }
 
 // "06 Oct 2026" (DD MMM YYYY) in the device's time zone.
-function fmtDate(v) {
+function fmtDate(v: DateValue) {
   const d = toDate(v);
   if (d === null) return "";
   if (d === undefined) return String(v);
@@ -600,8 +657,8 @@ function fmtDate(v) {
 
 // The time of day: "21:06" on a 24-hour device, "9:06 PM" on a 12-hour one.
 // Also accepts a bare "HH:MM" string (a time input's value).
-function fmtTime(v) {
-  let h, m;
+function fmtTime(v: DateValue) {
+  let h: number, m: number;
   const hm = typeof v === "string" ? /^(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(v) : null;
   if (hm) {
     h = Number(hm[1]); m = Number(hm[2]);
@@ -615,7 +672,7 @@ function fmtTime(v) {
   return `${h % 12 || 12}:${p2(m)} ${h < 12 ? "AM" : "PM"}`;
 }
 
-function fmtDateTime(v) {
+function fmtDateTime(v: DateValue) {
   const d = toDate(v);
   if (d === null) return "";
   if (d === undefined) return String(v);
@@ -625,10 +682,10 @@ function fmtDateTime(v) {
 // Copies each column header's text onto the row's cells as data-label, so
 // the narrow-screen card layout (.stack-table in style.css) can show
 // "Label  value" lines (issue #171). Call after the rows are rendered.
-function labelCells(table) {
-  const head = [...table.querySelectorAll("thead th")].map((th) => th.textContent.trim());
-  for (const tr of table.querySelectorAll("tbody tr, tfoot tr")) {
-    [...tr.children].forEach((td, i) => { if (head[i]) td.dataset.label = head[i]; });
+function labelCells(table: HTMLTableElement) {
+  const head = [...table.querySelectorAll("thead th")].map((th) => (th.textContent ?? "").trim());
+  for (const tr of table.querySelectorAll<HTMLTableRowElement>("tbody tr, tfoot tr")) {
+    [...tr.cells].forEach((td, i) => { if (head[i]) td.dataset.label = head[i]; });
   }
 }
 
@@ -636,7 +693,7 @@ function labelCells(table) {
 // either may be empty) to params, read in this device's time zone: the
 // dates go as is with tz=<IANA zone>. If the browser can't name its zone,
 // the bounds are sent as RFC 3339 instants with the device's offset.
-function setDateRange(params, from, to) {
+function setDateRange(params: URLSearchParams, from: string, to: string) {
   let tz = "";
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) { /* old browser */ }
   if (tz) {
@@ -645,8 +702,8 @@ function setDateRange(params, from, to) {
     if (from || to) params.set("tz", tz);
     return;
   }
-  const p2 = (n) => String(n).padStart(2, "0");
-  const stamp = (s, h, mi, sec) => {
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  const stamp = (s: string, h: number, mi: number, sec: number) => {
     const [y, m, d] = s.split("-").map(Number);
     const t = new Date(y, m - 1, d, h, mi, sec);
     const off = -t.getTimezoneOffset();
@@ -664,17 +721,17 @@ function setDateRange(params, from, to) {
 const DATE_FILTER_KEY = "expensetrackr.dateFilter";
 const DATE_FILTER_TTL = 24 * 60 * 60 * 1000;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
-const ymdOrEmpty = (v) => (YMD_RE.test(v || "") ? v : "");
+const ymdOrEmpty = (v: string | null | undefined) => (v && YMD_RE.test(v) ? v : "");
 
 // First and last day of this month in the device's time zone.
-function currentMonthRange(now = new Date()) {
-  const p2 = (n) => String(n).padStart(2, "0");
+function currentMonthRange(now = new Date()): DateRange {
+  const p2 = (n: number) => String(n).padStart(2, "0");
   const y = now.getFullYear(), m = now.getMonth();
   const last = new Date(y, m + 1, 0).getDate();
   return { from: `${y}-${p2(m + 1)}-01`, to: `${y}-${p2(m + 1)}-${p2(last)}` };
 }
 
-function cachedDateFilter() {
+function cachedDateFilter(): DateRange | null {
   try {
     const v = JSON.parse(localStorage.getItem(DATE_FILTER_KEY) || "null");
     if (!v || typeof v.at !== "number" || Date.now() - v.at > DATE_FILTER_TTL || v.at > Date.now()) return null;
@@ -684,7 +741,7 @@ function cachedDateFilter() {
 
 // The date range a transaction list should show for this URL query:
 // the URL's own range, else the remembered choice, else this month.
-function dateFilter(query) {
+function dateFilter(query?: URLSearchParams): DateRange {
   if (query && (query.has("from") || query.has("to"))) {
     return { from: ymdOrEmpty(query.get("from")), to: ymdOrEmpty(query.get("to")) };
   }
@@ -692,7 +749,7 @@ function dateFilter(query) {
 }
 
 // Remember a date range the user applied (empty strings = no bound).
-function rememberDateFilter(from, to) {
+function rememberDateFilter(from: string, to: string) {
   try {
     localStorage.setItem(DATE_FILTER_KEY, JSON.stringify({ from: ymdOrEmpty(from), to: ymdOrEmpty(to), at: Date.now() }));
   } catch (_) { /* storage unavailable: the URL still carries the range */ }
@@ -701,9 +758,9 @@ function rememberDateFilter(from, to) {
 export const App = {
   dateFilter, rememberDateFilter, currentMonthRange,
   setDateRange, labelCells, loadCurrencies, loadPreferences, currencyText, setCurrency, fillCurrencySelect, fmtAmount, fmtBalance, fmtDateTime, fmtDate, fmtTime, uses12Hour,
-  $, cell, button, link, share, shareText, shareButton, rowMenu, clearErrors, showFieldErrors, setStatus,
+  cell, button, link, share, shareText, shareButton, rowMenu, clearErrors, showFieldErrors, setStatus,
   setFlash, takeFlash, route, navigate, returnToList, replaceQuery, ifMatch, showConflict, hideConflict,
-  isUUID: (s) => UUID_RE.test(s),
+  isUUID: (s: string) => UUID_RE.test(s),
   // Paths of a balance's transactions page (/balances/<uid>).
   BALANCE_PAGE_RE: /^\/balances\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
 };
@@ -722,16 +779,16 @@ let setupMode = false;        // current page is Create account
 let registrationOpen = false; // from setup_required
 
 // Only same-site app paths are valid return targets.
-function safeNext(n) {
+function safeNext(n: string | null) {
   if (!n || n[0] !== "/" || n.startsWith("//") || n.startsWith("/\\")) return "";
   const p = new URL(n, location.origin).pathname;
   if (p === "/login" || p === "/register" || p.startsWith("/api/") || p.startsWith("/static/")) return "";
   return n;
 }
 function nextParam() { return safeNext(new URLSearchParams(location.search).get("next")); }
-function authURL(path, next) { return path + (next ? "?next=" + encodeURIComponent(next) : ""); }
+function authURL(path: string, next: string) { return path + (next ? "?next=" + encodeURIComponent(next) : ""); }
 
-function showApp(user) {
+function showApp(user: Pick<Me, "display_name" | "username">) {
   signedIn = true;
   $("#view-login").hidden = true;
   $("#app-nav").hidden = false;
@@ -744,7 +801,7 @@ function showApp(user) {
 
 // Show the signed-out page for the current URL. Anything other than
 // /login or /register becomes /login?next=<that URL>.
-function showAuth(notice) {
+function showAuth(notice?: string) {
   signedIn = false;
   let p = location.pathname;
   if (p !== "/login" && p !== "/register") {
@@ -759,24 +816,24 @@ function showAuth(notice) {
   }
   const setup = p === "/register";
   setupMode = setup;
-  document.querySelectorAll(".view").forEach((v) => (v.hidden = true));
+  document.querySelectorAll<HTMLElement>(".view").forEach((v) => (v.hidden = true));
   $("#app-nav").hidden = true;
   $("#user-bar").hidden = true;
   $("#user-name").textContent = "";
   $("#login-title").textContent = setup ? "Create account" : "Log in";
   // Rules only matter when choosing credentials (#150).
-  $("#username-info").hidden = !setup;
+  $button("#username-info").hidden = !setup;
   setUsernameHint(false);
   $("#password-rules").hidden = !setup;
   const nt = $("#login-notice");
   nt.textContent = notice || "";
   nt.hidden = !notice;
   $("#login-display-row").hidden = !setup;
-  $("#login-password").autocomplete = setup ? "new-password" : "current-password";
-  $("#login-submit").textContent = setup ? "Create account" : "Log in";
+  $input("#login-password").autocomplete = setup ? "new-password" : "current-password";
+  $button("#login-submit").textContent = setup ? "Create account" : "Log in";
   // Switch button: login -> Create account only while registration is open;
   // register -> back to Log in always.
-  const sw = $("#auth-switch"), swb = $("#auth-switch-btn");
+  const sw = $("#auth-switch"), swb = $link("#auth-switch-btn");
   if (setup) {
     $("#auth-switch-hint").textContent = "Already have an account?";
     swb.textContent = "Back to log in";
@@ -789,41 +846,41 @@ function showAuth(notice) {
     sw.hidden = !registrationOpen;
   }
   $("#login-error").hidden = true;
-  $("#login-password").value = "";
-  clearErrors($("#login-form"));
+  $input("#login-password").value = "";
+  clearErrors($form("#login-form"));
   updatePasswordRules(false);
   document.title = (setup ? "Create account" : "Log in") + " · Expense Log";
   $("#view-login").hidden = false;
-  $("#login-username").focus();
+  $input("#login-username").focus();
 }
 
 // ---- Create account: username (i) hint and password checklist (#150) ----
 // Mirrors pkg/auth.CheckPasswordRules: 8..72 bytes (bcrypt's limit), so the
 // length is measured in UTF-8 bytes like the server does.
 const PASSWORD_RULES = {
-  min: (n) => n >= 8,
-  max: (n) => n <= 72,
+  min: (n: number) => n >= 8,
+  max: (n: number) => n <= 72,
 };
 const utf8 = new TextEncoder();
 
-function setUsernameHint(open) {
-  $("#username-info").setAttribute("aria-expanded", open ? "true" : "false");
+function setUsernameHint(open: boolean) {
+  $button("#username-info").setAttribute("aria-expanded", open ? "true" : "false");
   $("#username-hint").hidden = !open;
 }
-$("#username-info").addEventListener("click", () => {
-  setUsernameHint($("#username-hint").hidden);
+$button("#username-info").addEventListener("click", () => {
+  setUsernameHint(!!$("#username-hint").hidden);
 });
 
 // Marks each rule met / not met for the current password and returns whether
 // all are met. While the box is empty the rules stay neutral; an unmet rule
 // only turns red once it can no longer be fixed by typing more (max), or
 // when strict (on submit).
-function updatePasswordRules(strict) {
-  const pw = $("#login-password").value;
+function updatePasswordRules(strict: boolean) {
+  const pw = $input("#login-password").value;
   const n = utf8.encode(pw).length;
   let ok = true;
-  $("#password-rules").querySelectorAll("li[data-rule]").forEach((li) => {
-    const met = PASSWORD_RULES[li.dataset.rule](n);
+  $("#password-rules").querySelectorAll<HTMLElement>("li[data-rule]").forEach((li) => {
+    const met = PASSWORD_RULES[li.dataset.rule as keyof typeof PASSWORD_RULES](n);
     ok = ok && met;
     const bad = !met && (strict || (pw !== "" && li.dataset.rule === "max"));
     li.classList.toggle("met", pw !== "" && met);
@@ -831,18 +888,18 @@ function updatePasswordRules(strict) {
   });
   return ok;
 }
-$("#login-password").addEventListener("input", () => {
+$input("#login-password").addEventListener("input", () => {
   if (setupMode) updatePasswordRules(false);
 });
 
-function showLogin(setup) { registrationOpen = !!setup; showAuth(); }
+function showLogin(setup: boolean) { registrationOpen = setup; showAuth(); }
 
 // Switching between Log in and Create account (no full reload).
-$("#auth-switch-btn").addEventListener("click", (ev) => {
+$link("#auth-switch-btn").addEventListener("click", (ev) => {
   if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
   ev.preventDefault();
   ev.stopPropagation();
-  history.pushState(null, "", ev.currentTarget.getAttribute("href"));
+  history.pushState(null, "", (ev.currentTarget as HTMLAnchorElement).getAttribute("href"));
   showAuth();
 });
 
@@ -850,35 +907,35 @@ $("#auth-switch-btn").addEventListener("click", (ev) => {
 const origFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const res = await origFetch(input, init);
-  const url = typeof input === "string" ? input : input.url;
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (res.status === 401 && signedIn && url.startsWith("/api/") && !url.startsWith("/api/auth/")) {
-    res.clone().json().then((b) => showLogin(b && b.code === "setup_required"), () => showLogin(false));
+    res.clone().json().then((b: Partial<ApiError> | null) => showLogin(b?.code === "setup_required"), () => showLogin(false));
   }
   return res;
 };
 
-$("#login-form").addEventListener("submit", async (ev) => {
+$form("#login-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const form = ev.target;
+  const form = ev.target as HTMLFormElement;
   clearErrors(form);
   const err = $("#login-error");
   err.hidden = true;
   if (setupMode && !updatePasswordRules(true)) {
-    $("#login-password").classList.add("invalid");
-    $("#login-password").focus();
+    $input("#login-password").classList.add("invalid");
+    $input("#login-password").focus();
     return;
   }
-  const body = { username: $("#login-username").value.trim(), password: $("#login-password").value };
-  if (setupMode && $("#login-display").value.trim()) body.display_name = $("#login-display").value.trim();
-  const btn = $("#login-submit");
+  const body: { username: string; password: string; display_name?: string } = { username: $input("#login-username").value.trim(), password: $input("#login-password").value };
+  if (setupMode && $input("#login-display").value.trim()) body.display_name = $input("#login-display").value.trim();
+  const btn = $button("#login-submit");
   btn.disabled = true;
   try {
     const res = await origFetch(setupMode ? "/api/auth/register" : "/api/auth/login", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
-    const data = await res.json().catch(() => ({}));
+    const data: Reply<Pick<Me, "display_name" | "username">> = await res.json().catch(() => ({}));
     if (res.ok) {
-      $("#login-password").value = "";
+      $input("#login-password").value = "";
       if (setupMode) {
         // Creating an account does not log in (#165): go to Log in with the
         // new username filled in, and let the user sign in themselves.
@@ -886,9 +943,9 @@ $("#login-form").addEventListener("submit", async (ev) => {
         registrationOpen = false;
         history.replaceState(null, "", authURL("/login", nextParam()));
         showAuth("Account created. Log in with your new username and password.");
-        $("#login-username").value = data.username || body.username;
-        $("#login-display").value = "";
-        $("#login-password").focus();
+        $input("#login-username").value = data.username || body.username;
+        $input("#login-display").value = "";
+        $input("#login-password").focus();
         return;
       }
       showApp(data);
@@ -903,18 +960,18 @@ $("#login-form").addEventListener("submit", async (ev) => {
     }
     err.textContent = data.error === "validation failed" ? "Please fix the fields above." : (data.error || "Something went wrong.");
     err.hidden = false;
-    $("#login-password").value = "";
+    $input("#login-password").value = "";
     updatePasswordRules(false);
-    $("#login-password").focus();
+    $input("#login-password").focus();
   } catch (e) {
-    err.textContent = "Network error: " + e.message;
+    err.textContent = "Network error: " + errText(e);
     err.hidden = false;
   } finally {
     btn.disabled = false;
   }
 });
 
-$("#logout-btn").addEventListener("click", async () => {
+$button("#logout-btn").addEventListener("click", async () => {
   await origFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
   registrationOpen = false;
   history.pushState(null, "", "/login");
@@ -924,8 +981,8 @@ $("#logout-btn").addEventListener("click", async () => {
 async function boot() {
   try {
     const res = await origFetch("/api/auth/me");
-    if (res.ok) { showApp(await res.json()); return; }
-    const b = await res.json().catch(() => ({}));
+    if (res.ok) { showApp(await res.json() as Me); return; }
+    const b: Partial<ApiError> = await res.json().catch(() => ({}));
     showLogin(b.code === "setup_required");
   } catch (e) {
     showLogin(false);
@@ -937,10 +994,10 @@ async function boot() {
 // "±" button that flips the leading "-". It fires "input" so live previews
 // (e.g. the asset sale total) update as if typed.
 function addSignToggles() {
-  document.querySelectorAll("input[data-signed]").forEach((input) => {
+  document.querySelectorAll<HTMLInputElement>("input[data-signed]").forEach((input) => {
     const row = document.createElement("span");
     row.className = "signed-row";
-    input.parentNode.insertBefore(row, input);
+    input.before(row);
     row.appendChild(input);
     const b = button("±", "secondary sign-toggle", () => {
       const v = input.value.trim();

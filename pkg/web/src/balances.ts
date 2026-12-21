@@ -1,40 +1,57 @@
 // Balances: list page (/balances), a balance's transactions (/balances/<uid>,
 // issue #175) and add/edit page (/balances/new, /balances/<uid>/edit).
 // All user data is rendered with textContent / input .value (never innerHTML).
+import type {
+  Balance, BalanceDeleted, BalanceKind, BalanceList, BalanceTotals, BalanceTransactionsReport, BalanceType, Me,
+  ReportBalanceEntry, ReportBalanceRef, Reply, TransactionType, VersionedReply,
+} from "./api";
 import { Combobox } from "./combobox";
+import { $, $button, $form, $input, $link, $select, $table, errText } from "./dom";
 import { App } from "./router";
+import type { RouteParams, ShareInfo, StatusKind } from "./router";
 
-const { $, cell, button, link } = App;
-const form = $("#balance-form");
-const typeSel = $("#b-type");
+/** Body of POST /api/balances and PUT /api/balances/:uid. */
+interface BalancePayload {
+  name: string;
+  type: BalanceType;
+  currency: string;
+  description: string;
+  balance?: string;
+  debt?: string;
+  limit?: string;
+}
+
+const { cell, button, link } = App;
+const form = $form("#balance-form");
+const typeSel = $select("#b-type");
 const statusEl = $("#b-form-status");
 const listStatus = $("#b-list-status");
 const groupsEl = $("#b-groups");
 const totalsBody = $("#b-totals tbody");
 const LIST = "/balances";
 
-const TYPES = [
+const TYPES: { id: BalanceType; label: string; kind: BalanceKind }[] = [
   { id: "payment_account", label: "Payment accounts", kind: "asset" },
   { id: "credit_card", label: "Credit cards", kind: "liability" },
   { id: "other_asset", label: "Other assets", kind: "asset" },
   { id: "other_liability", label: "Other liabilities", kind: "liability" },
 ];
-const kindOf = (type) => (TYPES.find((t) => t.id === type) || {}).kind;
+const kindOf = (type: string | undefined) => TYPES.find((t) => t.id === type)?.kind;
 
-let editing = null; // balance being edited (edit page), or null
+let editing: Balance | null = null; // balance being edited (edit page), or null
 let gen = 0; // ignore responses for pages we already left
 
-const setStatus = (text, kind) => App.setStatus(statusEl, text, kind);
+const setStatus = (text: string, kind?: StatusKind) => App.setStatus(statusEl, text, kind);
 const conflictBox = $("#b-conflict");
-const amountText = (b) => (kindOf(b.type) === "asset" ? `balance ${b.balance}` : `debt ${b.debt}, limit ${b.limit}`) + ` ${b.currency}`;
+const amountText = (b: Partial<Balance>) => (kindOf(b.type) === "asset" ? `balance ${b.balance}` : `debt ${b.debt}, limit ${b.limit}`) + ` ${b.currency}`;
 
 // ---- Form page: /balances/new and /balances/<uid>/edit ----------------------
 
 // Show the amount fields for the selected type; hidden fields are not sent.
 function syncTypeFields() {
   const kind = kindOf(typeSel.value);
-  form.querySelectorAll(".asset-only").forEach((el) => (el.hidden = kind !== "asset"));
-  form.querySelectorAll(".liability-only").forEach((el) => (el.hidden = kind !== "liability"));
+  form.querySelectorAll<HTMLElement>(".asset-only").forEach((el) => (el.hidden = kind !== "asset"));
+  form.querySelectorAll<HTMLElement>(".liability-only").forEach((el) => (el.hidden = kind !== "liability"));
 }
 
 function resetForm() {
@@ -45,7 +62,7 @@ function resetForm() {
   $("#b-edit-hint").hidden = true;
   $("#b-currency-hint").hidden = true;
   $("#b-new-hint").hidden = false;
-  $("#b-delete-btn").hidden = true; // shown once an existing balance loads
+  $button("#b-delete-btn").hidden = true; // shown once an existing balance loads
   App.hideConflict(conflictBox);
   syncTypeFields();
   App.clearErrors(form);
@@ -58,40 +75,40 @@ function resetForm() {
 // picker empty: so it is for the first balance of a user who has not
 // chosen a base currency, since that balance's currency becomes it (issue
 // #277), rather than a default the user did not pick.
-async function defaultCurrency() {
+async function defaultCurrency(): Promise<{ cur: string; first?: boolean }> {
   try {
     const [meRes, listRes] = await Promise.all([fetch("/api/auth/me"), fetch("/api/balances?include_hidden=1")]);
     if (!meRes.ok || !listRes.ok) return { cur: "" };
-    const [me, list] = await Promise.all([meRes.json(), listRes.json()]);
+    const [me, list]: [Me, BalanceList] = await Promise.all([meRes.json(), listRes.json()]);
     const cur = (me.preferences && me.preferences.base_currency) || "";
     if (!list.count && !me.base_currency_chosen) return { cur: "", first: true };
     return { cur };
   } catch (_) { return { cur: "" }; }
 }
 
-async function enterForm(params) {
+async function enterForm(params: RouteParams) {
   const my = ++gen;
   editing = null;
   resetForm();
   form.hidden = false;
   if (!params.uid) {
     $("#b-form-title").textContent = "Add a balance";
-    $("#b-submit-btn").textContent = "Save balance";
-    await Promise.all([App.fillCurrencySelect($("#b-currency"), { mine: true }), defaultCurrency()]).then(([, { cur, first }]) => {
+    $button("#b-submit-btn").textContent = "Save balance";
+    await Promise.all([App.fillCurrencySelect($select("#b-currency"), { mine: true }), defaultCurrency()]).then(([, { cur, first }]) => {
       if (my !== gen) return;
       $("#b-currency-hint").hidden = !first;
-      if (cur && !$("#b-currency").value) App.setCurrency($("#b-currency"), cur);
+      if (cur && !$select("#b-currency").value) App.setCurrency($select("#b-currency"), cur);
     });
     if (my !== gen) return;
-    $("#b-name").focus();
+    $input("#b-name").focus();
     return;
   }
   $("#b-form-title").textContent = "Edit balance";
-  $("#b-submit-btn").textContent = "Save changes";
+  $button("#b-submit-btn").textContent = "Save changes";
   form.hidden = true; // until loaded
   try {
-    const [res] = await Promise.all([fetch(`/api/balances/${params.uid}`), App.fillCurrencySelect($("#b-currency"), { mine: true })]);
-    const b = await res.json().catch(() => ({}));
+    const [res] = await Promise.all([fetch(`/api/balances/${params.uid}`), App.fillCurrencySelect($select("#b-currency"), { mine: true })]);
+    const b: Reply<Balance> = await res.json().catch(() => ({}));
     if (my !== gen) return;
     if (!res.ok) {
       setStatus(res.status === 404 ? "This balance does not exist (it may have been deleted)." : b.error || `Could not load balance (${res.status})`, "bad");
@@ -99,63 +116,63 @@ async function enterForm(params) {
     }
     editing = b;
   } catch (err) {
-    if (my === gen) setStatus("Network error: " + err.message, "bad");
+    if (my === gen) setStatus("Network error: " + errText(err), "bad");
     return;
   }
   const b = editing;
   form.hidden = false;
   $("#b-form-title").textContent = `Edit balance “${b.name}”`;
-  $("#b-name").value = b.name;
+  $input("#b-name").value = b.name;
   typeSel.value = b.type;
   typeSel.disabled = true; // type is immutable once created
   $("#b-type-note").hidden = false;
-  App.setCurrency($("#b-currency"), b.currency);
-  $("#b-description").value = b.description || "";
-  $("#b-balance").value = b.balance ?? "";
-  $("#b-debt").value = b.debt ?? "";
-  $("#b-limit").value = b.limit ?? "";
+  App.setCurrency($select("#b-currency"), b.currency);
+  $input("#b-description").value = b.description || "";
+  $input("#b-balance").value = b.balance ?? "";
+  $input("#b-debt").value = b.debt ?? "";
+  $input("#b-limit").value = b.limit ?? "";
   $("#b-edit-hint").hidden = false;
   $("#b-new-hint").hidden = true;
-  $("#b-delete-btn").hidden = false; // Delete lives here, not on the list (issue #226)
+  $button("#b-delete-btn").hidden = false; // Delete lives here, not on the list (issue #226)
   syncTypeFields();
-  $("#b-name").focus();
+  $input("#b-name").focus();
 }
 
 function payload() {
-  const p = {
-    name: $("#b-name").value.trim(),
+  const p: BalancePayload = {
+    name: $input("#b-name").value.trim(),
     // The type is fixed after creation; an edit always sends the stored one.
-    type: editing ? editing.type : typeSel.value,
-    currency: $("#b-currency").value.toUpperCase(),
-    description: $("#b-description").value.trim(),
+    type: editing ? editing.type : typeSel.value as BalanceType,
+    currency: $select("#b-currency").value.toUpperCase(),
+    description: $input("#b-description").value.trim(),
   };
   if (kindOf(p.type) === "asset") {
-    p.balance = $("#b-balance").value.trim();
+    p.balance = $input("#b-balance").value.trim();
   } else {
-    p.debt = $("#b-debt").value.trim();
-    p.limit = $("#b-limit").value.trim();
+    p.debt = $input("#b-debt").value.trim();
+    p.limit = $input("#b-limit").value.trim();
   }
   return p;
 }
 
-async function submit(ev) {
+async function submit(ev: SubmitEvent) {
   ev.preventDefault();
   App.clearErrors(form);
   App.hideConflict(conflictBox);
   setStatus("");
-  const isEdit = !!editing;
-  const btn = $("#b-submit-btn");
+  const isEdit = editing !== null;
+  const btn = $button("#b-submit-btn");
   btn.disabled = true;
   try {
     // Edits send the version they were based on (If-Match); a change made
     // meanwhile (a transaction, another tab) is answered with 409.
-    const res = await fetch(isEdit ? `/api/balances/${editing.uid}` : "/api/balances", {
+    const res = await fetch(editing ? `/api/balances/${editing.uid}` : "/api/balances", {
       method: isEdit ? "PUT" : "POST",
-      headers: { "Content-Type": "application/json", ...(isEdit ? App.ifMatch(editing.version) : {}) },
+      headers: { "Content-Type": "application/json", ...(editing ? App.ifMatch(editing.version) : {}) },
       body: JSON.stringify(payload()),
     });
-    const body = await res.json().catch(() => ({}));
-    if (isEdit && res.status === 409 && body.code === "version_conflict") {
+    const body: VersionedReply<Balance> = await res.json().catch(() => ({}));
+    if (editing && res.status === 409 && body.code === "version_conflict") {
       const cur = body.current || {};
       const uid = editing.uid;
       App.showConflict(conflictBox,
@@ -176,7 +193,7 @@ async function submit(ev) {
     editing = null;
     App.returnToList(LIST, App.BALANCE_PAGE_RE);
   } catch (err) {
-    setStatus("Network error: " + err.message, "bad");
+    setStatus("Network error: " + errText(err), "bad");
   } finally {
     btn.disabled = false;
   }
@@ -186,16 +203,16 @@ function cancelForm() { App.returnToList(LIST, App.BALANCE_PAGE_RE); }
 
 // ---- Delete (edit page only, issue #226) ------------------------------------
 
-const deleteDialog = $("#b-delete-dialog");
+const deleteDialog = $<HTMLDialogElement>("#b-delete-dialog");
 
 // Asks how to remove b: resolves "hide", "delete" or "cancel".
-function askDelete(b) {
+function askDelete(b: Balance): Promise<string> {
   $("#b-delete-title").textContent = `Delete “${b.name}”?`;
   $("#b-delete-msg").textContent =
     "Deleting the balance also deletes its transactions and undoes their effect on your other balances. This cannot be undone.";
-  $("#b-delete-confirm").textContent = "Delete balance";
+  $button("#b-delete-confirm").textContent = "Delete balance";
   // Hiding is the alternative that keeps the transactions.
-  $("#b-delete-hide").hidden = b.hidden;
+  $button("#b-delete-hide").hidden = b.hidden;
   $("#b-delete-hide-note").hidden = b.hidden;
   return new Promise((resolve) => {
     deleteDialog.returnValue = "cancel";
@@ -209,7 +226,7 @@ function askDelete(b) {
 async function deleteFromForm() {
   const b = editing;
   if (!b) return;
-  const btn = $("#b-delete-btn");
+  const btn = $button("#b-delete-btn");
   btn.disabled = true;
   App.hideConflict(conflictBox);
   setStatus("");
@@ -219,7 +236,7 @@ async function deleteFromForm() {
     const hide = choice === "hide";
     const res = await fetch(hide ? `/api/balances/${b.uid}/hide` : `/api/balances/${b.uid}`,
       { method: hide ? "POST" : "DELETE", headers: App.ifMatch(b.version) });
-    const body = await res.json().catch(() => ({}));
+    const body: Reply<BalanceDeleted> = await res.json().catch(() => ({}));
     if (res.status === 409) {
       App.showConflict(conflictBox,
         `“${b.name}” was changed after you opened this page (for example by a transaction or in another tab), so it was not ${hide ? "hidden" : "deleted"}. ` +
@@ -243,7 +260,7 @@ async function deleteFromForm() {
     // Not back to the balance's own transactions page: it is gone.
     App.returnToList(LIST);
   } catch (err) {
-    setStatus("Network error: " + err.message, "bad");
+    setStatus("Network error: " + errText(err), "bad");
   } finally {
     btn.disabled = false;
   }
@@ -251,15 +268,15 @@ async function deleteFromForm() {
 
 // ---- List page: /balances ---------------------------------------------------
 
-const showHidden = $("#b-show-hidden");
+const showHidden = $input("#b-show-hidden");
 
 // A 409 on a list action: the balance changed after the list was loaded.
-function staleAlert(b, what) {
+function staleAlert(b: Balance, what: string) {
   alert(`“${b.name}” changed after this list was loaded (for example by a transaction), so it was not ${what}. The list has been refreshed; check it and try again if you still want to.`);
 }
 
 // Hide (or show again) a balance; its transactions are kept.
-async function setHidden(b, hidden) {
+async function setHidden(b: Balance, hidden: boolean) {
   const res = await fetch(`/api/balances/${b.uid}/${hidden ? "hide" : "unhide"}`, { method: "POST", headers: App.ifMatch(b.version) });
   if (res.status === 409) staleAlert(b, hidden ? "hidden" : "shown");
   else if (!res.ok && res.status !== 404) alert(`${hidden ? "Hide" : "Show"} failed (${res.status})`);
@@ -274,7 +291,7 @@ async function setHidden(b, hidden) {
 
 // An amount cell (issue #188): negatives in brackets, never red; a
 // liability's debt (debt = true) in the debt colour, owed amounts positive.
-function moneyCell(value, debt) {
+function moneyCell(value: string | null, debt?: boolean) {
   return cell(App.fmtBalance(value ?? ""), debt ? "num debt-text" : "num");
 }
 
@@ -282,7 +299,7 @@ function moneyCell(value, debt) {
 // "+ Add balance" link at the top adds any type), a description sits under
 // the name instead of in a column of its own, and a row's actions are one
 // menu right after its amounts (as on transaction lists, issue #276).
-function renderGroups(items, highlightUID) {
+function renderGroups(items: Balance[], highlightUID?: string | null) {
   groupsEl.replaceChildren();
   if (items.length) {
     const hint = document.createElement("p");
@@ -366,7 +383,7 @@ function renderGroups(items, highlightUID) {
       );
       tr.append(actions);
       // Column names for the narrow-screen card layout (style.css).
-      [...tr.children].forEach((td, i) => { if (head[i]) td.dataset.label = head[i]; });
+      [...tr.cells].forEach((td, i) => { if (head[i]) td.dataset.label = head[i]; });
       tbody.append(tr);
     }
     table.append(thead, tbody);
@@ -377,7 +394,7 @@ function renderGroups(items, highlightUID) {
   }
 }
 
-function renderTotals(totals) {
+function renderTotals(totals: BalanceTotals[]) {
   totalsBody.replaceChildren();
   if (!totals.length) {
     const tr = document.createElement("tr");
@@ -393,17 +410,17 @@ function renderTotals(totals) {
       moneyCell(t.credit_limit), moneyCell(t.available_credit));
     totalsBody.append(tr);
   }
-  App.labelCells($("#b-totals"));
+  App.labelCells($table("#b-totals"));
 }
 
-async function loadBalances(highlightUID) {
+async function loadBalances(highlightUID?: string | null) {
   const my = ++gen;
   listStatus.textContent = "Loading…";
   try {
     // Currencies (cached) first, so the list can show flags.
     const url = "/api/balances" + (showHidden.checked ? "?include_hidden=true" : "");
     const [res] = await Promise.all([fetch(url), App.loadCurrencies()]);
-    const body = await res.json();
+    const body: Reply<BalanceList> = await res.json();
     if (my !== gen) return;
     if (!res.ok) {
       listStatus.textContent = body.error || `Failed (${res.status})`;
@@ -420,7 +437,7 @@ async function loadBalances(highlightUID) {
         : "No balances to show. Add one with “+ Add balance” (hidden balances are listed with “Show hidden”).")
       : `${body.count} balance(s)` + (hiddenN ? `, ${hiddenN} hidden.` : ".");
   } catch (err) {
-    if (my === gen) listStatus.textContent = "Failed to load balances: " + err.message;
+    if (my === gen) listStatus.textContent = "Failed to load balances: " + errText(err);
   }
 }
 
@@ -433,16 +450,16 @@ async function loadBalances(highlightUID) {
 
 const bdBody = $("#bd-body");
 const bdStatus = $("#bd-status");
-const TYPE_NAME = { payment_account: "Payment account", credit_card: "Credit card", other_asset: "Other asset", other_liability: "Other liability" };
-const TX_TYPE_LABEL = {
+const TYPE_NAME: Record<BalanceType, string> = { payment_account: "Payment account", credit_card: "Credit card", other_asset: "Other asset", other_liability: "Other liability" };
+const TX_TYPE_LABEL: Record<TransactionType, string> = {
   expense: "Expense", income: "Income", transfer: "Transfer", asset_purchase: "Asset Purchase",
   return_on_investment: "Return on Investment", asset_sale: "Asset Sale", repay_debt: "Repay Debt",
   balance_adjustment: "Balance Adjustment", beginning_balance: "Beginning Balance",
 };
-const pad2 = (n) => String(n).padStart(2, "0");
+const pad2 = (n: number) => String(n).padStart(2, "0");
 // A local date ("YYYY-MM-DD") at h:m:s as RFC 3339 with the device's offset
 // for that date, so the range covers whole days in the viewer's time zone.
-function localRFC3339(ymd, h, m, sec) {
+function localRFC3339(ymd: string, h: number, m: number, sec: number) {
   const [y, mo, d] = ymd.split("-").map(Number);
   const t = new Date(y, mo - 1, d, h, m, sec);
   const off = -t.getTimezoneOffset();
@@ -451,37 +468,37 @@ function localRFC3339(ymd, h, m, sec) {
     `${sign}${pad2(Math.floor(Math.abs(off) / 60))}:${pad2(Math.abs(off) % 60)}`;
 }
 const negText = App.fmtBalance;
-function rangeText(from, to) {
+function rangeText(from: string, to: string) {
   // "06 Oct 2026": the date part of the app's DD MMM YYYY HH:mm format.
-  const day = (v) => { const [y, m, d] = v.split("-").map(Number); return App.fmtDate(new Date(y, m - 1, d)); };
+  const day = (v: string) => { const [y, m, d] = v.split("-").map(Number); return App.fmtDate(new Date(y, m - 1, d)); };
   if (from && to) return `${day(from)} – ${day(to)}`;
   if (from) return `from ${day(from)}`;
   if (to) return `until ${day(to)}`;
   return "all time";
 }
 
-let detailUID = null;
+let detailUID = "";
 
-async function enterDetail(params, query) {
-  detailUID = params.uid;
+async function enterDetail(params: RouteParams, query: URLSearchParams) {
+  detailUID = params.uid ?? "";
   // URL range, else the range last applied on a transaction list (24 h),
   // else the current month (issue #183).
   const range = App.dateFilter(query);
-  $("#bd-from").value = range.from;
-  $("#bd-to").value = range.to;
+  $input("#bd-from").value = range.from;
+  $input("#bd-to").value = range.to;
   $("#bd-title").textContent = "Balance";
   $("#bd-meta").textContent = "";
-  $("#bd-edit").hidden = true;
-  $("#bd-add-tx").hidden = true;
+  $link("#bd-edit").hidden = true;
+  $link("#bd-add-tx").hidden = true;
   // Back from editing one of its transactions (or the balance itself).
   const highlight = App.takeFlash(["transactions", "balances"], "balance-detail");
   return loadDetail(highlight);
 }
 
-async function loadDetail(highlightUID) {
+async function loadDetail(highlightUID?: string | null) {
   const my = ++gen;
   const uid = detailUID;
-  const from = $("#bd-from").value, to = $("#bd-to").value;
+  const from = $input("#bd-from").value, to = $input("#bd-to").value;
   bdBody.replaceChildren();
   if (from && to && from > to) {
     bdStatus.textContent = "“To” must not be earlier than “From”.";
@@ -491,12 +508,12 @@ async function loadDetail(highlightUID) {
   const q = new URLSearchParams({ balance_uid: uid });
   if (from) q.set("from", localRFC3339(from, 0, 0, 0));
   if (to) q.set("to", localRFC3339(to, 23, 59, 59));
-  let res, body;
+  let res: Response, body: Reply<BalanceTransactionsReport>;
   try {
     [res] = await Promise.all([fetch("/api/reports/balance-transactions?" + q), App.loadCurrencies()]);
     body = await res.json().catch(() => ({}));
   } catch (err) {
-    if (my === gen) bdStatus.textContent = "Network error: " + err.message;
+    if (my === gen) bdStatus.textContent = "Network error: " + errText(err);
     return;
   }
   if (my !== gen) return;
@@ -508,7 +525,7 @@ async function loadDetail(highlightUID) {
   renderDetail(body, from, to, highlightUID);
 }
 
-function renderDetail(body, from, to, highlightUID) {
+function renderDetail(body: BalanceTransactionsReport, from: string, to: string, highlightUID?: string | null) {
   const b = body.balance;
   const liability = b.kind === "liability";
   const what = liability ? "Debt" : "Balance";
@@ -516,20 +533,20 @@ function renderDetail(body, from, to, highlightUID) {
   $("#bd-title").textContent = b.name;
   $("#bd-meta").textContent = `${TYPE_NAME[b.type] || b.type}${b.hidden ? " (hidden)" : ""} · ${App.currencyText(b.currency)} · ` +
     `${what} now ${negText(b.amount)}`;
-  const edit = $("#bd-edit");
+  const edit = $link("#bd-edit");
   edit.href = `/balances/${encodeURIComponent(b.uid)}/edit`;
   edit.hidden = false;
   // Add a transaction with this balance preselected (issue #235).
-  const add = $("#bd-add-tx");
+  const add = $link("#bd-add-tx");
   add.href = `/transactions/new?balance=${encodeURIComponent(b.uid)}`;
   add.hidden = false;
   // Share this page (issue #247), with the date range in the link.
-  $("#bd-share").hidden = false;
-  $("#bd-share").onclick = (ev) => App.share(ev.currentTarget, balanceShareInfo(b, b.amount, location.href, rangeText(from, to)));
+  $button("#bd-share").hidden = false;
+  $button("#bd-share").onclick = (ev) => App.share(ev.currentTarget as HTMLElement, balanceShareInfo(b, b.amount, location.href, rangeText(from, to)));
 
   const summary = document.createElement("dl");
   summary.className = "report-summary";
-  const item = (label, value, cls) => {
+  const item = (label: string, value: string, cls?: string) => {
     const d = document.createElement("div");
     const dt = document.createElement("dt");
     dt.className = "muted";
@@ -575,13 +592,13 @@ function renderDetail(body, from, to, highlightUID) {
     tr.append(cell(App.fmtDateTime(e.spent_at), "time"), cell(TX_TYPE_LABEL[e.type] || e.type, "type"));
     const det = document.createElement("td");
     det.className = "details";
-    const span = (text, cls) => {
+    const span = (text: string, cls?: string) => {
       const el = document.createElement("span");
       if (cls) el.className = cls;
       el.textContent = text;
       det.append(el);
     };
-    const parts = [];
+    const parts: string[] = [];
     if (e.category_name || e.category_uid) parts.push(e.category_name || "(unknown category)");
     if (e.counterparty) parts.push((e.money_in ? "from " : "to ") + e.counterparty);
     if (parts.length) span(parts.join(" · "));
@@ -612,7 +629,7 @@ function renderDetail(body, from, to, highlightUID) {
 
 // What the Share buttons (issue #247) hand over for a balance (url: its
 // transactions page, by default without a date range).
-function balanceShareInfo(b, amount, url, period) {
+function balanceShareInfo(b: Balance | ReportBalanceRef, amount: string | null, url?: string, period?: string): ShareInfo {
   const liability = b.kind === "liability";
   const parts = [TYPE_NAME[b.type] || b.type, b.currency, `${liability ? "debt" : "balance"} ${negText(amount)}`];
   if (period) parts.push(`period: ${period}`);
@@ -626,7 +643,7 @@ function balanceShareInfo(b, amount, url, period) {
 }
 
 // A transaction on a balance's page, for its Share button.
-function entryShareInfo(e, b) {
+function entryShareInfo(e: ReportBalanceEntry, b: ReportBalanceRef): ShareInfo {
   const parts = [`${e.amount} ${e.currency}`, App.fmtDateTime(e.spent_at), `on “${b.name}”`];
   if (e.counterparty) parts.push((e.money_in ? "from " : "to ") + e.counterparty);
   if (e.category_name) parts.push(e.category_name);
@@ -641,10 +658,10 @@ function entryShareInfo(e, b) {
 }
 
 function applyDetailFilter() {
-  App.rememberDateFilter($("#bd-from").value, $("#bd-to").value);
+  App.rememberDateFilter($input("#bd-from").value, $input("#bd-to").value);
   const q = new URLSearchParams();
-  if ($("#bd-from").value) q.set("from", $("#bd-from").value);
-  if ($("#bd-to").value) q.set("to", $("#bd-to").value);
+  if ($input("#bd-from").value) q.set("from", $input("#bd-from").value);
+  if ($input("#bd-to").value) q.set("to", $input("#bd-to").value);
   App.replaceQuery(q.toString());
   $("#flash-balance-detail").hidden = true;
   loadDetail();
@@ -653,10 +670,10 @@ function applyDetailFilter() {
 // ---- Init ----------------------------------------------------------------
 
 typeSel.addEventListener("change", syncTypeFields);
-Combobox.enhance($("#b-currency")); // issue #25: searchable currency
+Combobox.enhance($select("#b-currency")); // issue #25: searchable currency
 form.addEventListener("submit", submit);
-$("#b-cancel-btn").addEventListener("click", cancelForm);
-$("#b-delete-btn").addEventListener("click", deleteFromForm);
+$button("#b-cancel-btn").addEventListener("click", cancelForm);
+$button("#b-delete-btn").addEventListener("click", deleteFromForm);
 syncTypeFields();
 
 // "Show hidden" lives in the URL (?hidden=1) so it survives edits and reloads.
@@ -672,10 +689,10 @@ App.route("/balances", {
     return loadBalances(App.takeFlash("balances"));
   },
 });
-$("#bd-filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); applyDetailFilter(); });
-$("#bd-clear").addEventListener("click", () => {
-  $("#bd-from").value = "";
-  $("#bd-to").value = "";
+$form("#bd-filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); applyDetailFilter(); });
+$button("#bd-clear").addEventListener("click", () => {
+  $input("#bd-from").value = "";
+  $input("#bd-to").value = "";
   applyDetailFilter();
 });
 // Registered after /balances/new so "new" is never taken for a uid.

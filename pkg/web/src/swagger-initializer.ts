@@ -1,5 +1,18 @@
 // Swagger UI configuration for expense-service (ours, not part of the
 // vendored swagger-ui-dist files). Loads the spec embedded in the binary.
+interface SwaggerUIBundle {
+  (config: Record<string, unknown>): unknown;
+  presets: { apis: unknown };
+}
+
+declare global {
+  // Defined by swagger-ui-bundle.js, which the page loads first.
+  const SwaggerUIBundle: SwaggerUIBundle;
+  interface Window {
+    ui: unknown;
+  }
+}
+
 window.addEventListener("load", function () {
   window.ui = SwaggerUIBundle({
     url: "/api/openapi.yaml",
@@ -18,3 +31,5 @@ window.addEventListener("load", function () {
     tryItOutEnabled: false,
   });
 });
+
+export {};

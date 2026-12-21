@@ -7,12 +7,65 @@
 // To add a report: add it to REPORTS (id = the API's report id, the URL is
 // /reports/<id>), add its #report-<id> block to index.html and its id to
 // report.Catalog in pkg/report.
+import type {
+  ApiError, AssetsLiabilitiesReport, Balance, BalanceList, BalanceMovementReport, BalanceTransactionsReport, BalanceType, BudgetsReport,
+  ExchangeRate, IncomeExpenseReport, Reply, ReportBalanceRef, ReportConversion, ReportCurrencyFlow, ReportCurrencyPosition,
+  ReportMovementPoint, TransactionType,
+} from "./api";
+import { $, $button, $form, $input, $select, errText } from "./dom";
 import { Multiselect } from "./multiselect";
 import { App } from "./router";
+import type { DateRange } from "./router";
 
-const { $, fmtAmount } = App;
+declare global {
+  interface HTMLSelectElement {
+    /** Set by fillBalanceSelect: the balances offered, and how many asked-for ones are not. */
+    _balances?: Balance[];
+    _dropped?: number;
+  }
+}
 
-const REPORTS = [
+interface Report {
+  id: string;
+  title: string;
+  enter: (query: URLSearchParams) => Promise<void>;
+}
+
+/** One bar: amount is a decimal string, cls a .bar-* class. */
+interface BarRow {
+  label: string;
+  sub?: string;
+  amount: string;
+  cls?: string;
+  note?: string;
+}
+
+type Interval = BalanceMovementReport["interval"];
+type Period = Pick<ReportMovementPoint, "date" | "end_date">;
+
+/** One line of a chart; points match the chart's periods (null = a gap). */
+interface ChartSeries {
+  name: string;
+  currency: string;
+  liability: boolean;
+  cls: string;
+  area?: boolean;
+  points: (ReportMovementPoint | null)[];
+}
+
+interface ChartSpec {
+  interval: Interval;
+  periods: Period[];
+  series: ChartSeries[];
+  label: string;
+}
+
+/** A fetched report, or why it could not be loaded. */
+type Loaded<T> = { body: T; error?: undefined } | { body?: undefined; error: string };
+
+const { fmtAmount } = App;
+
+const REPORTS: Report[] = [
   { id: "income-expense", title: "Income & expenses", enter: enterIncomeExpense },
   { id: "assets-liabilities", title: "Assets & liabilities", enter: enterAssetsLiabilities },
   { id: "balance-transactions", title: "Balance transactions", enter: enterBalanceTransactions },
@@ -20,16 +73,16 @@ const REPORTS = [
   { id: "budgets", title: "Budgets", enter: enterBudgets },
 ];
 
-const TX_TYPE_LABEL = {
+const TX_TYPE_LABEL: Partial<Record<TransactionType, string>> = {
   expense: "Expense", income: "Income", transfer: "Transfer", asset_purchase: "Asset purchase",
   return_on_investment: "Return on investment", repay_debt: "Repay debt", balance_adjustment: "Balance adjustment", beginning_balance: "Beginning balance",
 };
-const TYPE_GROUP = {
+const TYPE_GROUP: Record<BalanceType, string> = {
   payment_account: "Payment accounts", credit_card: "Credit cards",
   other_asset: "Other assets", other_liability: "Other liabilities",
 };
 
-const TYPE_LABEL = {
+const TYPE_LABEL: Record<BalanceType, string> = {
   payment_account: "Payment account", credit_card: "Credit card",
   other_asset: "Other asset", other_liability: "Other liability",
 };
@@ -40,28 +93,32 @@ let gen = 0; // ignores responses of a report page we already left
 
 // ---- Small helpers ---------------------------------------------------------
 
-function el(tag, cls, text) {
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
 }
 
-const pad = (n) => String(n).padStart(2, "0");
-const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const isYMD = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
+const pad = (n: number) => String(n).padStart(2, "0");
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+// A YYYY-MM-DD query parameter, or "" when missing or malformed.
+function dateParam(query: URLSearchParams, name: string) {
+  const v = query.get(name) || "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "";
+}
 
 // Amounts are exact decimal strings from the API; Number() is used only to
 // size the bars.
-const num = (s) => Math.abs(Number(s)) || 0;
-const isNeg = (s) => String(s).startsWith("-");
-const isZero = (s) => !/[1-9]/.test(String(s));
-const signed = (s) => (isNeg(s) ? "−" + fmtAmount(String(s).slice(1)) : isZero(s) ? fmtAmount(s) : "+" + fmtAmount(s));
+const num = (s: string) => Math.abs(Number(s)) || 0;
+const isNeg = (s: string) => String(s).startsWith("-");
+const isZero = (s: string) => !/[1-9]/.test(String(s));
+const signed = (s: string) => (isNeg(s) ? "−" + fmtAmount(String(s).slice(1)) : isZero(s) ? fmtAmount(s) : "+" + fmtAmount(s));
 
 // A horizontal bar chart. rows: [{label, sub, amount, cls, note}]; bars are
 // sized against the largest |amount| (or opts.max). A negative amount
 // (overdrawn account, card in credit) is drawn hatched.
-function barChart(rows, opts = {}) {
+function barChart(rows: BarRow[], opts: { label?: string; max?: number } = {}) {
   const chart = el("div", "bar-chart");
   if (opts.label) chart.setAttribute("aria-label", opts.label);
   chart.setAttribute("role", "list");
@@ -87,24 +144,25 @@ function barChart(rows, opts = {}) {
   return chart;
 }
 
-function currencySection(code) {
+function currencySection(code: string) {
   const sec = el("section", "report-currency");
   sec.append(el("h3", "report-cur", App.currencyText(code)));
   return sec;
 }
 
 // Where rates came from, for the notes under converted amounts.
-const RATE_SOURCES = { frankfurter: "European Central Bank via Frankfurter", currency_api: "currency-api" };
+const RATE_SOURCES: Partial<Record<string, string>> = { frankfurter: "European Central Bank via Frankfurter", currency_api: "currency-api" };
 
 // "1 USD = 33.615 THB (2026-10-06)" per pair; a pair converted at several
 // daily rates is summarized as its range ("1 USD = 33.1–34.0 THB, 12
 // daily rates from 2026-10-01 to 2026-10-31"). Then the sources.
-function ratesText(rates) {
-  const pairs = new Map();
+function ratesText(rates: ExchangeRate[]) {
+  const pairs = new Map<string, ExchangeRate[]>();
   for (const r of rates) {
     const k = `${r.from} ${r.to}`;
-    if (!pairs.has(k)) pairs.set(k, []);
-    pairs.get(k).push(r);
+    const list = pairs.get(k);
+    if (list) list.push(r);
+    else pairs.set(k, [r]);
   }
   const parts = [];
   for (const list of pairs.values()) {
@@ -126,7 +184,10 @@ function ratesText(rates) {
 // currency converted into body.conversion.currency. Shown only when the
 // report has more than one currency, or one other than the target. When a
 // rate is missing, a note says so instead.
-function combinedSection(body, rateWhen) {
+function combinedSection<T>(
+  body: { combined: T | null; conversion: ReportConversion | null; currencies: { currency: string }[] },
+  rateWhen: string,
+): { sec: HTMLElement; data: T; note: HTMLElement } | { sec: HTMLElement; data: null } | null {
   const conv = body.conversion, list = body.currencies || [];
   if (!conv) return null;
   if (list.length === 1 && list[0].currency === conv.currency) return null;
@@ -144,19 +205,19 @@ function combinedSection(body, rateWhen) {
   return { sec, data: body.combined, note };
 }
 
-function netLine(label, amount) {
+function netLine(label: string, amount: string) {
   const p = el("p", "report-net");
   p.append(el("span", "muted", label + " "));
   p.append(el("strong", isNeg(amount) ? "neg-text" : isZero(amount) ? "" : "pos-text", signed(amount)));
   return p;
 }
 
-async function fetchReport(url, myGen) {
+async function fetchReport<T>(url: string, myGen: number): Promise<T | null> {
   statusEl.textContent = "Loading…";
   bodyEl.replaceChildren();
   try {
     const res = await fetch(url);
-    const body = await res.json().catch(() => ({}));
+    const body: Reply<T> = await res.json().catch(() => ({}));
     if (myGen !== gen) return null;
     if (!res.ok) {
       statusEl.textContent = (body.fields && Object.values(body.fields).join("; ")) || body.error || `Error ${res.status}`;
@@ -165,7 +226,7 @@ async function fetchReport(url, myGen) {
     statusEl.textContent = "";
     return body;
   } catch (err) {
-    if (myGen === gen) statusEl.textContent = "Network error: " + err.message;
+    if (myGen === gen) statusEl.textContent = "Network error: " + errText(err);
     return null;
   }
 }
@@ -174,7 +235,7 @@ async function fetchReport(url, myGen) {
 
 // The range lives in the URL (?from=YYYY-MM-DD&to=YYYY-MM-DD, or ?all=1),
 // so it survives reloads and can be bookmarked. No query = this month.
-function presetRange(name) {
+function presetRange(name: string | undefined): DateRange {
   const now = new Date();
   const y = now.getFullYear(), m = now.getMonth();
   switch (name) {
@@ -185,7 +246,7 @@ function presetRange(name) {
   }
 }
 
-function setRangeQuery(from, to, extra) {
+function setRangeQuery(from: string, to: string, extra?: Record<string, string>) {
   const q = new URLSearchParams(extra || {});
   if (from) q.set("from", from);
   if (to) q.set("to", to);
@@ -193,19 +254,19 @@ function setRangeQuery(from, to, extra) {
   App.replaceQuery(q.toString());
 }
 
-async function enterIncomeExpense(query) {
-  let from = isYMD(query.get("from")) ? query.get("from") : "";
-  let to = isYMD(query.get("to")) ? query.get("to") : "";
+async function enterIncomeExpense(query: URLSearchParams) {
+  let from = dateParam(query, "from");
+  let to = dateParam(query, "to");
   if (!from && !to && query.get("all") !== "1") {
     ({ from, to } = presetRange("this-month"));
     setRangeQuery(from, to);
   }
-  $("#r-from").value = from;
-  $("#r-to").value = to;
+  $input("#r-from").value = from;
+  $input("#r-to").value = to;
   await loadIncomeExpense();
 }
 
-function rangeText(from, to) {
+function rangeText(from: string, to: string) {
   if (from && to) return from === to ? from : `${from} to ${to}`;
   if (from) return `since ${from}`;
   if (to) return `until ${to}`;
@@ -214,11 +275,11 @@ function rangeText(from, to) {
 
 async function loadIncomeExpense() {
   const myGen = ++gen;
-  const from = $("#r-from").value, to = $("#r-to").value;
+  const from = $input("#r-from").value, to = $input("#r-to").value;
   const params = new URLSearchParams();
   App.setDateRange(params, from, to); // whole days in this device's time zone
   await App.loadCurrencies(); // currency flags
-  const body = await fetchReport("/api/reports/income-expense" + (params.toString() ? "?" + params : ""), myGen);
+  const body = await fetchReport<IncomeExpenseReport>("/api/reports/income-expense" + (params.toString() ? "?" + params : ""), myGen);
   if (!body) return;
   const list = body.currencies || [];
   if (!list.length) {
@@ -243,8 +304,8 @@ async function loadIncomeExpense() {
 }
 
 // fillFlow draws one currency's income & expenses (or the combined one) into sec.
-function fillFlow(sec, c) {
-  const count = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
+function fillFlow(sec: HTMLElement, c: ReportCurrencyFlow) {
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
   sec.append(barChart([
     { label: "Income", amount: c.income, cls: "bar-income", note: count(c.income_count, "transaction") },
     { label: "Expenses", amount: c.expense, cls: "bar-expense", note: count(c.expense_count, "transaction") },
@@ -255,7 +316,7 @@ function fillFlow(sec, c) {
   for (const [title, items, total, cls] of [
     ["Expenses by category", c.expense_by_category, c.expense, "bar-expense"],
     ["Income by category", c.income_by_category, c.income, "bar-income"],
-  ]) {
+  ] as const) {
     const col = el("div", "report-col");
     col.append(el("h4", "", title));
     if (!items || !items.length) {
@@ -274,9 +335,9 @@ function fillFlow(sec, c) {
   sec.append(cols);
 }
 
-$("#r-filter-form").addEventListener("submit", (ev) => {
+$form("#r-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  const from = $("#r-from").value, to = $("#r-to").value;
+  const from = $input("#r-from").value, to = $input("#r-to").value;
   if (from && to && from > to) {
     statusEl.textContent = "“To” must not be earlier than “From”.";
     return;
@@ -285,11 +346,11 @@ $("#r-filter-form").addEventListener("submit", (ev) => {
   loadIncomeExpense();
 });
 
-document.querySelectorAll("#r-filter-form [data-preset]").forEach((b) => {
+document.querySelectorAll<HTMLElement>("#r-filter-form [data-preset]").forEach((b) => {
   b.addEventListener("click", () => {
     const { from, to } = presetRange(b.dataset.preset);
-    $("#r-from").value = from;
-    $("#r-to").value = to;
+    $input("#r-from").value = from;
+    $input("#r-to").value = to;
     setRangeQuery(from, to);
     loadIncomeExpense();
   });
@@ -300,7 +361,7 @@ document.querySelectorAll("#r-filter-form [data-preset]").forEach((b) => {
 async function enterAssetsLiabilities() {
   const myGen = ++gen;
   await App.loadCurrencies();
-  const body = await fetchReport("/api/reports/assets-liabilities", myGen);
+  const body = await fetchReport<AssetsLiabilitiesReport>("/api/reports/assets-liabilities", myGen);
   if (!body) return;
   const list = body.currencies || [];
   if (!list.length) {
@@ -323,7 +384,7 @@ async function enterAssetsLiabilities() {
 }
 
 // fillPosition draws one currency's assets & liabilities (or the combined one) into sec.
-function fillPosition(sec, c) {
+function fillPosition(sec: HTMLElement, c: ReportCurrencyPosition) {
   sec.append(barChart([
     { label: "Assets", amount: c.assets, cls: "bar-asset" },
     { label: "Liabilities", amount: c.liabilities, cls: "bar-liability" },
@@ -336,7 +397,7 @@ function fillPosition(sec, c) {
     amount: a.amount,
     cls: a.kind === "liability" ? "bar-liability" : "bar-asset",
     note: [
-      a.original_currency ? `${fmtNeg(a.original_amount)} ${a.original_currency}` : "",
+      a.original_currency && a.original_amount ? `${fmtNeg(a.original_amount)} ${a.original_currency}` : "",
       a.kind === "liability" ? (isNeg(a.amount) ? "in credit" : "debt") : (isNeg(a.amount) ? "overdrawn" : ""),
     ].filter(Boolean).join(" · "),
   })), { label: `Balances by account in ${c.currency}` }));
@@ -351,18 +412,18 @@ function fillPosition(sec, c) {
 // Export PDF prints the statements (the print stylesheet keeps only the
 // report, each statement on its own page) so the browser saves them as PDF.
 
-const rbSel = $("#rb-balance");
-const rbExport = $("#rb-export");
-let rbReports = null; // last loaded reports [{body}], for the PDF file name
-let rbRange = null; // {from, to} of rbReports
+const rbSel = $select("#rb-balance");
+const rbExport = $button("#rb-export");
+let rbReports: BalanceTransactionsReport[] | null = null; // last loaded reports, for the PDF file name
+let rbRange: DateRange = { from: "", to: "" }; // of rbReports
 
 Multiselect.enhance(rbSel, { noun: "balance", nouns: "balances" });
 
-async function fillBalanceSelect(sel, keep) {
-  let list = [];
+async function fillBalanceSelect(sel: HTMLSelectElement, keep: string[]) {
+  let list: Balance[] = [];
   try {
     const res = await fetch("/api/balances"); // hidden balances are not offered
-    const body = await res.json();
+    const body: BalanceList = await res.json();
     if (res.ok) list = (body.balances || []).filter((b) => !b.hidden);
   } catch (_) { /* empty list */ }
   sel._balances = list;
@@ -385,25 +446,21 @@ async function fillBalanceSelect(sel, keep) {
     }
     sel.append(g);
   }
-  if (sel.multiple) {
-    // keep: the uids to select; none left (or none given) = the first balance.
-    // sel._dropped: how many asked-for uids are not offered (hidden or gone).
-    const want = new Set(keep);
-    for (const o of sel.options) o.selected = want.has(o.value);
-    sel._dropped = want.size - sel.selectedOptions.length;
-    if (!sel.selectedOptions.length) sel.options[0].selected = true;
-    if (sel._msel) sel._msel.sync();
-    return;
-  }
-  sel.value = list.some((b) => b.uid === keep) ? keep : list[0].uid;
+  // keep: the uids to select; none left (or none given) = the first balance.
+  // sel._dropped: how many asked-for uids are not offered (hidden or gone).
+  const want = new Set(keep);
+  for (const o of sel.options) o.selected = want.has(o.value);
+  sel._dropped = want.size - sel.selectedOptions.length;
+  if (!sel.selectedOptions.length) sel.options[0].selected = true;
+  if (sel._msel) sel._msel.sync();
 }
 
-async function enterBalanceTransactions(query) {
-  let from = isYMD(query.get("from")) ? query.get("from") : "";
-  let to = isYMD(query.get("to")) ? query.get("to") : "";
+async function enterBalanceTransactions(query: URLSearchParams) {
+  let from = dateParam(query, "from");
+  let to = dateParam(query, "to");
   if (!from && !to && query.get("all") !== "1") ({ from, to } = presetRange("this-month"));
-  $("#rb-from").value = from;
-  $("#rb-to").value = to;
+  $input("#rb-from").value = from;
+  $input("#rb-to").value = to;
   const keep = (query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean);
   await fillBalanceSelect(rbSel, keep);
   rbQuery();
@@ -413,7 +470,7 @@ async function enterBalanceTransactions(query) {
 
 // A link may name balances that are hidden (or deleted) since: say they
 // were left out instead of silently showing others.
-function noteDropped(sel) {
+function noteDropped(sel: HTMLSelectElement) {
   const n = sel._dropped || 0;
   sel._dropped = 0;
   if (!n || !bodyEl.childElementCount) return;
@@ -425,10 +482,10 @@ const rbUIDs = () => [...rbSel.selectedOptions].map((o) => o.value).filter(Boole
 
 function rbQuery() {
   const uids = rbUIDs();
-  setRangeQuery($("#rb-from").value, $("#rb-to").value, uids.length ? { balance: uids.join(",") } : null);
+  setRangeQuery($input("#rb-from").value, $input("#rb-to").value, uids.length ? { balance: uids.join(",") } : undefined);
 }
 
-function statementURL(uid, from, to) {
+function statementURL(uid: string, from: string, to: string) {
   const params = new URLSearchParams({ balance_uid: uid });
   App.setDateRange(params, from, to); // whole days in this device's time zone
   return "/api/reports/balance-transactions?" + params;
@@ -444,10 +501,10 @@ async function loadBalanceTransactions() {
     statusEl.textContent = (rbSel._balances || []).length ? "Choose at least one balance." : "Add a balance first.";
     return;
   }
-  const from = $("#rb-from").value, to = $("#rb-to").value;
+  const from = $input("#rb-from").value, to = $input("#rb-to").value;
   await App.loadCurrencies();
   if (uids.length === 1) {
-    const body = await fetchReport(statementURL(uids[0], from, to), myGen);
+    const body = await fetchReport<BalanceTransactionsReport>(statementURL(uids[0], from, to), myGen);
     if (!body) return;
     rbReports = [body];
     rbRange = { from, to };
@@ -459,7 +516,7 @@ async function loadBalanceTransactions() {
 
   statusEl.textContent = "Loading…";
   bodyEl.replaceChildren();
-  const results = await mapLimit(uids, FETCH_AT_ONCE, (uid) => getReport(statementURL(uid, from, to)));
+  const results = await mapLimit(uids, FETCH_AT_ONCE, (uid) => getReport<BalanceTransactionsReport>(statementURL(uid, from, to)));
   if (myGen !== gen) return;
   const bad = results.findIndex((r) => r.error);
   if (bad >= 0) {
@@ -468,7 +525,7 @@ async function loadBalanceTransactions() {
     return;
   }
   statusEl.textContent = "";
-  const bodies = results.map((r) => r.body);
+  const bodies = results.flatMap((r) => (r.body ? [r.body] : []));
   rbReports = bodies;
   rbRange = { from, to };
   rbExport.disabled = false;
@@ -508,7 +565,7 @@ async function loadBalanceTransactions() {
 }
 
 // One balance's statement: heading, summary and table of transactions.
-function statement(body, from, to) {
+function statement(body: BalanceTransactionsReport, from: string, to: string) {
   const sec = el("section", "report-statement");
   const b = body.balance;
   const liability = b.kind === "liability";
@@ -520,7 +577,7 @@ function statement(body, from, to) {
   sec.append(head);
 
   const summary = el("dl", "report-summary");
-  const item = (label, value, cls) => {
+  const item = (label: string, value: string, cls?: string) => {
     const d = el("div", "");
     d.append(el("dt", "muted", label), el("dd", cls || "", value));
     summary.append(d);
@@ -551,7 +608,7 @@ function statement(body, from, to) {
     tr.append(el("td", "time", shownDate(e.spent_at)));
     tr.append(el("td", "type", TX_TYPE_LABEL[e.type] || e.type));
     const det = el("td", "details");
-    const parts = [];
+    const parts: string[] = [];
     if (e.category_name || e.category_uid) parts.push(e.category_name || "(unknown category)");
     if (e.counterparty) parts.push((e.money_in ? "from " : "to ") + e.counterparty);
     if (parts.length) det.append(el("span", "", parts.join(" · ")));
@@ -576,14 +633,14 @@ function statement(body, from, to) {
 }
 
 // "−1,234.50" for a negative decimal string, else fmtAmount.
-function fmtNeg(s) { return isNeg(s) ? "−" + fmtAmount(String(s).slice(1)) : fmtAmount(s); }
+function fmtNeg(s: string) { return isNeg(s) ? "−" + fmtAmount(String(s).slice(1)) : fmtAmount(s); }
 
 // "DD MMM YYYY HH:mm" (12-hour on a 12-hour device) in the device's time zone (the raw value if unparsable).
-const shownDate = (v) => App.fmtDateTime(v);
+const shownDate = (v: string | Date) => App.fmtDateTime(v);
 
-$("#rb-filter-form").addEventListener("submit", (ev) => {
+$form("#rb-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  const from = $("#rb-from").value, to = $("#rb-to").value;
+  const from = $input("#rb-from").value, to = $input("#rb-to").value;
   if (from && to && from > to) {
     statusEl.textContent = "“To” must not be earlier than “From”.";
     return;
@@ -593,11 +650,11 @@ $("#rb-filter-form").addEventListener("submit", (ev) => {
 });
 rbSel.addEventListener("change", () => { rbQuery(); loadBalanceTransactions(); });
 
-document.querySelectorAll("#rb-filter-form [data-preset]").forEach((btn) => {
+document.querySelectorAll<HTMLElement>("#rb-filter-form [data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const { from, to } = presetRange(btn.dataset.preset);
-    $("#rb-from").value = from;
-    $("#rb-to").value = to;
+    $input("#rb-from").value = from;
+    $input("#rb-to").value = to;
     rbQuery();
     loadBalanceTransactions();
   });
@@ -633,24 +690,26 @@ rbExport.addEventListener("click", () => {
 // and a table column per balance. Charts are SVG built with the DOM (so the
 // CSP needs no inline styles) with a crosshair and tooltip.
 
-const rmSel = $("#rm-balance");
-const rmInterval = $("#rm-interval");
+const rmSel = $select("#rm-balance");
+const rmInterval = $select("#rm-interval");
 const INTERVALS = ["auto", "day", "week", "month"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const SERIES_SLOTS = 8; // categorical colors .lc-s1 … .lc-s8 (style.css); past that, dashed lines
 const FETCH_AT_ONCE = 6;
-let rmCharts = []; // [{box, spec}] of the loaded report, redrawn on resize
-let rmObserver = null;
+// The loaded report's charts, redrawn on resize.
+let rmCharts: { box: HTMLElement; spec: ChartSpec; width: number }[] = [];
+let rmObserver: ResizeObserver | null = null;
 
 Multiselect.enhance(rmSel, { noun: "balance", nouns: "balances" });
 
-async function enterBalanceMovement(query) {
-  let from = isYMD(query.get("from")) ? query.get("from") : "";
-  let to = isYMD(query.get("to")) ? query.get("to") : "";
+async function enterBalanceMovement(query: URLSearchParams) {
+  let from = dateParam(query, "from");
+  let to = dateParam(query, "to");
   if (!from && !to && query.get("all") !== "1") ({ from, to } = presetRange("this-month"));
-  $("#rm-from").value = from;
-  $("#rm-to").value = to;
-  rmInterval.value = INTERVALS.includes(query.get("interval")) ? query.get("interval") : "auto";
+  $input("#rm-from").value = from;
+  $input("#rm-to").value = to;
+  const interval = query.get("interval") ?? "";
+  rmInterval.value = INTERVALS.includes(interval) ? interval : "auto";
   const keep = (query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean);
   await fillBalanceSelect(rmSel, keep);
   rmQuery();
@@ -659,24 +718,24 @@ async function enterBalanceMovement(query) {
 }
 
 const rmUIDs = () => [...rmSel.selectedOptions].map((o) => o.value).filter(Boolean);
-const balanceName = (uid) => ((rmSel._balances || []).find((b) => b.uid === uid) || { name: uid }).name;
+const balanceName = (uid: string) => ((rmSel._balances || []).find((b) => b.uid === uid) || { name: uid }).name;
 
 function rmQuery() {
-  const extra = {};
+  const extra: Record<string, string> = {};
   const uids = rmUIDs();
   if (uids.length) extra.balance = uids.join(",");
   if (rmInterval.value !== "auto") extra.interval = rmInterval.value;
-  setRangeQuery($("#rm-from").value, $("#rm-to").value, extra);
+  setRangeQuery($input("#rm-from").value, $input("#rm-to").value, extra);
 }
 
 // "5 Nov 2026" from "2026-11-05" (no time zone shift).
-function dayText(s, withYear = true) {
+function dayText(s: string, withYear = true) {
   const [y, m, d] = s.split("-").map(Number);
   return `${d} ${MONTHS[m - 1]}${withYear ? " " + y : ""}`;
 }
 
 // The label of one point: its day, week or month.
-function periodText(p, interval) {
+function periodText(p: Period, interval: Interval) {
   if (interval === "day" || p.date === p.end_date) return dayText(p.date);
   if (interval === "month" && p.date.endsWith("-01")) {
     const [y, m] = p.date.split("-").map(Number);
@@ -687,27 +746,27 @@ function periodText(p, interval) {
   return `${dayText(p.date, !sameYear)} – ${dayText(p.end_date)}`;
 }
 
-function movementURL(uid, from, to, interval) {
+function movementURL(uid: string, from: string, to: string, interval: string) {
   const params = new URLSearchParams({ balance_uid: uid, interval, tz: deviceTZ() });
   App.setDateRange(params, from, to); // whole days in this device's time zone
   return "/api/reports/balance-movement?" + params;
 }
 
 // GET a report without touching the page: {body} or {error}.
-async function getReport(url) {
+async function getReport<T>(url: string): Promise<Loaded<T>> {
   try {
     const res = await fetch(url);
-    const body = await res.json().catch(() => ({}));
+    const body: T & Partial<ApiError> = await res.json().catch(() => ({}));
     if (!res.ok) return { error: (body.fields && Object.values(body.fields).join("; ")) || body.error || `Error ${res.status}` };
     return { body };
   } catch (err) {
-    return { error: "Network error: " + err.message };
+    return { error: "Network error: " + errText(err) };
   }
 }
 
 // fn over items, at most n at a time; the results in the items' order.
-async function mapLimit(items, n, fn) {
-  const out = new Array(items.length);
+async function mapLimit<T, R>(items: T[], n: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
   let next = 0;
   const worker = async () => {
     while (next < items.length) {
@@ -729,39 +788,39 @@ async function loadBalanceMovement() {
     statusEl.textContent = (rmSel._balances || []).length ? "Choose at least one balance." : "Add a balance first.";
     return;
   }
-  const from = $("#rm-from").value, to = $("#rm-to").value;
+  const from = $input("#rm-from").value, to = $input("#rm-to").value;
   await App.loadCurrencies();
   if (uids.length === 1) {
-    const body = await fetchReport(movementURL(uids[0], from, to, rmInterval.value), myGen);
+    const body = await fetchReport<BalanceMovementReport>(movementURL(uids[0], from, to, rmInterval.value), myGen);
     if (body) showOneMovement(body, from, to);
     return;
   }
 
   statusEl.textContent = "Loading…";
   bodyEl.replaceChildren();
-  const failed = (results, at) => {
+  const failed = (results: Loaded<unknown>[], at: (i: number) => number) => {
     const i = results.findIndex((r) => r.error);
     if (i < 0) return false;
     statusEl.textContent = `${balanceName(uids[at(i)])}: ${results[i].error}`;
     return true;
   };
-  const results = await mapLimit(uids, FETCH_AT_ONCE, (uid) => getReport(movementURL(uid, from, to, rmInterval.value)));
+  const results = await mapLimit(uids, FETCH_AT_ONCE, (uid) => getReport<BalanceMovementReport>(movementURL(uid, from, to, rmInterval.value)));
   if (myGen !== gen || failed(results, (i) => i)) return;
-  const bodies = results.map((r) => r.body);
+  const bodies = results.flatMap((r) => (r.body ? [r.body] : []));
 
   // With no "From" each balance starts at its own first transaction (and
   // "Auto" picks an interval for that span): load the others again from the
   // earliest start at its interval, so that the points line up.
-  const startOf = (b) => ((b.points || [])[0] || {}).date || "";
-  const lead = bodies.filter(startOf).reduce((a, b) => (!a || startOf(b) < startOf(a) ? b : a), null);
+  const startOf = (b: BalanceMovementReport) => b.points?.[0]?.date || "";
+  const lead = bodies.filter(startOf).reduce<BalanceMovementReport | null>((a, b) => (!a || startOf(b) < startOf(a) ? b : a), null);
   if (lead) {
-    const redo = [];
+    const redo: number[] = [];
     bodies.forEach((b, i) => { if (startOf(b) !== startOf(lead) || b.interval !== lead.interval) redo.push(i); });
     if (redo.length) {
       statusEl.textContent = "Loading…";
-      const again = await mapLimit(redo, FETCH_AT_ONCE, (i) => getReport(movementURL(uids[i], startOf(lead), to, lead.interval)));
+      const again = await mapLimit(redo, FETCH_AT_ONCE, (i) => getReport<BalanceMovementReport>(movementURL(uids[i], startOf(lead), to, lead.interval)));
       if (myGen !== gen || failed(again, (k) => redo[k])) return;
-      redo.forEach((i, k) => { bodies[i] = again[k].body; });
+      redo.forEach((i, k) => { bodies[i] = again[k].body ?? bodies[i]; });
     }
   }
   statusEl.textContent = "";
@@ -770,7 +829,7 @@ async function loadBalanceMovement() {
 
 function summaryList() {
   const summary = el("dl", "report-summary");
-  const item = (label, value, cls) => {
+  const item = (label: string, value: string, cls?: string) => {
     const d = el("div", "");
     d.append(el("dt", "muted", label), el("dd", cls || "", value));
     summary.append(d);
@@ -778,12 +837,12 @@ function summaryList() {
   return { summary, item };
 }
 
-const changeText = (body) => (body.balance.kind === "liability" ? signed(negate(body.net)) : signed(body.net));
-const changeCls = (body) => (isZero(body.net) ? "" : isNeg(body.net) ? "neg-text" : "pos-text");
-const intervalCount = (n, interval) => `${n} ${interval}${n === 1 ? "" : "s"}`;
-const spanText = (points, from, to) => (points.length ? `${dayText(points[0].date)} to ${dayText(points[points.length - 1].end_date)}` : rangeText(from, to));
+const changeText = (body: BalanceMovementReport) => (body.balance.kind === "liability" ? signed(negate(body.net)) : signed(body.net));
+const changeCls = (body: BalanceMovementReport) => (isZero(body.net) ? "" : isNeg(body.net) ? "neg-text" : "pos-text");
+const intervalCount = (n: number, interval: Interval) => `${n} ${interval}${n === 1 ? "" : "s"}`;
+const spanText = (points: Period[], from: string, to: string) => (points.length ? `${dayText(points[0].date)} to ${dayText(points[points.length - 1].end_date)}` : rangeText(from, to));
 
-function showOneMovement(body, from, to) {
+function showOneMovement(body: BalanceMovementReport, from: string, to: string) {
   const b = body.balance;
   const liability = b.kind === "liability";
   const what = liability ? "Debt" : "Balance";
@@ -838,7 +897,7 @@ function showOneMovement(body, from, to) {
   bodyEl.append(det);
 }
 
-const intervalTitle = (interval) => (interval === "day" ? "Day" : interval === "week" ? "Week" : "Month");
+const intervalTitle = (interval: Interval) => (interval === "day" ? "Day" : interval === "week" ? "Week" : "Month");
 
 // A "Show as a table" <details> holding an empty statement table.
 function tableView() {
@@ -854,37 +913,37 @@ function tableView() {
 // A balance's color class: from its place among all the balances in its
 // currency (not among the chosen ones), so a balance keeps its color when
 // others are added or removed. Past the eight colors, lines are dashed.
-function seriesClass(b) {
+function seriesClass(b: ReportBalanceRef) {
   const same = (rmSel._balances || []).filter((x) => x.currency === b.currency);
   const i = Math.max(0, same.findIndex((x) => x.uid === b.uid));
   const dash = Math.floor(i / SERIES_SLOTS) % 3;
   return `lc-s${(i % SERIES_SLOTS) + 1}${dash ? ` lc-dash${dash}` : ""}`;
 }
 
-function swatch(cls) {
+function swatch(cls: string) {
   const s = el("span", "lc-swatch " + cls);
   s.setAttribute("aria-hidden", "true");
   return s;
 }
 
-function showManyMovements(bodies, from, to) {
+function showManyMovements(bodies: BalanceMovementReport[], from: string, to: string) {
   // The points of all the balances line up (see loadBalanceMovement); the
   // longest list gives the periods, and points are matched by date.
-  const periods = bodies.reduce((a, b) => ((b.points || []).length > a.length ? b.points : a), []);
+  const periods = bodies.reduce<ReportMovementPoint[]>((a, b) => ((b.points || []).length > a.length ? b.points : a), []);
   const interval = bodies[0].interval;
   const head = el("div", "report-statement-head");
   head.append(el("p", "report-range muted",
     `${bodies.length} balances · Period: ${spanText(periods, from, to)} · ${intervalCount(periods.length, interval)}`));
   bodyEl.append(head);
 
-  const groups = new Map();
+  const groups = new Map<string, BalanceMovementReport[]>();
   for (const body of bodies) {
     const c = body.balance.currency;
-    if (!groups.has(c)) groups.set(c, []);
-    groups.get(c).push(body);
+    const list = groups.get(c);
+    if (list) list.push(body);
+    else groups.set(c, [body]);
   }
-  for (const cur of [...groups.keys()].sort()) {
-    const list = groups.get(cur);
+  for (const [cur, list] of [...groups].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const sec = currencySection(cur);
     const series = list.map((body) => {
       const byDate = new Map((body.points || []).map((p) => [p.date, p]));
@@ -968,10 +1027,10 @@ function showManyMovements(bodies, from, to) {
   }
 }
 
-const negate = (s) => (isNeg(s) ? String(s).slice(1) : isZero(s) ? s : "-" + s);
+const negate = (s: string) => (isNeg(s) ? String(s).slice(1) : isZero(s) ? s : "-" + s);
 
 // About n "nice" tick values (1, 2 or 5 × 10^k apart) covering [lo, hi].
-function niceTicks(lo, hi, n) {
+function niceTicks(lo: number, hi: number, n: number) {
   if (lo === hi) {
     const pad = Math.abs(lo) / 10 || 1;
     lo -= pad;
@@ -981,15 +1040,15 @@ function niceTicks(lo, hi, n) {
   const mag = Math.pow(10, Math.floor(Math.log10(raw)));
   const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) || 10 * mag;
   const start = Math.floor(lo / step) * step, end = Math.ceil(hi / step) * step;
-  const ticks = [];
+  const ticks: number[] = [];
   for (let v = start; v <= end + step / 2; v += step) ticks.push(Math.round(v / step) * step);
   return { ticks, min: start, max: end, step };
 }
 
 // Compact axis labels: 1,250 · 12.5K · 3.2M.
-function axisText(v, step) {
+function axisText(v: number, step: number) {
   const a = Math.abs(v);
-  const fmt = (x, d) => new Intl.NumberFormat(undefined, { maximumFractionDigits: d }).format(x);
+  const fmt = (x: number, d: number) => new Intl.NumberFormat(undefined, { maximumFractionDigits: d }).format(x);
   const sign = v < 0 ? "−" : "";
   if (a >= 1e9) return sign + fmt(a / 1e9, step < 1e9 ? 2 : 0) + "B";
   if (a >= 1e6) return sign + fmt(a / 1e6, step < 1e6 ? 2 : 0) + "M";
@@ -997,23 +1056,23 @@ function axisText(v, step) {
   return sign + fmt(a, step < 1 ? 2 : 0);
 }
 
-function svgEl(tag, attrs, text) {
+function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, text?: string): SVGElementTagNameMap[K] {
   const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, String(v));
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
   if (text !== undefined) e.textContent = text;
   return e;
 }
 
 // Draws spec into box now and again when the box changes width.
-function addChart(box, spec) {
-  rmCharts.push({ box, spec });
+function addChart(box: HTMLElement, spec: ChartSpec) {
+  rmCharts.push({ box, spec, width: 0 });
   drawChart(box, spec);
   if (!window.ResizeObserver) return;
   if (!rmObserver) {
-    rmObserver = new ResizeObserver((entries) => {
+    rmObserver = new ResizeObserver((entries, observer) => {
       for (const ent of entries) {
         const c = rmCharts.find((x) => x.box === ent.target);
-        if (!c || !c.box.isConnected) { rmObserver.unobserve(ent.target); continue; }
+        if (!c || !c.box.isConnected) { observer.unobserve(ent.target); continue; }
         if (Math.abs(c.box.clientWidth - c.width) < 4) continue;
         drawChart(c.box, c.spec);
       }
@@ -1022,11 +1081,9 @@ function addChart(box, spec) {
   rmObserver.observe(box);
 }
 
-// A line chart of spec = {interval, periods: [{date, end_date}], label,
-// series: [{name, currency, liability, cls, area, points: [point|null]
-// matching periods]}}. A point's amount is the balance (the debt of a
+// A line chart of spec. A point's amount is the balance (the debt of a
 // liability) at the end of its period.
-function drawChart(box, spec) {
+function drawChart(box: HTMLElement, spec: ChartSpec) {
   const { interval, periods, series } = spec;
   const c = rmCharts.find((x) => x.box === box);
   if (c) c.width = box.clientWidth;
@@ -1039,12 +1096,12 @@ function drawChart(box, spec) {
   const M = { top: 12, right: endLabels ? Math.min(120, Math.round(W * 0.24)) : 16, bottom: 28, left: 58 };
   const iw = W - M.left - M.right, ih = H - M.top - M.bottom;
   const vals = series.map((s) => s.points.map((p) => (p ? Number(p.amount) || 0 : null)));
-  const all = vals.flat().filter((v) => v !== null);
+  const all = vals.flat().filter((v): v is number => v !== null);
   let lo = all.length ? Math.min(...all) : 0, hi = all.length ? Math.max(...all) : 0;
   if (lo > 0 && lo > hi * 0.5) { /* keep the line readable: don't force 0 in */ } else { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
   const yt = niceTicks(lo, hi, W < 500 ? 4 : 5);
-  const x = (i) => M.left + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
-  const y = (v) => M.top + ih - ((v - yt.min) / (yt.max - yt.min || 1)) * ih;
+  const x = (i: number) => M.left + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
+  const y = (v: number) => M.top + ih - ((v - yt.min) / (yt.max - yt.min || 1)) * ih;
 
   const svg = svgEl("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": spec.label });
 
@@ -1056,17 +1113,17 @@ function drawChart(box, spec) {
   // X labels: up to ~W/90 of them, evenly spread, never overlapping.
   const maxLabels = Math.max(2, Math.floor(iw / 72));
   const every = Math.max(1, Math.ceil(n / maxLabels));
-  const label = (p) => interval === "month" ? `${MONTHS[Number(p.date.slice(5, 7)) - 1]} ${p.date.slice(2, 4)}` : dayText(p.date, false);
+  const label = (p: Period) => interval === "month" ? `${MONTHS[Number(p.date.slice(5, 7)) - 1]} ${p.date.slice(2, 4)}` : dayText(p.date, false);
   for (let i = 0; i < n; i += every) {
     const anchor = n === 1 ? "middle" : x(i) < M.left + 24 ? "start" : x(i) > W - M.right - 24 ? "end" : "middle";
     svg.append(svgEl("text", { x: x(i), y: H - 8, class: "lc-axis", "text-anchor": anchor }, label(periods[i])));
   }
 
   const dots = n === 1 || iw / (n - 1) >= 14; // markers only when they don't crowd
-  const ends = []; // [{y, name}] for the end labels
+  const ends: { y: number; ly: number; name: string }[] = []; // the end labels; ly: where the name goes
   series.forEach((s, k) => {
-    const coords = vals[k].map((v, i) => (v === null ? null : [x(i), y(v)]));
-    const present = coords.filter(Boolean);
+    const coords = vals[k].map((v, i): [number, number] | null => (v === null ? null : [x(i), y(v)]));
+    const present = coords.filter((c) => c !== null);
     if (!present.length) return;
     // A gap (no point for a period) breaks the line.
     let d = "", pen = false;
@@ -1081,7 +1138,7 @@ function drawChart(box, spec) {
     }
     svg.append(svgEl("path", { d, class: "lc-line " + s.cls }));
     if (dots) for (const [px, py] of present) svg.append(svgEl("circle", { cx: px, cy: py, r: 3, class: "lc-dot " + s.cls }));
-    ends.push({ y: present[present.length - 1][1], name: s.name });
+    ends.push({ y: present[present.length - 1][1], ly: 0, name: s.name });
   });
   if (endLabels) {
     // Stack the names in the order of their line ends, at least a line apart.
@@ -1109,19 +1166,19 @@ function drawChart(box, spec) {
   tip.hidden = true;
   box.append(svg, tip);
 
-  const show = (ev) => {
+  const show = (ev: PointerEvent) => {
     if (!n) return;
     const r = svg.getBoundingClientRect();
     const px = ((ev.clientX - r.left) / r.width) * W;
     const i = n === 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round(((px - M.left) / iw) * (n - 1))));
     const cx = x(i);
-    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx);
+    cross.setAttribute("x1", String(cx)); cross.setAttribute("x2", String(cx));
     cross.setAttribute("visibility", "visible");
     let cy = M.top + ih;
     series.forEach((s, k) => {
       const v = vals[k][i];
       if (v === null) { focus[k].setAttribute("visibility", "hidden"); return; }
-      focus[k].setAttribute("cx", cx); focus[k].setAttribute("cy", y(v));
+      focus[k].setAttribute("cx", String(cx)); focus[k].setAttribute("cy", String(y(v)));
       focus[k].setAttribute("visibility", "visible");
       cy = Math.min(cy, y(v));
     });
@@ -1131,7 +1188,7 @@ function drawChart(box, spec) {
       const s = series[0], p = s.points[i];
       if (p) {
         tip.append(el("div", "lc-tip-amt", `${s.liability ? "Debt" : "Balance"} ${fmtNeg(p.amount)} ${s.currency}`));
-        const moves = [];
+        const moves: string[] = [];
         if (!isZero(p.money_in)) moves.push(`In ${fmtAmount(p.money_in)}`);
         if (!isZero(p.money_out)) moves.push(`Out ${fmtAmount(p.money_out)}`);
         moves.push(`${p.count} transaction${p.count === 1 ? "" : "s"}`);
@@ -1139,7 +1196,8 @@ function drawChart(box, spec) {
       }
     } else {
       // Highest first, like the lines.
-      const rows = series.map((s, k) => ({ s, p: s.points[i], v: vals[k][i] })).filter((r) => r.p)
+      const rows = series.map((s, k) => ({ s, p: s.points[i], v: vals[k][i] }))
+        .flatMap(({ s, p, v }) => (p && v !== null ? [{ s, p, v }] : []))
         .sort((a, b) => b.v - a.v);
       for (const { s, p } of rows) {
         const row = el("div", "lc-tip-row");
@@ -1165,9 +1223,9 @@ function drawChart(box, spec) {
   hit.addEventListener("pointerleave", hide);
 }
 
-$("#rm-filter-form").addEventListener("submit", (ev) => {
+$form("#rm-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  const from = $("#rm-from").value, to = $("#rm-to").value;
+  const from = $input("#rm-from").value, to = $input("#rm-to").value;
   if (from && to && from > to) {
     statusEl.textContent = "“To” must not be earlier than “From”.";
     return;
@@ -1178,11 +1236,11 @@ $("#rm-filter-form").addEventListener("submit", (ev) => {
 rmSel.addEventListener("change", () => { rmQuery(); loadBalanceMovement(); });
 rmInterval.addEventListener("change", () => { rmQuery(); loadBalanceMovement(); });
 
-document.querySelectorAll("#rm-filter-form [data-preset]").forEach((btn) => {
+document.querySelectorAll<HTMLElement>("#rm-filter-form [data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const { from, to } = presetRange(btn.dataset.preset);
-    $("#rm-from").value = from;
-    $("#rm-to").value = to;
+    $input("#rm-from").value = from;
+    $input("#rm-to").value = to;
     rmQuery();
     loadBalanceMovement();
   });
@@ -1191,13 +1249,13 @@ document.querySelectorAll("#rm-filter-form [data-preset]").forEach((btn) => {
 // ---- Budgets (issue #250) ----------------------------------------------------
 
 // The month lives in the URL (?month=YYYY-MM); no query = this month.
-const isYM = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s || "");
-const ym = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
-function shiftMonth(month, by) {
+const isYM = (s: string | null): s is string => /^\d{4}-(0[1-9]|1[0-2])$/.test(s || "");
+const ym = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+function shiftMonth(month: string, by: number) {
   const [y, m] = month.split("-").map(Number);
   return ym(new Date(y, m - 1 + by, 1));
 }
-function monthTitle(month) {
+function monthTitle(month: string) {
   const [y, m] = month.split("-").map(Number);
   try { return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" }); } catch (_) { return month; }
 }
@@ -1211,22 +1269,22 @@ function deviceTZ() {
   return `${off >= 0 ? "+" : "-"}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
 }
 
-async function enterBudgets(query) {
+async function enterBudgets(query: URLSearchParams) {
   let month = query.get("month");
   if (!isYM(month)) {
     month = ym(new Date());
     App.replaceQuery(new URLSearchParams({ month }).toString());
   }
-  $("#rbu-month").value = month;
+  $input("#rbu-month").value = month;
   await loadBudgets();
 }
 
 async function loadBudgets() {
   const myGen = ++gen;
-  const month = $("#rbu-month").value;
+  const month = $input("#rbu-month").value;
   await App.loadCurrencies(); // currency flags
   const params = new URLSearchParams({ month, tz: deviceTZ() });
-  const body = await fetchReport("/api/reports/budgets?" + params, myGen);
+  const body = await fetchReport<BudgetsReport>("/api/reports/budgets?" + params, myGen);
   if (!body) return;
   const list = body.budgets || [];
   if (!list.length) {
@@ -1295,15 +1353,15 @@ async function loadBudgets() {
   }
 }
 
-function showMonth(month) {
-  $("#rbu-month").value = month;
+function showMonth(month: string) {
+  $input("#rbu-month").value = month;
   App.replaceQuery(new URLSearchParams({ month }).toString());
   loadBudgets();
 }
 
-$("#rbu-filter-form").addEventListener("submit", (ev) => {
+$form("#rbu-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  const month = $("#rbu-month").value;
+  const month = $input("#rbu-month").value;
   if (!isYM(month)) {
     statusEl.textContent = "Pick a month.";
     return;
@@ -1311,17 +1369,17 @@ $("#rbu-filter-form").addEventListener("submit", (ev) => {
   showMonth(month);
 });
 
-document.querySelectorAll("#rbu-filter-form [data-month]").forEach((btn) => {
+document.querySelectorAll<HTMLElement>("#rbu-filter-form [data-month]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const by = Number(btn.dataset.month);
-    const cur = isYM($("#rbu-month").value) ? $("#rbu-month").value : ym(new Date());
+    const cur = isYM($input("#rbu-month").value) ? $input("#rbu-month").value : ym(new Date());
     showMonth(by === 0 ? ym(new Date()) : shiftMonth(cur, by));
   });
 });
 
 // ---- Routes ----------------------------------------------------------------
 
-function renderTabs(active) {
+function renderTabs(active: string) {
   const nav = $("#report-tabs");
   nav.replaceChildren();
   for (const r of REPORTS) {
@@ -1331,9 +1389,9 @@ function renderTabs(active) {
   }
 }
 
-function showReport(r, query) {
+function showReport(r: Report, query: URLSearchParams) {
   renderTabs(r.id);
-  document.querySelectorAll("#view-reports .report").forEach((d) => (d.hidden = d.id !== `report-${r.id}`));
+  document.querySelectorAll<HTMLElement>("#view-reports .report").forEach((d) => (d.hidden = d.id !== `report-${r.id}`));
   statusEl.textContent = "";
   bodyEl.replaceChildren();
   return r.enter(query);
