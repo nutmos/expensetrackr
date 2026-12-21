@@ -94,8 +94,8 @@ func (s *Server) rate(c *gin.Context, from, to, date string, loc *time.Location)
 // (date optional: latest). Used by the web form to preview a conversion.
 func (s *Server) getExchangeRate(c *gin.Context) {
 	fields := map[string]string{}
-	from := strings.ToUpper(strings.TrimSpace(c.Query("from")))
-	to := strings.ToUpper(strings.TrimSpace(c.Query("to")))
+	from := money.NormalizeCode(c.Query("from"))
+	to := money.NormalizeCode(c.Query("to"))
 	for name, v := range map[string]string{"from": from, "to": to} {
 		if v == "" {
 			fields[name] = "is required"

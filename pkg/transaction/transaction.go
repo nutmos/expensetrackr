@@ -180,7 +180,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 
 	// cur is the normalized currency even when it is invalid, so later checks
 	// (validateForeign) compare against what the user sent.
-	cur := strings.ToUpper(strings.TrimSpace(in.Currency))
+	cur := money.NormalizeCode(in.Currency)
 	fieldsErr.AddErr("currency", exp.SetCurrency(in.Currency))
 	exponent, known := money.MinorUnits(cur)
 
@@ -356,7 +356,7 @@ const errForeignTypes = "is only allowed when type is expense, income, asset_pur
 // fields; a valid pair is set on exp.
 func validateForeign(in CreateInput, tt Type, cur string, fields validate.Fields, exp *Transaction) {
 	rawAmt := strings.TrimSpace(string(in.ForeignAmount))
-	fc := strings.ToUpper(strings.TrimSpace(in.ForeignCurrency))
+	fc := money.NormalizeCode(in.ForeignCurrency)
 	if rawAmt == "" && fc == "" {
 		return
 	}
@@ -744,7 +744,7 @@ func (e *Transaction) AttachCategory(c category.Category) error {
 // known ISO 4217 code. Otherwise it returns the currency field's problem and
 // leaves e unchanged.
 func (e *Transaction) SetCurrency(raw string) error {
-	cur := strings.ToUpper(strings.TrimSpace(raw))
+	cur := money.NormalizeCode(raw)
 	if cur == "" {
 		return errors.New("is required")
 	}

@@ -96,7 +96,7 @@ func (c *Client) now() time.Time {
 // is today or later in loc means the latest rate). Frankfurter answers a
 // weekend or holiday with the previous working day; Quote.Date tells which.
 func (c *Client) Rate(ctx context.Context, from, to, date string, loc *time.Location) (Quote, error) {
-	from, to = strings.ToUpper(from), strings.ToUpper(to)
+	from, to = money.NormalizeCode(from), money.NormalizeCode(to)
 	now := c.now()
 	requested := requestedDate(date, loc, now)
 	if q, ok := c.cached(ctx, from, to, requested, now); ok {
@@ -156,7 +156,7 @@ func (c *Client) markUnsupported(from, to string) {
 // miss, a stale entry or a cache error). Callers use it to keep serving known
 // rates once the rate service is known to be down.
 func (c *Client) Cached(ctx context.Context, from, to, date string, loc *time.Location) (Quote, bool) {
-	from, to = strings.ToUpper(from), strings.ToUpper(to)
+	from, to = money.NormalizeCode(from), money.NormalizeCode(to)
 	now := c.now()
 	return c.cached(ctx, from, to, requestedDate(date, loc, now), now)
 }
