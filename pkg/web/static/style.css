@@ -100,7 +100,7 @@ td.note { color: var(--muted); min-width: 10em; max-width: 280px; overflow-wrap:
    and the "= result" preview while an expression is typed. */
 .calc-row { display: flex; gap: 6px; }
 .calc-row input { flex: 1 1 auto; min-width: 0; }
-.calc-row .calc-toggle { flex: 0 0 auto; min-width: 44px; padding: 4px 8px; font-size: 0.85rem; letter-spacing: 0.02em; }
+.calc-row .calc-toggle { flex: 0 0 auto; min-width: 44px; padding: 4px 12px; font-size: 0.9rem; }
 .calc-row .calc-toggle.active { background: var(--accent); color: var(--on-accent); }
 .calc-keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; max-width: 320px; margin-top: 2px; }
 .calc-keypad[hidden] { display: none; }
@@ -159,6 +159,22 @@ tr.just-saved td { background: var(--ok-tint); transition: background 2s; }
 .back { margin: 0 0 6px; font-size: 0.9rem; }
 .back a { color: var(--accent); text-decoration: none; }
 .form-card { max-width: 760px; }
+/* Transaction form (issue #284): one column in entry order, the type in the
+   heading, the currency beside the amount. */
+#view-transaction-form .form-card { max-width: 600px; }
+.form-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 12px; }
+.form-head h2 { margin: 0; }
+#type-hint { margin: -6px 0 12px; }
+.form-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
+.form-stack .linklike, .form-head .linklike { color: var(--accent); }
+/* Error lines take room only when they hold a message, so the gaps between
+   fields stay even. */
+.form-stack .err:empty { display: none; }
+#transaction-form #auto-adjust-note { max-width: 68ch; }
+.calc-row.with-unit #amount { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.calc-row .unit { display: flex; align-items: center; margin-left: -6px; padding: 0 10px; border: 1px solid var(--border); border-left: 0; border-radius: 0 6px 6px 0; background: var(--bg); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#currency-field { margin-top: 4px; }
+.datetime-row .now-link { flex: 0 0 auto; align-self: center; padding: 0 4px; font-size: 0.9rem; }
 .combo { position: relative; display: flex; }
 .combo-input { flex: 1; min-width: 0; padding-right: 52px; }
 .combo-input:disabled { opacity: 0.7; cursor: not-allowed; background: var(--bg); }

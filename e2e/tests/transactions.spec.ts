@@ -90,7 +90,7 @@ test.describe("transactions", () => {
 
     await page.goto("/transactions");
     await rowWith(page.locator("#transaction-table"), "Coffee").getByRole("link", { name: "Edit" }).click();
-    await expect(page.locator("#form-title")).toContainText("Edit transaction");
+    await expect(page.locator("#form-title")).toContainText("Edit expense");
     await expect(page.locator("#amount")).toHaveValue("10.00");
     await page.locator("#amount").fill("4.50");
     await page.locator("#note").fill("Coffee (small)");

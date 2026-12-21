@@ -134,10 +134,14 @@
           <a class="type-choice" href="/transactions/new?type=repay_debt"><strong>Repay Debt</strong><span class="muted">Pay down a credit card or loan from an account</span></a>
         </div>
       </div>
-      <h2 id="form-title">Add a transaction</h2>
+      <div class="form-head">
+        <h2 id="form-title">Add a transaction</h2>
+        <button type="button" class="linklike" id="type-change">Change type</button>
+      </div>
+      <p class="muted small" id="type-hint" hidden></p>
       <form id="transaction-form" novalidate>
-        <div class="grid">
-          <label>Type
+        <div class="form-stack">
+          <label id="type-field" hidden>Type
             <select id="type" name="type">
               <option value="expense">Expense</option>
               <option value="income">Income</option>
@@ -149,10 +153,19 @@
               <option value="balance_adjustment" hidden disabled>Balance Adjustment</option>
               <option value="beginning_balance" hidden disabled>Beginning Balance</option>
             </select>
-            <small class="muted" id="type-hint" hidden>A balance adjustment keeps its type.</small>
             <small class="err" data-for="type"></small>
           </label>
-          <label><span id="balance-label">Payment account</span>
+          <div class="field" id="amount-field">
+            <label for="amount" class="field-label" id="amount-label">Amount</label>
+            <input id="amount" data-calc="keypad" name="amount" type="text" inputmode="decimal" placeholder="120.50" autocomplete="off" required aria-describedby="currency-line">
+            <small class="muted" id="currency-line"><span id="currency-source"></span> <button type="button" class="linklike" id="currency-change">Change currency</button></small>
+            <small class="err" data-for="amount"></small>
+            <label id="currency-field" hidden>Currency
+              <select id="currency" name="currency" required><option value="">Select a currency…</option></select>
+            </label>
+            <small class="err" data-for="currency"></small>
+          </div>
+          <label id="balance-field"><span id="balance-label">Payment account</span>
             <select id="balance_uid" name="balance_uid" required>
               <option value="">Select a balance…</option>
             </select>
@@ -166,14 +179,6 @@
             </select>
             <small class="muted" id="direction-hint"></small>
             <small class="err" data-for="adjustment_direction"></small>
-          </label>
-          <label><span id="amount-label">Amount</span>
-            <input id="amount" data-calc="keypad" name="amount" type="text" inputmode="decimal" placeholder="120.50" autocomplete="off" required>
-            <small class="err" data-for="amount"></small>
-          </label>
-          <label>Currency
-            <select id="currency" name="currency" required><option value="">Select a currency…</option></select>
-            <small class="err" data-for="currency"></small>
           </label>
           <label id="category-field"><span id="category-label">Category</span>
             <select id="category_uid" name="category_uid" required>
@@ -260,15 +265,16 @@
                 <input id="spent_time" name="spent_time" type="time" step="60" required aria-label="Time (hour and minute)">
                 <span class="picker-text" aria-hidden="true"></span>
               </span>
+              <button type="button" class="linklike now-link" id="now-btn" aria-label="Set date and time to now">Now</button>
             </div>
             <small class="muted" id="spent-at-preview"></small>
             <small class="err" data-for="spent_at"></small>
           </div>
+          <label>Note (optional)
+            <input id="note" name="note" type="text" maxlength="1000" placeholder="Lunch with team">
+            <small class="err" data-for="note"></small>
+          </label>
         </div>
-        <label>Note (optional)
-          <input id="note" name="note" type="text" maxlength="1000" placeholder="Lunch with team">
-          <small class="err" data-for="note"></small>
-        </label>
         <p class="muted small" id="auto-adjust-note">Saving updates the selected balance(s) automatically: an expense lowers an account’s balance or raises a card’s debt, income raises a balance, a transfer moves the amount from source to destination, an asset purchase pays like an expense and raises the asset’s value, an asset sale lowers the asset’s value by the principal and credits the account with the principal plus the gain (or minus the loss), a debt repayment lowers the account’s balance by the principal plus any interest and fees, and the card’s or loan’s debt by the principal. The currency must match the (source) balance’s currency; a transfer between balances in different currencies credits the received amount, converted at the ECB reference rate from <a href="https://frankfurter.dev" target="_blank" rel="noopener">Frankfurter</a> (or, for currencies the ECB does not publish, the <a href="https://github.com/fawazahmed0/exchange-api" target="_blank" rel="noopener">currency-api</a>) unless you type it yourself. Editing a balance adjustment or beginning balance moves its balance by the difference.</p>
         <div class="conflict" id="conflict" role="alert" hidden>
           <p class="conflict-msg"></p>
@@ -276,7 +282,6 @@
         </div>
         <div class="actions">
           <button type="submit" id="submit-btn">Save transaction</button>
-          <button type="button" id="now-btn" class="secondary">Set time to now</button>
           <button type="button" id="cancel-btn" class="secondary">Cancel</button>
           <button type="button" id="delete-btn" class="danger" hidden>Delete</button>
           <span id="form-status" role="status"></span>
