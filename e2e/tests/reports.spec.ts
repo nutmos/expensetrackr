@@ -29,6 +29,16 @@ test.describe("reports", () => {
     await expect(body).toContainText("260.00");
   });
 
+  test("report rules sit behind a “What’s counted” disclosure (issue #279)", async ({ page, api }) => {
+    void api; // logs the page in
+    await page.goto("/reports/income-expense");
+    const help = page.locator("#report-income-expense .report-help");
+    await expect(help).toContainText("Income and expenses in the chosen dates, by category.");
+    await expect(help.getByText(/Transfers, asset purchases/)).toBeHidden();
+    await help.getByText("What’s counted").click();
+    await expect(help.getByText(/Transfers, asset purchases/)).toBeVisible();
+  });
+
   test("assets & liabilities lists each account", async ({ page, api }) => {
     await api.createBalance({ name: "Checking", currency: "EUR", balance: "1200.00" });
     await api.createBalance({ name: "Car loan", type: "other_liability", currency: "EUR", debt: "700.00" });

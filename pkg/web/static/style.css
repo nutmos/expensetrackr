@@ -601,3 +601,11 @@ input[type="date"], input[type="time"] { min-width: 0; max-width: 100%; }
 .currency-chips li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); font-size: 0.9rem; }
 .currency-chips button.chip-remove { padding: 0 7px; border: 0; background: transparent; color: var(--muted); font-size: 1rem; line-height: 1.4; border-radius: 999px; }
 .currency-chips button.chip-remove:hover { background: var(--err-tint); color: var(--err); }
+
+/* Report help (issue #279): one line, the rules behind a disclosure. */
+.report-help { margin: 8px 0; max-width: 72ch; }
+.report-help > p { margin: 0; }
+.report-help details { margin-top: 2px; }
+.report-help summary { cursor: pointer; color: var(--accent); width: fit-content; }
+.report-help details p { margin: 6px 0 0; }
+#fx-note { display: block; }
