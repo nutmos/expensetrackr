@@ -73,7 +73,7 @@ func TestRateCacheTTL(t *testing.T) {
 	}))
 	defer srv.Close()
 	now := time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
-	c := &Client{BaseURL: srv.URL, Cache: &memCache{}, Now: func() time.Time { return now }}
+	c := &Client{BaseURL: srv.URL, Cache: &memCache{}, Clock: func() time.Time { return now }}
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
 		q, err := c.Rate(ctx, "usd", "thb", "", nil)

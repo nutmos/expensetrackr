@@ -1,6 +1,10 @@
 package helper
 
-import "testing"
+import (
+	"net/http"
+	"testing"
+	"time"
+)
 
 func TestWithSearchPath(t *testing.T) {
 	for _, c := range []struct{ url, want string }{
@@ -38,5 +42,15 @@ func TestEnvOr(t *testing.T) {
 	t.Setenv(key, "set")
 	if got := EnvOr(key, "def"); got != "set" {
 		t.Errorf("set: EnvOr = %q, want set", got)
+	}
+}
+
+func TestHTTPClient(t *testing.T) {
+	own := &http.Client{}
+	if HTTPClient(own, time.Second) != own {
+		t.Fatal("HTTPClient(hc, …) did not return hc")
+	}
+	if hc := HTTPClient(nil, 7*time.Second); hc == nil || hc.Timeout != 7*time.Second {
+		t.Fatalf("HTTPClient(nil, 7s) = %+v, want a client with a 7s timeout", hc)
 	}
 }

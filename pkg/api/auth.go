@@ -58,13 +58,6 @@ const (
 	maxUserAgentLen    = 256 // user agent stored with a session is truncated to this
 )
 
-func (s *Server) now() time.Time {
-	if s.Now != nil {
-		return s.Now()
-	}
-	return time.Now()
-}
-
 func (s *Server) registerAuthRoutes(api *gin.RouterGroup) {
 	g := api.Group("/auth")
 	g.POST("/register", s.register)
@@ -181,7 +174,7 @@ func (s *Server) loadSession(c *gin.Context) (user.User, store.Session, bool) {
 	if err != nil {
 		return user.User{}, store.Session{}, false
 	}
-	now := s.now()
+	now := s.Clock.Now()
 	if !now.Before(se.ExpiresAt) {
 		_ = s.Store.DeleteSession(ctx, se.TokenHash)
 		return user.User{}, store.Session{}, false
@@ -220,7 +213,7 @@ func (s *Server) startSession(c *gin.Context, u user.User) error {
 	if err != nil {
 		return err
 	}
-	now := s.now()
+	now := s.Clock.Now()
 	ua := c.Request.UserAgent()
 	if len(ua) > maxUserAgentLen {
 		ua = ua[:maxUserAgentLen]
@@ -365,7 +358,7 @@ func (s *Server) login(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	_ = s.Store.RecordLogin(ctx, u.UID.String(), s.now())
+	_ = s.Store.RecordLogin(ctx, u.UID.String(), s.Clock.Now())
 	u, _ = s.Store.GetUserByUID(ctx, u.UID.String())
 	c.JSON(http.StatusOK, u)
 }

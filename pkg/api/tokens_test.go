@@ -109,7 +109,7 @@ func TestAPITokenValidation(t *testing.T) {
 
 func TestAPITokenAuth(t *testing.T) {
 	now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
-	srv := &Server{Now: func() time.Time { return now }}
+	srv := &Server{Clock: func() time.Time { return now }}
 	h, alice, bob := tokenSetup(t, srv)
 	write := createTok(t, alice, `{"name":"Expense agent","scopes":["write"]}`)
 	read := createTok(t, alice, `{"name":"Read-only agent","scopes":["read"]}`)
@@ -187,7 +187,7 @@ func TestAPITokenAuth(t *testing.T) {
 
 func TestAPITokenDisabledUserAndTouch(t *testing.T) {
 	now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
-	srv := &Server{Now: func() time.Time { return now }}
+	srv := &Server{Clock: func() time.Time { return now }}
 	h, alice, _ := tokenSetup(t, srv)
 	tok := createTok(t, alice, `{"name":"Expense agent","scopes":["read"]}`)
 	anon := &authClient{t: t, h: h}

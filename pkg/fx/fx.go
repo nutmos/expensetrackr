@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nutmos/expensetrackr/pkg/clock"
+	"github.com/nutmos/expensetrackr/pkg/helper"
 	"github.com/nutmos/expensetrackr/pkg/money"
 )
 
@@ -67,7 +69,7 @@ type Client struct {
 	FallbackURL string
 	HTTP        *http.Client // default: 5s timeout, follows redirects
 	Cache       Cache        // optional
-	Now         func() time.Time
+	Clock       clock.Func   // default: time.Now
 
 	mu sync.Mutex
 	// unsupported: pairs ("FROM/TO") Frankfurter answered "no rate" for,
@@ -85,19 +87,12 @@ type Quote struct {
 	Source string `json:"source"`
 }
 
-func (c *Client) now() time.Time {
-	if c.Now != nil {
-		return c.Now()
-	}
-	return time.Now()
-}
-
 // Rate returns the rate from -> to for date (YYYY-MM-DD; "" or a date that
 // is today or later in loc means the latest rate). Frankfurter answers a
 // weekend or holiday with the previous working day; Quote.Date tells which.
 func (c *Client) Rate(ctx context.Context, from, to, date string, loc *time.Location) (Quote, error) {
 	from, to = strings.ToUpper(from), strings.ToUpper(to)
-	now := c.now()
+	now := c.Clock.Now()
 	requested := requestedDate(date, loc, now)
 	if q, ok := c.cached(ctx, from, to, requested, now); ok {
 		return q, nil
@@ -139,7 +134,7 @@ func (c *Client) knownUnsupported(from, to string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	at, ok := c.unsupported[from+"/"+to]
-	return ok && c.now().Sub(at) < unsupportedTTL
+	return ok && c.Clock.Now().Sub(at) < unsupportedTTL
 }
 
 func (c *Client) markUnsupported(from, to string) {
@@ -148,7 +143,7 @@ func (c *Client) markUnsupported(from, to string) {
 	if c.unsupported == nil {
 		c.unsupported = map[string]time.Time{}
 	}
-	c.unsupported[from+"/"+to] = c.now()
+	c.unsupported[from+"/"+to] = c.Clock.Now()
 }
 
 // Cached is Rate without the network: it returns the cached rate for the
@@ -157,7 +152,7 @@ func (c *Client) markUnsupported(from, to string) {
 // rates once the rate service is known to be down.
 func (c *Client) Cached(ctx context.Context, from, to, date string, loc *time.Location) (Quote, bool) {
 	from, to = strings.ToUpper(from), strings.ToUpper(to)
-	now := c.now()
+	now := c.Clock.Now()
 	return c.cached(ctx, from, to, requestedDate(date, loc, now), now)
 }
 
@@ -239,10 +234,7 @@ func quote(from, to, rate, date, source string) (Quote, error) {
 // out. 404 and 422 are ErrUnsupported, 5xx and network errors
 // ErrUnavailable, anything else unexpected ErrBadUpstream.
 func (c *Client) getJSON(ctx context.Context, u string, limit int64, out any) error {
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 5 * time.Second}
-	}
+	hc := helper.HTTPClient(c.HTTP, 5*time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
