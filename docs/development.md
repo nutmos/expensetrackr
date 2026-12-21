@@ -24,7 +24,7 @@ pkg/             library packages (api, store, transaction, balance, category, u
                  money, validate, helper), pkg/web (embedded web page) and pkg/apidoc
                  (embedded OpenAPI spec + offline Swagger UI)
 docs/            project documentation (non-code)
-skills/          AI-agent skills (SKILL.md): run the server, use the API, log a transaction, raise a PR
+skills/          AI-agent skills (SKILL.md): run the server, use the API, log a transaction, raise a PR; golang-* Go skills from samber/cc-skills-golang
 README.md
 bin/, server.log local runtime files (git-ignored)
 ```
