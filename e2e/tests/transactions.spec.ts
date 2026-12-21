@@ -119,6 +119,27 @@ test.describe("transactions", () => {
     expect((await api.getBalance(wallet.uid)).balance).toBe("100.00");
   });
 
+  test("the list is grouped by day with each day's spent total", async ({ page, api }) => {
+    const { wallet, food, salary } = await setup(api);
+    // Noon UTC (the tests' time zone) on two days of the current year.
+    const year = new Date().getUTCFullYear();
+    const day = (m: number, d: number, h = 12) => new Date(Date.UTC(year, m - 1, d, h)).toISOString();
+    await api.createTransaction({ type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "5.00", currency: "USD", spent_at: day(1, 3), note: "Bagel" });
+    await api.createTransaction({ type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "7.25", currency: "USD", spent_at: day(1, 3, 13), note: "Soup" });
+    await api.createTransaction({ type: "income", balance_uid: wallet.uid, category_uid: salary.uid, amount: "40.00", currency: "USD", spent_at: day(1, 2), note: "Refund" });
+
+    await page.goto(`/transactions?from=${year}-01-01&to=${year}-01-31`);
+    const table = page.locator("#transaction-table");
+    const heads = table.locator("tr.day-head");
+    await expect(heads).toHaveCount(2);
+    await expect(heads.nth(0)).toContainText(/\w{3} 3 Jan/);
+    await expect(heads.nth(0)).toContainText("Spent 12.25");
+    await expect(heads.nth(1)).toContainText(/\w{3} 2 Jan/);
+    await expect(heads.nth(1)).not.toContainText("Spent"); // income only
+    // Rows show only the time; the date is in the heading.
+    await expect(rowWith(table, "Bagel").locator("td.time")).toHaveText("12:00 PM");
+  });
+
   test("search and type filter narrow the list and stay in the URL", async ({ page, api }) => {
     const { wallet, food, salary } = await setup(api);
     const now = new Date().toISOString();
