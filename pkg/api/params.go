@@ -8,13 +8,12 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 )
 
-// pathUID reads the :uid path parameter, normalises it with
-// common_type.NormalizeUID and checks it is a canonical UUID (UID.Valid).
-// Writes 400 and returns false if not.
+// pathUID reads the :uid path parameter with common_type.ParseUID. Writes
+// 400 and returns false if it is not a UUID.
 func pathUID(c *gin.Context) (common_type.UID, bool) {
-	uid := common_type.NormalizeUID(c.Param("uid"))
-	if !uid.Valid() {
-		c.JSON(http.StatusBadRequest, errorBody{Error: "uid must be a UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)"})
+	uid, err := common_type.ParseUID(c.Param("uid"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, errorBody{Error: "uid " + err.Error()})
 		return "", false
 	}
 	return uid, true

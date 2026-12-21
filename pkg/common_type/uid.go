@@ -2,6 +2,7 @@
 package common_type
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -29,6 +30,20 @@ func NewUID() (UID, error) {
 // NormalizeUID trims and lower-cases a uid as sent by a client. It does not
 // check the shape; see Valid.
 func NormalizeUID(s string) UID { return UID(strings.ToLower(strings.TrimSpace(s))) }
+
+// ErrInvalidUID is ParseUID's error. Its text is a field message: prefix it
+// with the field name ("uid must be a UUID ...").
+var ErrInvalidUID = errors.New("must be a UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)")
+
+// ParseUID normalizes s (NormalizeUID) and checks it is a canonical UUID
+// (Valid). It returns ErrInvalidUID if not, including for "".
+func ParseUID(s string) (UID, error) {
+	u := NormalizeUID(s)
+	if !u.Valid() {
+		return "", ErrInvalidUID
+	}
+	return u, nil
+}
 
 // Valid reports whether u has the canonical UUID shape (version digit not
 // checked here; the store is the source of truth). The length check limits it
