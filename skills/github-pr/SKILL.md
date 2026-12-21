@@ -45,3 +45,5 @@ Fixes #1234
 Unit Testing
 
 ```
+
+After the PR is already created, it won't be merged until all errors are gone. Agent should monitor PR and fix the issues reported by the checks.
