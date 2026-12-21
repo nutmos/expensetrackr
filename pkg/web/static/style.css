@@ -139,6 +139,15 @@ tr.menu-open, tr.menu-open > td { background: var(--accent-tint); }
   button.row-menu-btn { width: 40px; height: 36px; }
   .row-menu-item { padding: 11px 12px; font-size: 1rem; }
 }
+/* Day groups (issue #282): a heading row with the date over Time and Type
+   and the day's spent total over Amount and Currency. */
+#transaction-table tr.day-head > * { padding-top: 20px; padding-bottom: 6px; border-bottom-color: var(--fg); font-weight: 600; color: var(--fg); background: none; white-space: nowrap; vertical-align: top; }
+#transaction-table tbody.day:first-of-type tr.day-head > * { padding-top: 12px; }
+#transaction-table tr.day-head th { font-size: 0.95rem; }
+#transaction-table tr.day-head td.day-spent, #transaction-table tr.day-head td.day-cur { font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+#transaction-table tr.day-head td.day-spent > span, #transaction-table tr.day-head td.day-cur > span { display: block; }
+#transaction-table tr.day-head td.day-cur { color: var(--muted); font-weight: 400; }
+.day-spent-label { color: var(--muted); font-weight: 400; margin-right: 0.2em; }
 .share-icon { width: 1.05em; height: 1.05em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vertical-align: -0.15em; }
 .tabs { display: flex; gap: 4px; margin: -4px 0 16px; border-bottom: 1px solid var(--border); }
 .tab { padding: 8px 16px; text-decoration: none; color: var(--muted); font-weight: 600; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; margin-bottom: -1px; }
@@ -342,6 +351,10 @@ td.acct, td.cat { min-width: 7em; }
   #transaction-table td.actions-cell { margin-top: 0; align-self: end; text-align: right; }
   #transaction-table td.acct, #transaction-table td.cat { min-width: 0; }
   #transaction-table td.note { min-width: 0; }
+  #transaction-table tr.day-head { display: flex; align-items: flex-start; gap: 6px; padding: 18px 0 4px; border-bottom: 1px solid var(--fg); }
+  #transaction-table tbody.day:first-of-type tr.day-head { padding-top: 4px; }
+  #transaction-table tr.day-head > * { padding: 0; border: 0; }
+  #transaction-table tr.day-head th { flex: 1 1 auto; }
   /* Balance rows become cards: name and currency left, amounts right. */
   .balance-table { min-width: 0; table-layout: auto; }
   .balance-table thead { display: none; }

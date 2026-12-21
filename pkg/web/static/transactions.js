@@ -11,7 +11,10 @@
   const spentDateInput = $("#spent_date");
   const spentTimeInput = $("#spent_time");
   const statusEl = $("#form-status");
-  const tbody = $("#transaction-table tbody");
+  // The list has one <tbody> per day, headed by the date and that day's
+  // spent total (issue #282); rows show only the time.
+  const txTable = $("#transaction-table");
+  let dayGroups = new Map(); // "YYYY-MM-DD" -> {body, items, spentTd, curTd}
   const listStatus = $("#list-status");
   const totalsEl = $("#totals");
   const fmtAmount = App.fmtAmount;
@@ -1119,20 +1122,29 @@
   // asset purchases, the principal of debt repayments and asset sales, and
   // balance adjustments (manual corrections, not spending or income) and
   // beginning balances are excluded.
+  // How a transaction counts towards the Spent/Received totals:
+  // {kind: "expense"|"income", v: minor units (BigInt), scale}, or null.
+  // Transfers, asset purchases, the principal of debt repayments and asset
+  // sales, balance adjustments and beginning balances don't count.
+  function totalPart(e) {
+    const t = e.type || "expense";
+    const gl = t === "asset_sale" ? BigInt(e.gain_loss_minor || 0) : 0n;
+    const kind = t === "return_on_investment" ? "income" : t === "repay_debt" ? "expense"
+      : t === "asset_sale" ? (gl < 0n ? "expense" : "income") : t;
+    if (kind !== "expense" && kind !== "income") return null;
+    const v = t === "repay_debt" ? BigInt(e.interest_amount_minor || 0) + BigInt(e.fee_amount_minor || 0)
+      : t === "asset_sale" ? (gl < 0n ? -gl : gl) : BigInt(e.amount_minor);
+    if ((t === "repay_debt" || t === "asset_sale") && !v) return null;
+    return { kind, v, scale: (e.amount.split(".")[1] || "").length };
+  }
+
   function renderTotals(items) {
     const sums = new Map(); // currency -> {scale, expense, income}
     for (const e of items) {
-      const t = e.type || "expense";
-      const gl = t === "asset_sale" ? BigInt(e.gain_loss_minor || 0) : 0n;
-      const kind = t === "return_on_investment" ? "income" : t === "repay_debt" ? "expense"
-        : t === "asset_sale" ? (gl < 0n ? "expense" : "income") : t;
-      if (kind !== "expense" && kind !== "income") continue;
-      const v = t === "repay_debt" ? BigInt(e.interest_amount_minor || 0) + BigInt(e.fee_amount_minor || 0)
-        : t === "asset_sale" ? (gl < 0n ? -gl : gl) : BigInt(e.amount_minor);
-      if ((t === "repay_debt" || t === "asset_sale") && !v) continue;
-      const scale = (e.amount.split(".")[1] || "").length;
-      const cur = sums.get(e.currency) || { scale, expense: 0n, income: 0n };
-      cur[kind] += v;
+      const p = totalPart(e);
+      if (!p) continue;
+      const cur = sums.get(e.currency) || { scale: p.scale, expense: 0n, income: 0n };
+      cur[p.kind] += p.v;
       sums.set(e.currency, cur);
     }
     // One line per currency: "🇹🇭 THB  Spent 8,680.00  Received 66,200.00".
@@ -1233,7 +1245,9 @@
     const tr = document.createElement("tr");
     tr.dataset.uid = String(e.uid);
     if (highlightUID && e.uid === highlightUID) tr.classList.add("just-saved");
-    const timeTd = cell(shownTime(e.spent_at), "time");
+    // The date is in the day heading; the full date and time on hover.
+    const timeTd = cell(App.fmtTime(e.spent_at), "time");
+    timeTd.title = shownTime(e.spent_at);
     const t = e.type || "expense";
     const isAdj = SERVER_TYPES.has(t);
     const isBegin = t === "beginning_balance";
@@ -1333,6 +1347,95 @@
     return tr;
   }
 
+  const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  // "Sat 20 Dec", with the year when it isn't the current one.
+  function dayLabel(d) {
+    const [dd, mon, yyyy] = App.fmtDate(d).split(" ");
+    const label = `${WEEKDAYS[d.getDay()]} ${Number(dd)} ${mon}`;
+    return d.getFullYear() === new Date().getFullYear() ? label : `${label} ${yyyy}`;
+  }
+
+  // A day's <tbody> and its heading row: the date over Time and Type, the
+  // day's spent total over Amount and Currency (one line per currency).
+  function dayGroup(key, d) {
+    const body = document.createElement("tbody");
+    body.className = "day";
+    const head = document.createElement("tr");
+    head.className = "day-head";
+    const th = document.createElement("th");
+    th.scope = "rowgroup";
+    th.colSpan = 2;
+    if (key) {
+      const time = document.createElement("time");
+      time.dateTime = key;
+      time.textContent = dayLabel(d);
+      th.append(time);
+    } else {
+      th.textContent = "Unknown date";
+    }
+    const spentTd = cell("", "num day-spent");
+    const curTd = cell("", "day-cur");
+    const rest = cell("", "day-rest");
+    rest.colSpan = 4;
+    head.append(th, spentTd, curTd, rest);
+    body.append(head);
+    return { body, items: [], spentTd, curTd };
+  }
+
+  // Fill in a day's spent total from its loaded rows.
+  function fillDaySpent(g) {
+    const sums = new Map(); // currency -> {scale, v}
+    for (const e of g.items) {
+      const p = totalPart(e);
+      if (!p || p.kind !== "expense") continue;
+      const cur = sums.get(e.currency) || { scale: p.scale, v: 0n };
+      cur.v += p.v;
+      sums.set(e.currency, cur);
+    }
+    const amounts = [], codes = [];
+    for (const [code, { scale, v }] of sums) {
+      const a = document.createElement("span");
+      a.textContent = fmtAmount(formatMinor(v, scale));
+      const c = document.createElement("span");
+      c.textContent = App.currencyText(code);
+      amounts.push(a);
+      codes.push(c);
+    }
+    if (amounts.length) {
+      const label = document.createElement("span");
+      label.className = "day-spent-label";
+      label.textContent = "Spent";
+      amounts[0].prepend(label, " ");
+    }
+    g.spentTd.replaceChildren(...amounts);
+    g.curTd.replaceChildren(...codes);
+    g.spentTd.title = amounts.length ? "Spent on this day in the loaded rows: expenses, debt interest and fees, and asset sale losses" : "";
+  }
+
+  // Put rows into their day groups; reset starts the list over. The list is
+  // newest first, so a later page can continue the last day.
+  function renderRows(items, highlightUID, reset) {
+    if (reset) {
+      for (const b of [...txTable.tBodies]) b.remove();
+      dayGroups = new Map();
+    }
+    const touched = new Set();
+    for (const e of items) {
+      const d = new Date(e.spent_at);
+      const key = isNaN(d) ? "" : toDateValue(d);
+      let g = dayGroups.get(key);
+      if (!g) {
+        g = dayGroup(key, d);
+        dayGroups.set(key, g);
+        txTable.append(g.body);
+      }
+      g.items.push(e);
+      g.body.append(transactionRow(e, highlightUID));
+      touched.add(g);
+    }
+    for (const g of touched) fillDaySpent(g);
+  }
+
   // What the Share button (issue #247) hands over for a transaction.
   function shareInfo(e) {
     const sign = e.type === "balance_adjustment" || e.type === "beginning_balance"
@@ -1395,7 +1498,7 @@
         listStatus.textContent = body.error + (body.fields ? ": " + Object.values(body.fields).join("; ") : "");
         return;
       }
-      tbody.replaceChildren(...body.transactions.map((e) => transactionRow(e, highlightUID)));
+      renderRows(body.transactions, highlightUID, true);
       loaded = body.transactions.slice();
       nextCursor = body.next_cursor || null;
       showListState();
@@ -1420,7 +1523,7 @@
         loadMoreBtn.textContent = "Load more";
         return;
       }
-      tbody.append(...body.transactions.map((e) => transactionRow(e)));
+      renderRows(body.transactions, null, false);
       loaded = loaded.concat(body.transactions);
       nextCursor = body.next_cursor || null;
       showListState();
