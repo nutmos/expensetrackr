@@ -130,15 +130,14 @@ test.describe("transactions", () => {
     await page.goto("/transactions");
     await expect(rowWith(table, "Bagel")).toBeVisible();
 
+    // Filters apply on change: search after a pause in typing, the rest at once.
     await page.locator("#filter-q").fill("pizza");
-    await page.getByRole("button", { name: "Filter" }).click();
     await expect(page).toHaveURL(/[?&]q=pizza/);
     await expect(rowWith(table, "Pizza night")).toBeVisible();
     await expect(rowWith(table, "Pizza refund")).toBeVisible();
     await expect(rowWith(table, "Bagel")).toHaveCount(0);
 
     await page.locator("#filter-type").selectOption("income");
-    await page.getByRole("button", { name: "Filter" }).click();
     await expect(page).toHaveURL(/[?&]type=income/);
     await expect(rowWith(table, "Pizza refund")).toBeVisible();
     await expect(rowWith(table, "Pizza night")).toHaveCount(0);
