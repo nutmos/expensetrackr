@@ -85,6 +85,11 @@ test.describe("reports", () => {
     await expect(body).not.toContainText("Old account");
     await expect(page).toHaveURL(new RegExp(`balance=[^&]*${bank.uid}`));
     await expect(page.locator("#rb-export")).toBeEnabled();
+
+    // A link naming the hidden balance says it was left out.
+    await page.goto(`/reports/balance-transactions?balance=${old.uid},${wallet.uid}`);
+    await expect(body.locator(".report-statement")).toHaveCount(1);
+    await expect(body).toContainText("A balance in the link is hidden or no longer exists");
   });
 
   test("balance movement draws a line of the balance over time", async ({ page, api }) => {

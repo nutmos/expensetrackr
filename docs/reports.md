@@ -14,8 +14,8 @@ each. The income & expense and assets & liabilities reports also have a
 |---|---|---|
 | Income & expenses | `/reports/income-expense?from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/income-expense?from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>][&currency=<code>]` |
 | Assets & liabilities | `/reports/assets-liabilities` | `GET /api/reports/assets-liabilities[?currency=<code>]` |
-| Balance transactions | `/reports/balance-transactions?balance=<uid>&from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/balance-transactions?balance_uid=<uid>&from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>]` |
-| Balance movement | `/reports/balance-movement?balance=<uid>&from=YYYY-MM-DD&to=YYYY-MM-DD[&interval=day\|week\|month]` | `GET /api/reports/balance-movement?balance_uid=<uid>[&from=…][&to=…][&tz=<zone>][&interval=auto\|day\|week\|month]` |
+| Balance transactions | `/reports/balance-transactions?balance=<uid>[,<uid>…]&from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/balance-transactions?balance_uid=<uid>&from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>]` |
+| Balance movement | `/reports/balance-movement?balance=<uid>[,<uid>…]&from=YYYY-MM-DD&to=YYYY-MM-DD[&interval=day\|week\|month]` | `GET /api/reports/balance-movement?balance_uid=<uid>[&from=…][&to=…][&tz=<zone>][&interval=auto\|day\|week\|month]` |
 | Budgets | `/reports/budgets?month=YYYY-MM` | `GET /api/reports/budgets[?month=YYYY-MM][&tz=<zone>]` |
 
 `GET /api/reports` lists the available reports (`id`, `name`, `description`,
@@ -83,13 +83,15 @@ category's share.
 
 ## Assets & liabilities
 
-Your balances as they are now. Per currency:
+Your balances as they are now; hidden balances are left out of every total
+(so a hidden card's remaining debt does not count against net worth). Per
+currency:
 
 - `assets`: the sum of `payment_account` and `other_asset` balances;
 - `liabilities`: the sum of `credit_card` and `other_liability` debts;
 - `net`: assets − liabilities (net worth in that currency);
 - `by_type`: the total and count per balance type present;
-- `accounts`: every balance with its `amount` (balance of an asset, debt of
+- `accounts`: every balance that is not hidden, with its `amount` (balance of an asset, debt of
   a liability), assets first then liabilities, each largest first.
 
 Amounts may be negative: an overdrawn account, or a card in credit. `as_of`
@@ -168,7 +170,8 @@ and it is the base currency.
 
 A statement of one balance (issue #160): every transaction that moved it
 (as `balance_uid` or `to_balance_uid`) with `spent_at` in the range, oldest
-first. Hidden balances can be reported on. `balance_uid` is required (400
+first. The API reports on hidden balances too, but the web page only offers
+visible ones. `balance_uid` is required (400
 when missing or not a UUID, 404 when it is not one of yours); `from` / `to`
 work like the income & expense report.
 
@@ -214,7 +217,8 @@ filters) and the suggested file name is "<balance> transactions <from> to
 
 Issue #246. How one balance moved over time, drawn as a **line graph**: the
 balance (asset) or debt (liability) at the **end** of every day, week or month
-of the range, in the balance's currency. Hidden balances can be reported on.
+of the range, in the balance's currency. The API reports on hidden balances
+too, but the web page only offers visible ones.
 
 - `balance_uid` (required): as for balance transactions (400 when missing or
   not a UUID, 404 when it is not one of yours).

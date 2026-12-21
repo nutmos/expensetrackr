@@ -349,8 +349,9 @@ func (s *Server) balanceTransactionsReport(c *gin.Context) {
 }
 
 // assetsLiabilitiesReport answers GET /api/reports/assets-liabilities?currency=:
-// the current balances (hidden ones left out), per currency, by type and by account, and combined
-// into currency (the user's base currency by default) at the latest rates.
+// the current balances (hidden ones left out), per currency, by type and by
+// account, and combined into currency (the user's base currency by default)
+// at the latest rates.
 func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 	fields := map[string]string{}
 	target := s.reportCurrency(c, fields)
