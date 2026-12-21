@@ -45,3 +45,5 @@ Fixes #1234
 Unit Testing
 
 ```
+
+PR can't be merged until the checks are all passed. Agent should watch the PR check status and fix the issues reported by the GitHub Actions.
