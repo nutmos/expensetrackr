@@ -137,6 +137,16 @@ page's ids over CSS details; use `choose()` from `fixtures.ts` for the
 searchable dropdowns; and assert on what a person sees (text in a row, a
 confirmation) plus, where it matters, the resulting API state.
 
+## Package boundaries
+
+Some packages are meant to be reusable outside the server: `money`,
+`timerange`, `validate`, `auth`, `fx`, `mcp`, `helper`, `clock` and
+`common_type`. A `depguard` rule in [`.golangci.yml`](../.golangci.yml)
+(`make lint`) stops their non-test files from importing `pkg/api`,
+`pkg/store`, `pkg/web`, `pkg/apidoc`, `cmd/...`, gin or pgx. Tests may (the
+`pkg/mcp` tests start a real API server). To make another package reusable,
+add it to the rule's `files`.
+
 ## Merging requires a passing CI
 
 The **CI** workflow ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))

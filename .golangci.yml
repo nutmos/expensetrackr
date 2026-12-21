@@ -9,6 +9,41 @@ linters:
     - bodyclose
     - misspell
     - unconvert
+    - depguard
+  settings:
+    depguard:
+      rules:
+        # Packages other code can reuse (issue #312) must not depend on the
+        # server's HTTP or storage layers, nor on their drivers. Tests are
+        # exempt: pkg/mcp's tests start a real API server.
+        reusable:
+          list-mode: lax # only the deny list applies
+          files:
+            - "**/pkg/money/**"
+            - "**/pkg/timerange/**"
+            - "**/pkg/validate/**"
+            - "**/pkg/auth/**"
+            - "**/pkg/fx/**"
+            - "**/pkg/mcp/**"
+            - "**/pkg/helper/**"
+            - "**/pkg/clock/**"
+            - "**/pkg/common_type/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/nutmos/expensetrackr/pkg/api
+              desc: reusable packages must not depend on the HTTP API layer
+            - pkg: github.com/nutmos/expensetrackr/pkg/store
+              desc: reusable packages must not depend on the storage layer
+            - pkg: github.com/nutmos/expensetrackr/pkg/web
+              desc: reusable packages must not depend on the web UI
+            - pkg: github.com/nutmos/expensetrackr/pkg/apidoc
+              desc: reusable packages must not depend on the API docs
+            - pkg: github.com/nutmos/expensetrackr/cmd
+              desc: reusable packages must not depend on binaries
+            - pkg: github.com/gin-gonic/gin
+              desc: keep the HTTP framework in pkg/api
+            - pkg: github.com/jackc/pgx
+              desc: keep the database driver in pkg/store
   exclusions:
     generated: lax
     presets:
