@@ -219,7 +219,7 @@ tr.just-saved td { background: var(--ok-tint); transition: background 2s; }
 .combo-empty { padding: 6px 10px; color: var(--muted); font-style: italic; }
 .combo-group { padding: 8px 10px 2px; font-weight: 600; color: var(--muted); cursor: default; }
 .combo-option.combo-grouped { padding-left: 20px; }
-/* Searchable multi-select (multiselect.js). */
+/* Searchable multi-select (multiselect.ts). */
 .msel { position: relative; }
 .msel-button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 180px; max-width: 320px; background: var(--surface); color: var(--fg); border: 1px solid var(--border); font-weight: 400; padding: 8px 10px; text-align: left; }
 .msel-button:hover:not(:disabled) { filter: none; border-color: var(--accent); }
@@ -522,7 +522,7 @@ button, a.button { white-space: nowrap; }
   .tab.active { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
   .tab-docs { margin-left: 0; }
   /* Tables that become one card per row: "Label  value" lines, the first
-     cell as the card's heading. Labels come from App.labelCells (router.js). */
+     cell as the card's heading. Labels come from App.labelCells (router.ts). */
   .stack-table, .stack-table tbody, .stack-table tfoot, .stack-table tr { display: block; }
   .stack-table thead { display: none; }
   .stack-table tr { padding: 8px 0; border-bottom: 1px solid var(--border); }

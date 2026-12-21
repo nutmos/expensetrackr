@@ -2,10 +2,23 @@ package web
 
 import (
 	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
+
+// source reads one of the page's TypeScript modules (src/), so checks on the
+// code don't depend on how the bundler prints it.
+func source(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("src", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
 
 // The embedded page must reference only assets that exist, and contain one
 // view per route the client router knows about.
@@ -17,8 +30,8 @@ func TestEmbeddedAssets(t *testing.T) {
 	}
 	html := string(index)
 	refs := regexp.MustCompile(`(?:src|href)="/static/([^"]+)"`).FindAllStringSubmatch(html, -1)
-	if len(refs) < 5 {
-		t.Fatalf("expected style.css + 4 scripts, got %v", refs)
+	if len(refs) < 2 {
+		t.Fatalf("expected style.css + app.js, got %v", refs)
 	}
 	for _, m := range refs {
 		if _, err := fs.Stat(st, m[1]); err != nil {
@@ -36,13 +49,25 @@ func TestEmbeddedAssets(t *testing.T) {
 		}
 	}
 	// Uids are identifiers only; nothing renders them as visible text.
-	for _, name := range []string{"router.js", "transactions.js", "balances.js", "categories.js", "settings.js", "reports.js", "multiselect.js", "style.css"} {
-		b, err := fs.ReadFile(st, name)
-		if err != nil {
-			t.Fatal(err)
-		}
+	css, err := fs.ReadFile(st, "style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]string{"style.css": string(css)}
+	modules, err := filepath.Glob("src/*.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(modules) < 9 {
+		t.Fatalf("expected the page's modules in src/, got %v", modules)
+	}
+	for _, m := range modules {
+		name := filepath.Base(m)
+		texts[name] = source(t, name)
+	}
+	for name, text := range texts {
 		for _, bad := range []string{`"uid muted"`, ".uid {", "uid.slice(", "textContent = e.uid", "textContent = b.uid", "textContent = c.uid"} {
-			if strings.Contains(string(b), bad) {
+			if strings.Contains(text, bad) {
 				t.Errorf("%s still renders uids (%q)", name, bad)
 			}
 		}
@@ -52,20 +77,13 @@ func TestEmbeddedAssets(t *testing.T) {
 	if !strings.Contains(html, `id="fx-conv"`) {
 		t.Error("index.html has no #fx-conv (conversion rates on the transaction form)")
 	}
-	tx, err := fs.ReadFile(st, "transactions.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tx := source(t, "transactions.ts")
 	for _, bad := range []string{"payload.conversion_rates", "conversion_rates:"} {
-		if strings.Contains(string(tx), bad) {
-			t.Errorf("transactions.js sends conversion_rates (%q); it is response-only", bad)
+		if strings.Contains(tx, bad) {
+			t.Errorf("transactions.ts sends conversion_rates (%q); it is response-only", bad)
 		}
 	}
-	// Calculator amount fields (issue #206): calc.js loads before
-	// transactions.js (which sets App.calcScale) and the amount has a keypad.
-	if i, j := strings.Index(html, `src="/static/calc.js"`), strings.Index(html, `src="/static/transactions.js"`); i < 0 || i > j {
-		t.Error("index.html must load calc.js before transactions.js")
-	}
+	// Calculator amount fields (issue #206): the amount has a keypad.
 	if !regexp.MustCompile(`<input id="amount" data-calc="keypad"`).MatchString(html) {
 		t.Error("#amount is not a calculator field (data-calc=\"keypad\")")
 	}
@@ -75,19 +93,11 @@ func TestEmbeddedAssets(t *testing.T) {
 	if !strings.Contains(html, `id="bd-share"`) {
 		t.Error("index.html has no #bd-share (Share on a balance's page)")
 	}
-	bal, err := fs.ReadFile(st, "balances.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// balances.js has two menus with Share: on balance rows and on a
+	// balances.ts has two menus with Share: on balance rows and on a
 	// balance's transaction rows.
 	shareMenu := regexp.MustCompile(`App\.rowMenu\(\{\s*editHref:[^\n]*\n\s*shareInfo:`)
-	for name, want := range map[string]int{"balances.js": 2, "transactions.js": 1} {
-		src := string(tx)
-		if name == "balances.js" {
-			src = string(bal)
-		}
-		if got := len(shareMenu.FindAllString(src, -1)); got < want {
+	for name, want := range map[string]int{"balances.ts": 2, "transactions.ts": 1} {
+		if got := len(shareMenu.FindAllString(source(t, name), -1)); got < want {
 			t.Errorf("%s has %d row actions menu(s) with Share, want %d", name, got, want)
 		}
 	}

@@ -1,0 +1,11 @@
+{
+  "name": "expensetrackr-web",
+  "private": true,
+  "description": "Type checking for the web page's TypeScript (src/). The page itself is built by esbuild, a Go tool: see `make web` and docs/development.md.",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

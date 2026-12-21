@@ -8,11 +8,11 @@ import (
 )
 
 // staticRef matches a /static/ asset reference in index.html, e.g.
-// src="/static/router.js" (group 1: up to the path, group 2: the path).
+// src="/static/app.js" (group 1: up to the path, group 2: the path).
 var staticRef = regexp.MustCompile(`((?:src|href)="/static/)([^"?#]+)"`)
 
 // versionedIndex returns index.html with a content hash appended to every
-// /static/ reference (src="/static/router.js?v=1a2b3c4d5e6f"). A deploy that
+// /static/ reference (src="/static/app.js?v=1a2b3c4d5e6f"). A deploy that
 // changes a file changes its URL, so a browser or CDN (Cloudflare) cache can
 // never pair a new index.html with an older script: that mismatch left the
 // router without its routes and every page showed "Page not found".

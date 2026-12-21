@@ -9,7 +9,7 @@
 //
 // To add a report type: add an entry to Catalog, a Build function here, a
 // handler in pkg/api/reports.go, the path in pkg/apidoc/openapi.yaml and a
-// view in pkg/web/static/reports.js.
+// view in pkg/web/src/reports.ts.
 package report
 
 import (

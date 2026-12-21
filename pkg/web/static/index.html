@@ -16,7 +16,7 @@
       </div>
     </header>
 
-    <!-- Log in (/login) and Create account (/register) pages (router.js). Shown instead of the app when signed out. -->
+    <!-- Log in (/login) and Create account (/register) pages (router.ts). Shown instead of the app when signed out. -->
     <div id="view-login" hidden>
     <section class="card form-card auth-card">
       <h2 id="login-title">Log in</h2>
@@ -65,7 +65,7 @@
       <a href="/swagger/" target="_blank" rel="noopener" class="tab tab-docs">API docs</a>
     </nav>
 
-    <!-- Views: the router (router.js) shows exactly one, chosen from the URL path. -->
+    <!-- Views: the router (router.ts) shows exactly one, chosen from the URL path. -->
 
     <!-- /transactions (and /): browse only -->
     <div id="view-transactions" class="view" hidden>
@@ -576,7 +576,7 @@
     </section>
     </div>
 
-    <!-- /reports/<id> (reports.js): read-only summaries with bar charts. -->
+    <!-- /reports/<id> (reports.ts): read-only summaries with bar charts. -->
     <div id="view-reports" class="view" hidden>
     <section class="card">
       <div class="list-header">
@@ -695,14 +695,6 @@
     </section>
     </div>
   </main>
-  <script src="/static/router.js"></script>
-  <script src="/static/calc.js"></script>
-  <script src="/static/combobox.js"></script>
-  <script src="/static/multiselect.js"></script>
-  <script src="/static/transactions.js"></script>
-  <script src="/static/balances.js"></script>
-  <script src="/static/categories.js"></script>
-  <script src="/static/settings.js"></script>
-  <script src="/static/reports.js"></script>
+  <script src="/static/app.js"></script>
 </body>
 </html>
