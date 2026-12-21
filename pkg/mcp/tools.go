@@ -600,7 +600,7 @@ func updateTransactionTool(c *Client) Tool {
 			}
 			ifMatch := res.ETag
 			if ifMatch == "" {
-				ifMatch = etag(curVersion)
+				ifMatch = common_type.FormatETag(curVersion)
 			}
 			put, err := c.do(ctx, http.MethodPut, "/api/transactions/"+uid, nil, mergeSplits(cur, changes, a.Splits, apiBody(body)), ifMatch)
 			if err != nil {
@@ -782,7 +782,7 @@ func deleteTransactionTool(c *Client) Tool {
 				if *a.Version < 1 {
 					return nil, errors.New("version must be a positive integer")
 				}
-				ifMatch = etag(*a.Version)
+				ifMatch = common_type.FormatETag(*a.Version)
 			}
 			if _, err := c.do(ctx, http.MethodDelete, "/api/transactions/"+uid, nil, nil, ifMatch); err != nil {
 				return nil, err
