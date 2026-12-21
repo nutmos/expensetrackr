@@ -100,14 +100,21 @@ Each user has their own preferences, stored as **one JSON object** in
 
 | Key | Type | Default | Rule |
 |-----|------|---------|------|
-| `base_currency` | ISO 4217 code | `USD` | One of the codes from `GET /api/currencies` (`pkg/money`); trimmed and upper-cased. `""` means the default |
+| `base_currency` | ISO 4217 code | the first balance's currency (`USD` before any) | One of the codes from `GET /api/currencies` (`pkg/money`); trimmed and upper-cased. `""` means the default |
 | `currencies` | array of ISO 4217 codes | `[]` | The currencies you work with. The web page's currency pickers (balance, transaction and budget forms) offer only these and `base_currency`; empty means every currency. Codes from `GET /api/currencies`, trimmed and upper-cased, stored sorted without duplicates; at most 50. The API itself still accepts any supported currency, and a record already in another currency keeps it when edited |
 
 - **Defaults:** the column stores only what the user set (`{}` for a new
-  user); responses always show every key with its effective value. The
-  server has no other default currency (balances and transactions always
-  carry their own), so `USD` (`user.DefaultBaseCurrency`) is used as a
-  neutral, widely used default.
+  user); responses always show every key with its effective value.
+- **Base currency from the first balance (issue #277):** a user who has not
+  chosen a base currency gets the currency of the first balance they add
+  (stored as if they had set it; schema v15 did the same for existing users
+  from their oldest balance), so reports and budgets are in the currency
+  their money is held in. Before any balance, `USD`
+  (`user.DefaultBaseCurrency`) is shown. A base currency chosen in Settings
+  is never changed. `GET /api/auth/me` has `base_currency_chosen` (true once
+  it was set either way). On the web page the first balance's currency
+  picker starts empty while it is false, with a note that the balance's
+  currency also becomes the base currency.
 - **Reading is tolerant:** unknown keys in a stored row are ignored and
   missing keys get their defaults, so rows written by older or newer
   versions keep working. Adding a key is a new struct field; no migration.

@@ -44,6 +44,7 @@
     typeSel.disabled = false;
     $("#b-type-note").hidden = true;
     $("#b-edit-hint").hidden = true;
+    $("#b-currency-hint").hidden = true;
     $("#b-new-hint").hidden = false;
     $("#b-delete-btn").hidden = true; // shown once an existing balance loads
     App.hideConflict(conflictBox);
@@ -53,16 +54,20 @@
   }
 
   // Default currency for a new balance: the signed-in user's base currency
-  // from Settings (preferences.base_currency in GET /api/auth/me; the API
-  // fills in its default when none was chosen). Read on every visit, so a
-  // change in Settings applies at once. "" leaves the picker empty.
+  // from Settings (preferences.base_currency in GET /api/auth/me). Read on
+  // every visit, so a change in Settings applies at once. "" leaves the
+  // picker empty: so it is for the first balance of a user who has not
+  // chosen a base currency, since that balance's currency becomes it (issue
+  // #277), rather than a default the user did not pick.
   async function defaultCurrency() {
     try {
-      const res = await fetch("/api/auth/me");
-      if (!res.ok) return "";
-      const me = await res.json();
-      return (me.preferences && me.preferences.base_currency) || "";
-    } catch (_) { return ""; }
+      const [meRes, listRes] = await Promise.all([fetch("/api/auth/me"), fetch("/api/balances?include_hidden=1")]);
+      if (!meRes.ok || !listRes.ok) return { cur: "" };
+      const [me, list] = await Promise.all([meRes.json(), listRes.json()]);
+      const cur = (me.preferences && me.preferences.base_currency) || "";
+      if (!list.count && !me.base_currency_chosen) return { cur: "", first: true };
+      return { cur };
+    } catch (_) { return { cur: "" }; }
   }
 
   async function enterForm(params) {
@@ -73,8 +78,10 @@
     if (!params.uid) {
       $("#b-form-title").textContent = "Add a balance";
       $("#b-submit-btn").textContent = "Save balance";
-      await Promise.all([App.fillCurrencySelect($("#b-currency"), { mine: true }), defaultCurrency()]).then(([, cur]) => {
-        if (my === gen && cur && !$("#b-currency").value) App.setCurrency($("#b-currency"), cur);
+      await Promise.all([App.fillCurrencySelect($("#b-currency"), { mine: true }), defaultCurrency()]).then(([, { cur, first }]) => {
+        if (my !== gen) return;
+        $("#b-currency-hint").hidden = !first;
+        if (cur && !$("#b-currency").value) App.setCurrency($("#b-currency"), cur);
       });
       if (my !== gen) return;
       $("#b-name").focus();

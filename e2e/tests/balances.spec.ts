@@ -7,6 +7,10 @@ test.describe("balances", () => {
 
     await page.getByRole("link", { name: "+ Add balance" }).click();
     await expect(page).toHaveURL(/\/balances\/new$/);
+    // No base currency chosen yet: the first balance's currency starts
+    // unpicked, since it becomes the base currency (issue #277).
+    await expect(page.locator("#b-currency-hint")).toBeVisible();
+    await expect(page.locator("#b-currency")).toHaveValue("");
     await page.getByRole("textbox", { name: "Name" }).fill("Everyday account");
     await choose(comboIn(page.locator("#balance-form"), "Base currency"), "THB", /THB/);
     await page.getByRole("textbox", { name: /^Balance/ }).fill("1500.25");
@@ -18,6 +22,8 @@ test.describe("balances", () => {
     await expect(page.locator("#flash-balances")).toBeVisible();
     const row = rowWith(page.locator('table[data-type="payment_account"]'), "Everyday account");
     await expect(row).toContainText("THB");
+    const me = await (await page.request.get("/api/auth/me")).json();
+    expect(me.preferences.base_currency).toBe("THB");
     await expect(row).toContainText("1,500.25");
     await expect(row).toContainText("Salary goes here");
 

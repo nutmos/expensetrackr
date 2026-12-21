@@ -108,6 +108,7 @@ func (s *Server) budgetsReport(c *gin.Context) {
 		return strings.Compare(a.To+" "+a.From, b.To+" "+b.From)
 	})
 	out.Budgets = report.BuildBudgets(cats, rows, rates)
+	out.ConversionError = report.BudgetsConversionError(out.Budgets)
 	c.JSON(http.StatusOK, out)
 }
 

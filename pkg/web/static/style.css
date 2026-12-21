@@ -446,7 +446,10 @@ table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--bord
 .bar-fill.bar-income, .bar-fill.bar-asset { background: var(--bar-ok); }
 .bar-fill.bar-expense, .bar-fill.bar-liability { background: var(--bar-err); }
 .bar-fill.bar-warn { background: var(--warn); }
-.bar-track.bar-unknown { background-image: repeating-linear-gradient(45deg, var(--border) 0 4px, transparent 4px 8px); }
+.bar-track.bar-unknown, .bar-track.bar-partial { background-image: repeating-linear-gradient(45deg, var(--border) 0 4px, transparent 4px 8px); }
+.warn-text { color: var(--warn-fg); }
+/* One notice for every missing exchange rate of a report (issue #277). */
+.report-notice { border-left: 3px solid var(--warn); background: var(--warn-tint); color: var(--warn-fg); border-radius: 0 6px 6px 0; padding: 8px 12px; margin: 10px 0; font-size: 0.9rem; max-width: 70ch; }
 .bar-fill.bar-neg { background-image: repeating-linear-gradient(45deg, var(--hatch) 0 4px, transparent 4px 8px); opacity: 0.75; }
 .bar-value { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.25; }
 .bar-amount { font-weight: 600; }

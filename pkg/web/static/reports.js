@@ -133,7 +133,8 @@
     const sec = el("section", "report-currency report-combined");
     sec.append(el("h3", "report-cur", `All currencies · in ${App.currencyText(conv.currency)}`));
     if (!body.combined) {
-      sec.append(el("p", "muted", "Can't combine currencies: " + (conv.error || "exchange rates unavailable") + "."));
+      sec.append(el("p", "muted", "Can't combine currencies: " + (conv.error || "exchange rates unavailable") +
+        ". Each currency is shown on its own above; the base currency can be changed in Settings."));
       return { sec, data: null };
     }
     const rates = conv.rates || [];
@@ -1233,6 +1234,14 @@
       return;
     }
     bodyEl.append(el("p", "report-range muted", `Month: ${monthTitle(body.month)}`));
+    // Missing exchange rates are stated once (issue #277); each budget still
+    // shows what it could count, and lists what it couldn't.
+    if (body.conversion_error) {
+      const note = el("p", "report-notice", `Some spending isn't counted: ${body.conversion_error}. ` +
+        "Each budget shows what it could count and lists the rest in its own currency.");
+      note.setAttribute("role", "status");
+      bodyEl.append(note);
+    }
     const chart = el("div", "bar-chart budget-chart");
     chart.setAttribute("role", "list");
     chart.setAttribute("aria-label", `Budgets for ${monthTitle(body.month)}`);
@@ -1245,22 +1254,32 @@
       label.append(el("span", "bar-sub muted", `Budget ${fmtAmount(b.budget)} ${App.currencyText(b.currency)}`));
       const track = el("div", "bar-track");
       const value = el("div", "bar-value");
-      if (b.spent === null) {
+      if (b.spent === null) { // an older server: nothing could be counted
         track.classList.add("bar-unknown");
         value.append(el("span", "bar-amount", "—"));
         value.append(el("span", "bar-note muted", b.error || "exchange rate unavailable"));
         row.title = `${b.category_name}: ${b.error || ""}`;
       } else {
         const pct = b.percent || 0;
+        // Spending without an exchange rate: the bar shows what was counted
+        // over a hatched track, since the rest of it is unknown.
+        const uncounted = (b.unconverted || []).map((u) => `${fmtAmount(u.amount)} ${u.currency}`).join(", ");
+        if (uncounted) track.classList.add("bar-partial");
         const fill = el("div", "bar-fill " + (b.over_budget ? "bar-expense" : pct >= 80 ? "bar-warn" : "bar-income"));
         const w = Math.min(100, (num(b.spent) / (num(b.budget) || 1)) * 100);
         fill.style.width = (w > 0 && w < 0.5 ? 0.5 : w) + "%";
         track.append(fill);
         value.append(el("span", "bar-amount", `${fmtAmount(b.spent)} · ${pct}%`));
-        const left = b.over_budget ? `${fmtAmount(String(b.remaining).slice(1))} over` : `${fmtAmount(b.remaining)} left`;
-        value.append(el("span", "bar-note " + (b.over_budget ? "neg-text" : "muted"), left));
-        row.title = `${b.category_name}: spent ${b.spent} of ${b.budget} ${b.currency} (${pct}%), ${b.count} transaction${b.count === 1 ? "" : "s"}` +
-          (b.other_currencies && b.other_currencies.length ? `, incl. ${b.other_currencies.join(", ")} converted` : "");
+        if (b.over_budget) {
+          value.append(el("span", "bar-note neg-text", `${fmtAmount(String(b.remaining).slice(1))} over`));
+        } else if (uncounted) {
+          value.append(el("span", "bar-note warn-text", `+ ${uncounted} not counted`));
+        } else {
+          value.append(el("span", "bar-note muted", `${fmtAmount(b.remaining)} left`));
+        }
+        row.title = `${b.category_name}: spent ${uncounted ? "at least " : ""}${b.spent} of ${b.budget} ${b.currency} (${pct}%), ${b.count} transaction${b.count === 1 ? "" : "s"}` +
+          (uncounted ? `; ${uncounted} not counted (${b.error})` :
+            b.other_currencies && b.other_currencies.length ? `, incl. ${b.other_currencies.join(", ")} converted` : "");
       }
       track.setAttribute("aria-hidden", "true");
       row.append(label, track, value);

@@ -81,7 +81,7 @@ user plans to spend in it each calendar month.
 | Field | In requests | In responses |
 |---|---|---|
 | `budget` | optional decimal (string or number, like transaction amounts); omitted, `null` or `""` = no budget | decimal string, or `null` |
-| `budget_currency` | ISO 4217 code (case-insensitive); defaults to the user's `base_currency` when a budget is sent without one; ignored without a budget | code, or `null` |
+| `budget_currency` | ISO 4217 code (case-insensitive); when a budget is sent without one: on `PUT`, the budget's current currency if it has one, else the currency the user has the most expenses in over the past year, else their `base_currency` (issue #277; `GET /api/categories` returns it as `default_budget_currency`, and the web form starts with it); ignored without a budget | code, or `null` |
 | `budget_minor` | accepted and ignored | `budget` in minor units, or `null` |
 
 - An income category with a budget is a **422** (`fields.budget`); a zero,
