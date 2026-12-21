@@ -169,8 +169,8 @@ those rows a destination or a category.
 
 **Web UI.** The balance edit page notes that a typed balance/debt is recorded
 as a Balance Adjustment. On the transactions list, adjustments have their own
-style, the label "Balance Adjustment", a signed amount (+/−) and Edit/Delete
-like other rows, and are **excluded from the expense/income totals** (like
+style, the label "Balance Adjustment", a signed amount (+/−) and the same
+Edit/Share menu as other rows (Delete is on the edit page), and are **excluded from the expense/income totals** (like
 transfers). The list has a Type filter. The edit form of an adjustment keeps
 its type (shown, not changeable) and has a **Direction** field (Increase /
 Decrease, with a hint saying whether it moves the balance or the debt); the

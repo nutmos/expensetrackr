@@ -570,11 +570,12 @@
       tr.append(cell(negText(e.amount_after), liability ? "num debt-text" : "num"));
       const actions = document.createElement("td");
       actions.className = "actions-cell";
-      actions.append(link("Edit", `/transactions/${encodeURIComponent(e.uid)}/edit`, "button edit"));
-      actions.append(App.shareButton(() => entryShareInfo(e, b)));
-      // Delete here too (balance adjustments included, issue #194); a
-      // beginning balance goes only together with its balance.
-      if (e.type !== "beginning_balance") actions.append(button("Delete", "danger", () => deleteEntry(e, b)));
+      // One actions menu (issue #276); Delete is on the edit page.
+      actions.append(App.rowMenu({
+        editHref: `/transactions/${encodeURIComponent(e.uid)}/edit`,
+        shareInfo: () => entryShareInfo(e, b),
+        label: `Actions for ${e.amount} ${e.currency}${e.note ? ", " + e.note : ""}`,
+      }));
       tr.append(actions);
       tbody.append(tr);
     }
@@ -614,30 +615,6 @@
       api: `/api/transactions/${uid}`, mcp: "get_transaction",
       url: `${location.origin}/transactions/${uid}/edit`,
     };
-  }
-
-  // Deletes one of the balance's transactions and reloads the page. The
-  // statement rows carry no version, so this DELETE is sent without If-Match.
-  async function deleteEntry(e, b) {
-    const adj = e.type === "balance_adjustment";
-    const revert = adj
-      ? `\n\nThis balance adjustment ${e.money_in ? (b.kind === "liability" ? "lowered the debt of" : "raised") : (b.kind === "liability" ? "raised the debt of" : "lowered")} ${b.name}; deleting it reverts that change.`
-      : "";
-    const what = adj ? "balance adjustment" : (TX_TYPE_LABEL[e.type] || e.type).toLowerCase();
-    if (!confirm(`Delete this ${what} of ${e.amount} ${e.currency} at ${App.fmtDateTime(e.spent_at)}?${revert}`)) return;
-    let res;
-    try {
-      res = await fetch(`/api/transactions/${encodeURIComponent(e.uid)}`, { method: "DELETE" });
-    } catch (err) {
-      alert("Network error: " + err.message);
-      return;
-    }
-    if (!res.ok && res.status !== 404) {
-      alert("Delete failed (" + res.status + ")");
-      return;
-    }
-    App.setFlash("balances", `Deleted ${e.amount} ${e.currency} (${TX_TYPE_LABEL[e.type] || e.type}).`);
-    await loadDetail(App.takeFlash(["balances"], "balance-detail"));
   }
 
   function applyDetailFilter() {

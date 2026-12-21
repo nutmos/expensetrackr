@@ -110,6 +110,189 @@
     return b;
   }
 
+  // ---- Row actions menu (issue #276) -----------------------------------------
+  // One "⋯" button per table row opens a small menu (Edit, Share), so a row's
+  // actions take one narrow column instead of three buttons that pushed past
+  // the card. Delete lives on the edit page only. The menu is a single
+  // element in <body> placed with position: fixed, so the table's scrolling
+  // wrapper does not clip it. Keyboard: Enter/Space/↓ open it on the first
+  // item, ↑/↓ move, Escape closes and returns focus, Tab closes.
+  let rowMenuEl = null;
+  let rowMenuTrigger = null;
+
+  function dotsIcon() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "row-menu-icon");
+    for (const cx of [5, 12, 19]) {
+      const c = document.createElementNS(NS, "circle");
+      c.setAttribute("cx", cx);
+      c.setAttribute("cy", 12);
+      c.setAttribute("r", 1.9);
+      svg.append(c);
+    }
+    return svg;
+  }
+
+  // Pencil outline for the menu's Edit item (styled like the share icon).
+  function pencilIcon() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "share-icon");
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", "M16.5 3.5l4 4L8 20H4v-4z");
+    svg.append(path);
+    return svg;
+  }
+
+  function closeRowMenu(focusTrigger) {
+    if (!rowMenuEl || rowMenuEl.hidden) return;
+    rowMenuEl.hidden = true;
+    rowMenuEl.replaceChildren();
+    const t = rowMenuTrigger;
+    rowMenuTrigger = null;
+    if (t) {
+      t.setAttribute("aria-expanded", "false");
+      t.closest("tr")?.classList.remove("menu-open");
+      if (focusTrigger) t.focus();
+    }
+  }
+
+  function placeRowMenu() {
+    const r = rowMenuTrigger.getBoundingClientRect();
+    const m = rowMenuEl.getBoundingClientRect();
+    const gap = 4;
+    // Right edges line up (the button sits at the row's end); open upward
+    // when there is no room below.
+    let left = Math.max(8, Math.min(r.right - m.width, window.innerWidth - m.width - 8));
+    let top = r.bottom + gap;
+    if (top + m.height > window.innerHeight - 8 && r.top - gap - m.height >= 8) top = r.top - gap - m.height;
+    rowMenuEl.style.left = `${Math.round(left)}px`;
+    rowMenuEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function ensureRowMenu() {
+    if (rowMenuEl) return rowMenuEl;
+    rowMenuEl = document.createElement("div");
+    rowMenuEl.className = "row-menu";
+    rowMenuEl.setAttribute("role", "menu");
+    rowMenuEl.hidden = true;
+    document.body.append(rowMenuEl);
+    rowMenuEl.addEventListener("keydown", (ev) => {
+      const items = [...rowMenuEl.querySelectorAll('[role="menuitem"]')];
+      const i = items.indexOf(document.activeElement);
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        const step = ev.key === "ArrowDown" ? 1 : -1;
+        items[(i + step + items.length) % items.length]?.focus();
+      } else if (ev.key === "Home" || ev.key === "End") {
+        ev.preventDefault();
+        items[ev.key === "Home" ? 0 : items.length - 1]?.focus();
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation(); // not the page's Escape = Cancel
+        closeRowMenu(true);
+      } else if (ev.key === "Tab") {
+        closeRowMenu(true);
+      }
+    });
+    document.addEventListener("pointerdown", (ev) => {
+      if (rowMenuEl.hidden) return;
+      if (rowMenuEl.contains(ev.target) || rowMenuTrigger?.contains(ev.target)) return;
+      closeRowMenu(false);
+    });
+    // The menu is fixed to the viewport: on scroll it follows its button,
+    // and closes once the button has left the screen.
+    const follow = () => {
+      if (rowMenuEl.hidden || !rowMenuTrigger) return;
+      const r = rowMenuTrigger.getBoundingClientRect();
+      if (!rowMenuTrigger.isConnected || r.bottom < 0 || r.top > window.innerHeight) closeRowMenu(false);
+      else placeRowMenu();
+    };
+    window.addEventListener("scroll", follow, { capture: true, passive: true });
+    window.addEventListener("resize", follow);
+    window.addEventListener("popstate", () => closeRowMenu(false));
+    return rowMenuEl;
+  }
+
+  function openRowMenu(trigger, build, focusFirst) {
+    const menu = ensureRowMenu();
+    closeRowMenu(false);
+    rowMenuTrigger = trigger;
+    menu.replaceChildren(...build());
+    menu.setAttribute("aria-label", trigger.getAttribute("aria-label") || "Actions");
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    trigger.closest("tr")?.classList.add("menu-open");
+    placeRowMenu();
+    if (focusFirst) menu.querySelector('[role="menuitem"]')?.focus();
+  }
+
+  // A row's actions button. editHref: the record's edit page; shareInfo():
+  // what Share hands over (see share above); label: names the record for
+  // screen readers, e.g. "Actions for 30.00 USD, Mistake".
+  function rowMenu({ editHref, shareInfo, label }) {
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "row-menu-btn";
+    trigger.setAttribute("aria-haspopup", "menu");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-label", label || "Actions");
+    trigger.title = "Edit or share";
+    trigger.append(dotsIcon());
+
+    const build = () => {
+      const items = [];
+      if (editHref) {
+        const edit = link("", editHref, "row-menu-item");
+        const text = document.createElement("span");
+        text.textContent = "Edit";
+        edit.append(pencilIcon(), text);
+        edit.setAttribute("role", "menuitem");
+        edit.addEventListener("click", () => closeRowMenu(false));
+        items.push(edit);
+      }
+      if (shareInfo) {
+        const sh = document.createElement("button");
+        sh.type = "button";
+        sh.className = "row-menu-item";
+        sh.setAttribute("role", "menuitem");
+        const text = document.createElement("span");
+        text.textContent = "Share";
+        sh.append(shareIcon(), text);
+        sh.title = "Copy a link and reference to this record, e.g. for an AI agent";
+        sh.addEventListener("click", async () => {
+          await share(sh, shareInfo());
+          // Leave "Copied ✓" up long enough to read, then close.
+          setTimeout(() => { if (rowMenuTrigger === trigger) closeRowMenu(true); }, 900);
+        });
+        items.push(sh);
+      }
+      return items;
+    };
+
+    trigger.addEventListener("click", (ev) => {
+      if (rowMenuTrigger === trigger) { closeRowMenu(false); return; }
+      // detail is 0 for a keyboard "click" (Enter/Space): focus the first item.
+      openRowMenu(trigger, build, ev.detail === 0);
+    });
+    trigger.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowDown" && rowMenuTrigger !== trigger) {
+        ev.preventDefault();
+        openRowMenu(trigger, build, true);
+      } else if (ev.key === "Escape" && rowMenuTrigger === trigger) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeRowMenu(true);
+      }
+    });
+    return trigger;
+  }
+
   function clearErrors(form) {
     form.querySelectorAll(".err").forEach((el) => (el.textContent = ""));
     form.querySelectorAll("input, select").forEach((el) => el.classList.remove("invalid"));
@@ -521,7 +704,7 @@
   window.App = {
     dateFilter, rememberDateFilter, currentMonthRange,
     setDateRange, labelCells, loadCurrencies, loadPreferences, currencyText, setCurrency, fillCurrencySelect, fmtAmount, fmtBalance, fmtDateTime, fmtDate, fmtTime, uses12Hour,
-    $, cell, button, link, share, shareText, shareButton, clearErrors, showFieldErrors, setStatus,
+    $, cell, button, link, share, shareText, shareButton, rowMenu, clearErrors, showFieldErrors, setStatus,
     setFlash, takeFlash, route, navigate, returnToList, replaceQuery, ifMatch, showConflict, hideConflict,
     isUUID: (s) => UUID_RE.test(s),
     // Paths of a balance's transactions page (/balances/<uid>).
