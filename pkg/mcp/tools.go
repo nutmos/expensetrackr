@@ -425,38 +425,24 @@ func splitsSchema(desc string) map[string]any {
 // given returns the fields that were set, keyed by API name.
 func (f txFields) given() map[string]string {
 	m := map[string]string{}
-	put := func(k string, v *string) {
-		if v != nil {
-			m[k] = *v
-		}
-	}
-	putD := func(k string, v *decimal) {
-		if v != nil {
-			m[k] = string(*v)
-		}
-	}
-	put("type", f.Type)
-	putD("amount", f.Amount)
-	put("currency", f.Currency)
-	put("balance_uid", f.BalanceUID)
-	put("to_balance_uid", f.ToBalanceUID)
-	put("category_uid", f.CategoryUID)
-	put("spent_at", f.SpentAt)
-	put("note", f.Note)
-	putD("to_amount", f.ToAmount)
-	put("to_currency", f.ToCurrency)
-	put("import_ref", f.ImportRef)
-	putD("foreign_amount", f.ForeignAmount)
-	put("foreign_currency", f.ForeignCurrency)
-	putD("interest_amount", f.InterestAmount)
-	putD("fee_amount", f.FeeAmount)
-	putD("gain_loss", f.GainLoss)
-	if f.EntireAssetSale != nil {
-		m["entire_asset_sale"] = strconv.FormatBool(*f.EntireAssetSale)
-	}
-	if f.CloseAccount != nil {
-		m["close_account"] = strconv.FormatBool(*f.CloseAccount)
-	}
+	putStr(m, "type", f.Type)
+	putDec(m, "amount", f.Amount)
+	putStr(m, "currency", f.Currency)
+	putStr(m, "balance_uid", f.BalanceUID)
+	putStr(m, "to_balance_uid", f.ToBalanceUID)
+	putStr(m, "category_uid", f.CategoryUID)
+	putStr(m, "spent_at", f.SpentAt)
+	putStr(m, "note", f.Note)
+	putDec(m, "to_amount", f.ToAmount)
+	putStr(m, "to_currency", f.ToCurrency)
+	putStr(m, "import_ref", f.ImportRef)
+	putDec(m, "foreign_amount", f.ForeignAmount)
+	putStr(m, "foreign_currency", f.ForeignCurrency)
+	putDec(m, "interest_amount", f.InterestAmount)
+	putDec(m, "fee_amount", f.FeeAmount)
+	putDec(m, "gain_loss", f.GainLoss)
+	putBool(m, "entire_asset_sale", f.EntireAssetSale)
+	putBool(m, "close_account", f.CloseAccount)
 	return m
 }
 
@@ -647,21 +633,8 @@ var editable = []string{"type", "amount", "currency", "balance_uid", "to_balance
 // mergeUpdate builds the PUT body: the current record's editable fields with
 // changes applied, cleaned up for the resulting type.
 func mergeUpdate(cur map[string]any, changes map[string]string) (map[string]string, error) {
-	curStr := func(k string) string {
-		if v, ok := cur[k]; ok && v != nil {
-			return fmt.Sprint(v)
-		}
-		return ""
-	}
-	body := map[string]string{}
-	for _, k := range editable {
-		if v := curStr(k); v != "" {
-			body[k] = v
-		}
-	}
-	for k, v := range changes {
-		body[k] = v
-	}
+	curStr := func(k string) string { return fieldStr(cur, k) }
+	body := mergeFields(cur, editable, changes)
 	typ := helper.Normalize(body["type"])
 	if typ != "balance_adjustment" && typ != "beginning_balance" {
 		delete(body, "adjustment_direction") // let the API reject an explicit one
