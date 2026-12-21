@@ -386,8 +386,10 @@
     }
     if (sel.multiple) {
       // keep: the uids to select; none left (or none given) = the first balance.
+      // sel._dropped: how many asked-for uids are not offered (hidden or gone).
       const want = new Set(keep);
       for (const o of sel.options) o.selected = want.has(o.value);
+      sel._dropped = want.size - sel.selectedOptions.length;
       if (!sel.selectedOptions.length) sel.options[0].selected = true;
       if (sel._msel) sel._msel.sync();
       return;
@@ -405,6 +407,17 @@
     await fillBalanceSelect(rbSel, keep);
     rbQuery();
     await loadBalanceTransactions();
+    noteDropped(rbSel);
+  }
+
+  // A link may name balances that are hidden (or deleted) since: say they
+  // were left out instead of silently showing others.
+  function noteDropped(sel) {
+    const n = sel._dropped || 0;
+    sel._dropped = 0;
+    if (!n || !bodyEl.childElementCount) return;
+    bodyEl.prepend(el("p", "muted small",
+      `${n === 1 ? "A balance" : n + " balances"} in the link ${n === 1 ? "is" : "are"} hidden or no longer ${n === 1 ? "exists" : "exist"}, so ${n === 1 ? "it is" : "they are"} not shown. Unhide ${n === 1 ? "it" : "them"} under Balances to report on ${n === 1 ? "it" : "them"}.`));
   }
 
   const rbUIDs = () => [...rbSel.selectedOptions].map((o) => o.value).filter(Boolean);
@@ -502,7 +515,7 @@
     const head = el("div", "report-statement-head");
     head.append(el("h3", "report-cur", `${b.name} · ${App.currencyText(b.currency)}`));
     head.append(el("p", "report-range muted",
-      `${TYPE_LABEL[b.type] || b.type}${b.hidden ? " (hidden)" : ""} · Period: ${rangeText(from, to)}`));
+      `${TYPE_LABEL[b.type] || b.type} · Period: ${rangeText(from, to)}`));
     sec.append(head);
 
     const summary = el("dl", "report-summary");
@@ -641,6 +654,7 @@
     await fillBalanceSelect(rmSel, keep);
     rmQuery();
     await loadBalanceMovement();
+    noteDropped(rmSel);
   }
 
   const rmUIDs = () => [...rmSel.selectedOptions].map((o) => o.value).filter(Boolean);
@@ -776,7 +790,7 @@
     const head = el("div", "report-statement-head");
     head.append(el("h3", "report-cur", `${b.name} · ${App.currencyText(b.currency)}`));
     head.append(el("p", "report-range muted",
-      `${TYPE_LABEL[b.type] || b.type}${b.hidden ? " (hidden)" : ""} · Period: ${spanText(points, from, to)} · ` +
+      `${TYPE_LABEL[b.type] || b.type} · Period: ${spanText(points, from, to)} · ` +
       intervalCount(points.length, body.interval)));
     bodyEl.append(head);
 

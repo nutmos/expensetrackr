@@ -1047,7 +1047,7 @@ paths:
       operationId: assetsLiabilitiesReport
       summary: Current assets and liabilities
       description: |
-        The logged-in user's balances now, per currency: total assets (balances of
+        The logged-in user's balances now, hidden ones left out, per currency: total assets (balances of
         `payment_account` and `other_asset`), total liabilities (debts of `credit_card` and
         `other_liability`) and net worth, then totals per balance type and every account
         (assets first, then liabilities, each largest first). An amount may be negative (an
