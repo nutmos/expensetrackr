@@ -70,8 +70,8 @@ func TestEmbeddedAssets(t *testing.T) {
 		t.Error("#amount is not a calculator field (data-calc=\"keypad\")")
 	}
 	// Share (issue #247): transaction rows, balance rows, a balance's page
-	// and its transaction rows. Transaction rows share through their actions
-	// menu (issue #276).
+	// and its transaction rows. Rows share through their actions menu
+	// (issues #276 and #285).
 	if !strings.Contains(html, `id="bd-share"`) {
 		t.Error("index.html has no #bd-share (Share on a balance's page)")
 	}
@@ -79,12 +79,16 @@ func TestEmbeddedAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(bal), "App.shareButton(") {
-		t.Error("balances.js has no Share button on balance rows")
-	}
-	for name, src := range map[string]string{"balances.js": string(bal), "transactions.js": string(tx)} {
-		if !regexp.MustCompile(`App\.rowMenu\(\{\s*editHref:[^\n]*\n\s*shareInfo:`).MatchString(src) {
-			t.Errorf("%s has no Share in its transaction rows' actions menu", name)
+	// balances.js has two menus with Share: on balance rows and on a
+	// balance's transaction rows.
+	shareMenu := regexp.MustCompile(`App\.rowMenu\(\{\s*editHref:[^\n]*\n\s*shareInfo:`)
+	for name, want := range map[string]int{"balances.js": 2, "transactions.js": 1} {
+		src := string(tx)
+		if name == "balances.js" {
+			src = string(bal)
+		}
+		if got := len(shareMenu.FindAllString(src, -1)); got < want {
+			t.Errorf("%s has %d row actions menu(s) with Share, want %d", name, got, want)
 		}
 	}
 	// Absolute asset paths, so nested page URLs (/x/<uid>/edit) load them.

@@ -279,26 +279,30 @@
     return cell(App.fmtBalance(value ?? ""), debt ? "num debt-text" : "num");
   }
 
+  // One table per balance type (issue #285): empty groups are left out (the
+  // "+ Add balance" link at the top adds any type), a description sits under
+  // the name instead of in a column of its own, and a row's actions are one
+  // menu right after its amounts (as on transaction lists, issue #276).
   function renderGroups(items, highlightUID) {
     groupsEl.replaceChildren();
+    if (items.length) {
+      const hint = document.createElement("p");
+      hint.className = "muted small";
+      hint.textContent = "Select a name to see that balance's transactions.";
+      groupsEl.append(hint);
+    }
     for (const t of TYPES) {
       const rows = items.filter((b) => b.type === t.id);
+      if (rows.length === 0) continue;
       const h = document.createElement("h3");
       h.textContent = `${t.label} (${rows.length})`;
       groupsEl.append(h);
-      if (rows.length === 0) {
-        const p = document.createElement("p");
-        p.className = "group-empty";
-        p.textContent = "None yet.";
-        groupsEl.append(p);
-        continue;
-      }
       const table = document.createElement("table");
       table.className = "balance-table";
       table.dataset.type = t.id;
       const head = t.kind === "asset"
-        ? ["Name", "Currency", "Balance", "Description", ""]
-        : ["Name", "Currency", "Debt", "Limit", "Available", "Description", ""];
+        ? ["Name", "Currency", "Balance", ""]
+        : ["Name", "Currency", "Debt", "Limit", "Available", ""];
       const thead = document.createElement("thead");
       const htr = document.createElement("tr");
       head.forEach((label, i) => {
@@ -307,7 +311,6 @@
         if (["Balance", "Debt", "Limit", "Available"].includes(label)) th.className = "num";
         if (label === "Name") th.className = "col-name";
         if (label === "Currency") th.className = "col-cur";
-        if (label === "Description") th.className = "col-desc";
         if (i === head.length - 1) { th.className = "col-actions"; th.setAttribute("aria-label", "Actions"); }
         htr.append(th);
       });
@@ -320,7 +323,9 @@
         if (b.hidden) tr.classList.add("is-hidden");
         // The name opens the balance's transactions (issue #175).
         const nameTd = document.createElement("td");
-        nameTd.append(link(b.name, `/balances/${encodeURIComponent(b.uid)}`, "balance-link"));
+        const nameLink = link(b.name, `/balances/${encodeURIComponent(b.uid)}`, "balance-link");
+        nameLink.title = `Show the transactions of “${b.name}”`;
+        nameTd.append(nameLink);
         if (b.hidden) {
           const badge = document.createElement("span");
           badge.className = "badge hidden-badge";
@@ -335,22 +340,30 @@
           badge.title = "Debt is higher than the limit";
           nameTd.append(badge);
         }
+        if (b.description) {
+          const desc = document.createElement("span");
+          desc.className = "muted balance-desc";
+          desc.textContent = b.description;
+          nameTd.append(desc);
+        }
         tr.append(nameTd, cell(App.currencyText(b.currency)));
         if (t.kind === "asset") {
           tr.append(moneyCell(b.balance));
         } else {
           tr.append(moneyCell(b.debt, true), moneyCell(b.limit), moneyCell(b.available));
         }
-        tr.append(cell(b.description || "", "note"));
         const actions = document.createElement("td");
         actions.className = "actions-cell";
         actions.append(
-          link("Edit", `/balances/${encodeURIComponent(b.uid)}/edit`, "button edit"),
-          App.shareButton(() => balanceShareInfo(b, b.kind === "liability" ? b.debt : b.balance)),
           // Delete (and Hide, offered from its dialog) is on the edit page
           // (issue #226); only a hidden balance (listed with "Show hidden")
           // gets a button here, to show it again.
           ...(b.hidden ? [button("Show", "edit", () => setHidden(b, false))] : []),
+          App.rowMenu({
+            editHref: `/balances/${encodeURIComponent(b.uid)}/edit`,
+            shareInfo: () => balanceShareInfo(b, b.kind === "liability" ? b.debt : b.balance),
+            label: `Actions for ${b.name}`,
+          }),
         );
         tr.append(actions);
         // Column names for the narrow-screen card layout (style.css).
@@ -401,7 +414,11 @@
       renderTotals(body.totals);
       const hiddenN = body.balances.filter((b) => b.hidden).length;
       listStatus.textContent = body.count === 0
-        ? (showHidden.checked ? "No balances yet." : "No balances shown (hidden ones are not listed).")
+        // With empty groups left out (issue #285), this line is the page's
+        // empty state: say how to add one.
+        ? (showHidden.checked
+          ? "No balances yet. Add one with “+ Add balance”."
+          : "No balances to show. Add one with “+ Add balance” (hidden balances are listed with “Show hidden”).")
         : `${body.count} balance(s)` + (hiddenN ? `, ${hiddenN} hidden.` : ".");
     } catch (err) {
       if (my === gen) listStatus.textContent = "Failed to load balances: " + err.message;
