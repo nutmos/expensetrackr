@@ -37,3 +37,23 @@ func TestRescaleMinor(t *testing.T) {
 		t.Errorf("same scale must copy: %s", got)
 	}
 }
+
+func TestPow10(t *testing.T) {
+	for _, n := range []int{0, 1, 2, 18, 39, 40, 45} {
+		want := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil)
+		if got := Pow10(n); got.Cmp(want) != 0 {
+			t.Errorf("Pow10(%d) = %s, want %s", n, got, want)
+		}
+	}
+	// The result is the caller's: changing it must not change later results.
+	Pow10(3).SetInt64(7)
+	if got := Pow10(3); got.Int64() != 1000 {
+		t.Fatalf("Pow10(3) after mutating an earlier result = %s, want 1000", got)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Pow10(-1) did not panic")
+		}
+	}()
+	Pow10(-1)
+}

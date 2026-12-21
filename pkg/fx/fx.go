@@ -300,8 +300,7 @@ func FormatRate(r *big.Rat) string {
 
 // roundHalfUp formats a non-negative r with exactly decimals digits after the point.
 func roundHalfUp(r *big.Rat, decimals int) string {
-	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimals)), nil)
-	x := new(big.Rat).Mul(r, new(big.Rat).SetInt(scale))
+	x := new(big.Rat).Mul(r, new(big.Rat).SetInt(money.Pow10(decimals)))
 	x.Add(x, big.NewRat(1, 2))
 	n := new(big.Int).Quo(x.Num(), x.Denom()) // floor for x >= 0
 	s := n.String()
@@ -321,7 +320,7 @@ func Convert(amountMinor int64, fromScale int, rate string, toScale int) (int64,
 	if !ok || r.Sign() <= 0 {
 		return 0, fmt.Errorf("invalid rate %q", rate)
 	}
-	x := new(big.Rat).SetFrac(big.NewInt(amountMinor), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(fromScale)), nil))
+	x := new(big.Rat).SetFrac(big.NewInt(amountMinor), money.Pow10(fromScale))
 	x.Mul(x, r)
 	minor, err := money.ParseAmount(roundHalfUp(x, toScale), toScale)
 	if err != nil {
@@ -333,7 +332,7 @@ func Convert(amountMinor int64, fromScale int, rate string, toScale int) (int64,
 // ManualRate is toMinor/amountMinor as a rate (destination per 1 source unit).
 func ManualRate(amountMinor int64, fromScale int, toMinor int64, toScale int) string {
 	r := new(big.Rat).SetFrac(
-		new(big.Int).Mul(big.NewInt(toMinor), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(fromScale)), nil)),
-		new(big.Int).Mul(big.NewInt(amountMinor), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(toScale)), nil)))
+		new(big.Int).Mul(big.NewInt(toMinor), money.Pow10(fromScale)),
+		new(big.Int).Mul(big.NewInt(amountMinor), money.Pow10(toScale)))
 	return FormatRate(r)
 }
