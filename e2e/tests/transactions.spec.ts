@@ -12,6 +12,12 @@ async function setup(api: Api) {
 const form = (page: Page) => page.locator("#transaction-form");
 const combo = (page: Page, id: string) => page.locator(`#cb-${id}-input`);
 
+// Opens a list row's actions menu and picks an item (issue #276).
+async function rowActions(page: Page, rowText: string, item: string) {
+  await rowWith(page.locator("#transaction-table"), rowText).getByRole("button", { name: /^Actions for/ }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: item }).click();
+}
+
 test.describe("transactions", () => {
   test("add an expense through the form; the balance goes down", async ({ page, api }) => {
     const { wallet } = await setup(api);
@@ -89,7 +95,7 @@ test.describe("transactions", () => {
     expect((await api.getBalance(wallet.uid)).balance).toBe("90.00");
 
     await page.goto("/transactions");
-    await rowWith(page.locator("#transaction-table"), "Coffee").getByRole("link", { name: "Edit" }).click();
+    await rowActions(page, "Coffee", "Edit");
     await expect(page.locator("#form-title")).toContainText("Edit expense");
     await expect(page.locator("#amount")).toHaveValue("10.00");
     await page.locator("#amount").fill("4.50");
@@ -108,13 +114,17 @@ test.describe("transactions", () => {
       spent_at: new Date().toISOString(), note: "Mistake",
     });
 
+    // Delete is on the edit page, not in the list (issue #276).
     await page.goto("/transactions");
     const row = rowWith(page.locator("#transaction-table"), "Mistake");
+    await expect(row.getByRole("button", { name: "Delete" })).toHaveCount(0);
+    await rowActions(page, "Mistake", "Edit");
     page.once("dialog", (d) => {
       expect(d.message()).toContain("30.00 USD");
       void d.accept();
     });
-    await row.getByRole("button", { name: "Delete" }).click();
+    await page.locator("#delete-btn").click();
+    await expect(page).toHaveURL(/\/transactions(\?.*)?$/);
     await expect(row).toHaveCount(0);
     expect((await api.getBalance(wallet.uid)).balance).toBe("100.00");
   });
@@ -187,4 +197,66 @@ test.describe("transactions", () => {
     await page.goForward();
     await expect(page.getByRole("heading", { name: "What kind of transaction?" })).toBeVisible();
   });
+  test("row actions: one menu with Edit and Share, usable from the keyboard", async ({ page, api }) => {
+    const { wallet, food } = await setup(api);
+    await api.createTransaction({
+      type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "8.00", currency: "USD",
+      spent_at: new Date().toISOString(), note: "Tea",
+    });
+    await page.goto("/transactions");
+    const trigger = rowWith(page.locator("#transaction-table"), "Tea").getByRole("button", { name: /^Actions for/ });
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(menu.getByRole("menuitem")).toHaveText(["Edit", "Share"]);
+    await expect(menu.getByRole("menuitem", { name: "Edit" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.getByRole("menuitem", { name: "Share" })).toBeFocused();
+    // Escape closes the menu only (the list stays) and returns focus.
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(page).toHaveURL(/\/transactions(\?.*)?$/);
+    // A click elsewhere closes it too.
+    await trigger.click();
+    await expect(menu).toBeVisible();
+    await page.locator("h1, h2").first().click();
+    await expect(menu).toBeHidden();
+  });
+
+  // Issue #276: at common desktop widths the actions column stays inside the
+  // table (nothing clipped by the card), and stays narrow.
+  for (const width of [1280, 1360, 1440]) {
+    test(`row actions fit inside the table at ${width}px`, async ({ page, api }) => {
+      const set = await api.createBalance({ name: "SET50 Index Fund", currency: "THB", balance: "1000.00" });
+      const kb = await api.createBalance({ name: "KBank Savings", currency: "THB", balance: "5000.00" });
+      const food = await api.createCategory({ name: "Food", type: "expense" });
+      const now = new Date().toISOString();
+      await api.createTransaction({
+        type: "expense", balance_uid: set.uid, category_uid: food.uid, amount: "1234567.89", currency: "THB",
+        spent_at: now, note: "A fairly long note about a dinner with the whole team after the quarterly review",
+      });
+      await api.createTransaction({ type: "transfer", balance_uid: kb.uid, to_balance_uid: set.uid, amount: "250.00", currency: "THB", spent_at: now, note: "Monthly top-up" });
+
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/transactions");
+      const table = page.locator("#transaction-table");
+      await expect(rowWith(table, "Monthly top-up")).toBeVisible();
+      const wrap = await page.locator("#view-transactions .table-wrap").boundingBox();
+      const cells = table.locator("tbody td.actions-cell");
+      expect(await cells.count()).toBeGreaterThanOrEqual(2);
+      for (const c of await cells.all()) {
+        const btn = await c.getByRole("button", { name: /^Actions for/ }).boundingBox();
+        const cell = await c.boundingBox();
+        expect(btn!.x + btn!.width).toBeLessThanOrEqual(wrap!.x + wrap!.width + 0.5);
+        expect(cell!.width).toBeLessThan(60);
+      }
+      // No sideways scrolling inside the card.
+      const overflow = await page.locator("#view-transactions .table-wrap").evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+    });
+  }
 });

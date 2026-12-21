@@ -95,8 +95,8 @@ confirmations use human labels instead. For example, an edit page is titled
 "Edit transaction: 120.50 THB, 2026-10-08 12:30:00" or "Edit balance “Wallet”".
 
 **Share** (issue #247). Transaction rows (on the transactions list and on a
-balance's page) and balance rows have a **Share** icon button (a tray with an
-arrow), and a balance's page has a **Share** button next to **Edit balance**,
+balance's page) have **Share** in their actions menu, balance rows have a
+**Share** icon button (a tray with an arrow), and a balance's page has a **Share** button next to **Edit balance**,
 for pointing an AI agent (or a person) at that record. It shares a short text:
 a human summary, the record's uid, how to fetch it (`GET /api/transactions/<uid>`
 or MCP `get_transaction`; `GET /api/balances/<uid>` or MCP `get_balance`) and a
@@ -111,16 +111,24 @@ Link: https://expenses.example.com/transactions/0f8c…/edit
 
 On phones and tablets (coarse pointer) it opens the system share sheet; elsewhere
 it copies the text to the clipboard and the button briefly shows a check mark
-("Copied ✓" on the balance page).
+("Copied ✓" on the balance page and in a row's actions menu, which then closes).
 Without clipboard access (e.g. plain http on another host) the text is shown in
 a prompt to copy by hand. This shared text is the only place a uid is given
 to the user; it is still never rendered on the page.
 
 **Navigation**
 
-- List pages are browse-only: list, filters, totals, and per-row **Edit** /
-  **Delete** actions (balances: **Edit** only; Delete is on the balance's
-  edit page, issue #226). There is no inline form.
+- List pages are browse-only: list, filters, totals, and per-row actions
+  (balances: **Edit** only; Delete is on the balance's edit page, issue #226).
+  There is no inline form.
+- **Transaction row actions** (issue #276): on the transactions list and on a
+  balance's page each row has one "⋯" button that opens a small menu with
+  **Edit** and **Share**, so the actions take a single narrow column and
+  Account and Note keep the room. It opens on click or tap; from the keyboard
+  Enter, Space or ↓ open it on the first item, ↑/↓ move, Escape closes it and
+  returns focus to the button. Clicking elsewhere closes it, and it follows
+  its row while the page scrolls. **Delete** is on the transaction's edit
+  page only, which keeps it a deliberate step.
 - The **+ Add …** button at the top right of each list opens its add page.
   **Edit** on a row opens the edit page. Both are real links, so they can also
   open in a new tab.
@@ -150,15 +158,15 @@ to the user; it is still never rendered on the page.
   adjustments are excluded from both. A repayment's interest and fees are shown
   under its amount.
 - **Balance Adjustment** rows (recorded by manual balance edits) have their
-  own style and label, a signed amount (+/−), and Edit/Delete like other
-  rows. Their edit form keeps the type (shown but disabled), lets you pick
+  own style and label, a signed amount (+/−), and the same actions menu and
+  edit-page Delete as other rows. Their edit form keeps the type (shown but disabled), lets you pick
   any balance, and adds a **Direction** select (Increase / Decrease) with a
   hint saying whether it raises or lowers the balance or the debt. Saving
   moves the balance(s) by the difference; deleting (after a confirmation
   that says so) reverts the change.
 - **Beginning Balance** rows (one per balance, recorded when it is created)
-  look like balance adjustments, with a signed amount, but have **Edit only**
-  (no Delete). Their edit form keeps the type and the balance (both shown,
+  look like balance adjustments, with a signed amount, but their edit page
+  has no Delete. Their edit form keeps the type and the balance (both shown,
   disabled), has the **Direction** select (Increase = started at the amount,
   Decrease = started below zero), and accepts an amount of 0. A transaction
   dated before it moves it back to that date. The new-balance form says that
