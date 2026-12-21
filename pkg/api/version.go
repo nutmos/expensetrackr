@@ -1,10 +1,13 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/nutmos/expensetrackr/pkg/store"
 
 	"github.com/gin-gonic/gin"
 )
@@ -98,4 +101,63 @@ func writeVersionConflict(c *gin.Context, what string, current any, version int6
 		},
 		Current: current,
 	})
+}
+
+// versioned describes one kind of optimistically locked record (a balance or
+// a transaction) so that every write to it answers the same way: 200 + ETag
+// on success, 409 with the reloaded record on a stale version, and the
+// kind's own error mapping otherwise.
+type versioned[T any] struct {
+	what     string                                 // "balance", "transaction": used in the 409 message
+	version  func(T) int64                          // the record's current version
+	reload   func(c *gin.Context, cur T) (T, error) // loads the record as it is now
+	writeErr func(*gin.Context, error)              // maps any other error
+}
+
+// conflict answers 409 with the record as it is now (or the mapped error,
+// e.g. 404, if it was deleted meanwhile).
+func (v versioned[T]) conflict(c *gin.Context, cur T) {
+	now, err := v.reload(c, cur)
+	if err != nil {
+		v.writeErr(c, err)
+		return
+	}
+	writeVersionConflict(c, v.what, now, v.version(now))
+}
+
+// fail writes the response for a failed write to cur: 409 for
+// store.ErrVersionConflict, the kind's mapped error otherwise.
+func (v versioned[T]) fail(c *gin.Context, cur T, err error) {
+	if errors.Is(err, store.ErrVersionConflict) {
+		v.conflict(c, cur)
+		return
+	}
+	v.writeErr(c, err)
+}
+
+// stale reports whether version (from clientVersion) is set and differs from
+// cur's, and if so answers 409. Writes re-check the version inside the store
+// transaction; this only fails fast before any further work.
+func (v versioned[T]) stale(c *gin.Context, cur T, version int64) bool {
+	if version == 0 || version == v.version(cur) {
+		return false
+	}
+	v.conflict(c, cur)
+	return true
+}
+
+// save runs write, which must update cur with optimistic locking on version,
+// and writes the response: 200 + ETag with the updated record, 409 on a
+// stale version, or the mapped error.
+func (v versioned[T]) save(c *gin.Context, cur T, version int64, write func() (T, error)) {
+	if v.stale(c, cur, version) {
+		return
+	}
+	updated, err := write()
+	if err != nil {
+		v.fail(c, cur, err)
+		return
+	}
+	setETag(c, v.version(updated))
+	c.JSON(http.StatusOK, updated)
 }
