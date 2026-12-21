@@ -359,14 +359,5 @@ func (s *Server) deleteTransaction(c *gin.Context) {
 // resolveTransaction loads /api/transactions/:uid. Only the UUID uid is
 // accepted: a malformed value is 400, an unknown uid is 404.
 func (s *Server) resolveTransaction(c *gin.Context) (transaction.Transaction, bool) {
-	uid, ok := pathUID(c)
-	if !ok {
-		return transaction.Transaction{}, false
-	}
-	e, err := s.Store.GetByUID(c.Request.Context(), sessionUserUID(c), uid)
-	if err != nil {
-		writeTransactionError(c, err)
-		return transaction.Transaction{}, false
-	}
-	return e, true
+	return resolve(c, "transaction", s.Store.GetByUID)
 }

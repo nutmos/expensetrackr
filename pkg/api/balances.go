@@ -31,16 +31,7 @@ func queryFlag(c *gin.Context, name string) bool {
 // resolveBalance looks up /api/balances/:uid. Only the UUID uid is accepted:
 // a malformed value is 400, an unknown uid is 404.
 func (s *Server) resolveBalance(c *gin.Context) (balance.Balance, bool) {
-	uid, ok := pathUID(c)
-	if !ok {
-		return balance.Balance{}, false
-	}
-	b, err := s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), uid)
-	if err != nil {
-		writeBalanceError(c, err)
-		return balance.Balance{}, false
-	}
-	return b, true
+	return resolve(c, "balance", s.Store.GetBalanceByUID)
 }
 
 func (s *Server) createBalance(c *gin.Context) {
