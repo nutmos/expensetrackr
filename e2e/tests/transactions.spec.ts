@@ -50,6 +50,18 @@ test.describe("transactions", () => {
     await expect(rowWith(page, "Wallet")).toContainText("87.66");
   });
 
+  test("the form explains only the selected type (issue #279)", async ({ page, api }) => {
+    await setup(api);
+    const note = page.locator("#auto-adjust-note");
+    await page.goto("/transactions/new?type=expense");
+    await expect(note).toHaveText("Lowers the account’s balance, or raises the card’s debt.");
+    await page.goto("/transactions/new?type=transfer");
+    await expect(note).toHaveText("Moves the amount from the source to the destination.");
+    // The exchange-rate note sits with the received amount, shown only for
+    // a cross-currency transfer.
+    await expect(page.locator("#fx-note")).toBeHidden();
+  });
+
   test("a missing amount and category are shown next to the fields", async ({ page, api }) => {
     await setup(api);
     await page.goto("/transactions/new?type=expense");

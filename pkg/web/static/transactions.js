@@ -406,6 +406,19 @@
     balance_adjustment: "Any balance.",
     beginning_balance: "The balance it starts; it cannot change.",
   };
+  // What saving does to the balances, one sentence for the selected type
+  // (issue #279), shown above Save.
+  const EFFECT = {
+    expense: "Lowers the account’s balance, or raises the card’s debt.",
+    income: "Raises the account’s balance, or lowers the card’s debt.",
+    transfer: "Moves the amount from the source to the destination.",
+    asset_purchase: "Pays like an expense and raises the asset’s value by the same amount.",
+    return_on_investment: "Raises the account’s balance; the asset’s value is unchanged.",
+    asset_sale: "Lowers the asset’s value by the principal; the account receives the principal plus the gain (or minus the loss).",
+    repay_debt: "Lowers the account’s balance by the principal plus any interest and fees, and the debt by the principal.",
+    balance_adjustment: "Editing it moves its balance by the difference.",
+    beginning_balance: "Editing it moves its balance by the difference.",
+  };
   // Display names of transaction types (the API uses the lowercase values).
   const TYPE_LABEL = { expense: "Expense", income: "Income", transfer: "Transfer", asset_purchase: "Asset Purchase", return_on_investment: "Return on Investment", asset_sale: "Asset Sale", repay_debt: "Repay Debt", balance_adjustment: "Balance Adjustment", beginning_balance: "Beginning Balance" };
   // Types recorded by the server (by balance edits and with each balance):
@@ -655,6 +668,7 @@
     const t = currentType();
     $("#balance-label").textContent = SOURCE_LABEL[t];
     $("#balance-hint").textContent = SOURCE_HINT[t];
+    $("#auto-adjust-note").textContent = EFFECT[t] || "";
     fillSelect($("#balance_uid"), SOURCE_TYPES[t], keepFrom ?? $("#balance_uid").value);
     const dest = DEST_TYPES[t];
     $("#to-field").hidden = !dest;
