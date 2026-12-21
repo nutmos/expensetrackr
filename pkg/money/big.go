@@ -1,6 +1,7 @@
 package money
 
 import (
+	"fmt"
 	"math/big"
 	"strings"
 )
@@ -31,9 +32,33 @@ func FormatBigAmount(minor *big.Int, exponent int) string {
 func RescaleMinor(v *big.Int, from, to int) *big.Int {
 	out := new(big.Int).Set(v)
 	if to > from {
-		out.Mul(out, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(to-from)), nil))
+		out.Mul(out, Pow10(to-from))
 	} else if to < from {
-		out.Quo(out, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(from-to)), nil))
+		out.Quo(out, Pow10(from-to))
 	}
 	return out
+}
+
+// pow10Cached holds 10^0 .. 10^(len-1): currency exponents and rate digits
+// stay well inside it.
+var pow10Cached = func() [40]*big.Int {
+	var t [40]*big.Int
+	t[0] = big.NewInt(1)
+	for i := 1; i < len(t); i++ {
+		t[i] = new(big.Int).Mul(t[i-1], big.NewInt(10))
+	}
+	return t
+}()
+
+// Pow10 returns a new big.Int set to 10^n, for scaling minor units and
+// decimals. The caller owns the result and may modify it. It panics if n is
+// negative.
+func Pow10(n int) *big.Int {
+	if n < 0 {
+		panic(fmt.Sprintf("money.Pow10: negative exponent %d", n))
+	}
+	if n < len(pow10Cached) {
+		return new(big.Int).Set(pow10Cached[n])
+	}
+	return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil)
 }

@@ -153,8 +153,7 @@ func ParseRates(quotes []fx.Quote) (map[string]*big.Rat, error) {
 // convertMinor converts v (minor units at scale from) at rate into minor
 // units at scale to, rounding half away from zero.
 func convertMinor(v *big.Int, from int, rate *big.Rat, to int) *big.Int {
-	pow := func(n int) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil) }
-	x := new(big.Rat).SetFrac(new(big.Int).Mul(v, pow(to)), pow(from))
+	x := new(big.Rat).SetFrac(new(big.Int).Mul(v, money.Pow10(to)), money.Pow10(from))
 	x.Mul(x, rate)
 	num, den := new(big.Int).Abs(x.Num()), x.Denom()
 	// floor(|x| + 1/2) = (2|num| + den) / (2 den)
