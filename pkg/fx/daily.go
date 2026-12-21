@@ -9,8 +9,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // Rates for many dates at once, for reports that convert each transaction
@@ -155,44 +156,25 @@ func (c *Client) fetchSeries(ctx context.Context, from, to string, days []string
 // fetchFallbackDays looks each date up from the fallback source, a few at a
 // time. The first error stops the rest.
 func (c *Client) fetchFallbackDays(ctx context.Context, from, to string, days []string) (map[string]Quote, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var (
-		mu       sync.Mutex
-		out      = make(map[string]Quote, len(days))
-		firstErr error
-		wg       sync.WaitGroup
-		sem      = make(chan struct{}, fallbackParallel)
-	)
-	for _, d := range days {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				return
-			}
-			defer func() { <-sem }()
+	quotes := make([]Quote, len(days)) // each goroutine writes only its own index
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(fallbackParallel)
+	for i, d := range days {
+		g.Go(func() error {
 			q, err := c.fetchFallback(ctx, from, to, d)
-			mu.Lock()
-			defer mu.Unlock()
 			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-					cancel()
-				}
-				return
+				return err
 			}
-			out[d] = q
-		}()
+			quotes[i] = q
+			return nil
+		})
 	}
-	wg.Wait()
-	if firstErr != nil {
-		return nil, firstErr
+	if err := g.Wait(); err != nil {
+		return nil, err
 	}
-	if len(out) != len(days) {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, ctx.Err())
+	out := make(map[string]Quote, len(days))
+	for i, d := range days {
+		out[d] = quotes[i]
 	}
 	return out, nil
 }

@@ -25,7 +25,9 @@ info:
     must be `application/json` (415). See docs/auth.md.
     Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
     `Referrer-Policy: same-origin` and a `Content-Security-Policy` (`default-src 'self'`,
-    `frame-ancestors 'none'`; looser for Swagger UI under `/swagger/`).
+    `frame-ancestors 'none'`; looser for Swagger UI under `/swagger/`), and over HTTPS
+    `Strict-Transport-Security`. `X-Request-ID` is a unique ID of the request; the server's
+    log names it next to the error behind a failed request.
 
     ## Conventions
 

@@ -244,6 +244,7 @@ pkg/api/                           Gin routes and handlers
   exchange.go                      exchange-rate lookups (cache, bulk memo), GET /api/exchange-rates
   balances.go                      /api/balances routes
   reports.go                       /api/reports routes (catalog, income-expense, assets-liabilities, balance-transactions, balance-movement, budgets)
+  logging.go                       X-Request-ID and the per-request slog logger (request_id, method, path)
   version.go                       optimistic locking: If-Match / "version", ETag, 428 / 409
   categories.go                    /api/categories routes
   users.go                         /api/users routes (+ read-only /identities)

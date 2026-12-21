@@ -65,7 +65,7 @@ type errorBody struct {
 // Router builds the Gin engine with all routes.
 func (s *Server) Router() *gin.Engine {
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery(), securityHeaders)
+	r.Use(gin.Logger(), gin.Recovery(), requestID, s.securityHeaders)
 	s.configureProxies(r)
 	r.Use(csrfGuard)
 

@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"maps"
 	"math/big"
 	"net/http"
@@ -203,7 +203,7 @@ func (s *Server) reportRates(c *gin.Context, curs []string, target, date string,
 		q, err := s.rate(c, cur, target, date, loc)
 		if err != nil {
 			if !errors.Is(err, fx.ErrUnsupported) && !errors.Is(err, errNoFX) {
-				log.Printf("report exchange rate %s->%s: %v", cur, target, err)
+				logReportRateFailure(c, cur, target, err)
 			}
 			missing = append(missing, cur)
 			continue
@@ -219,6 +219,12 @@ func (s *Server) reportRates(c *gin.Context, curs []string, target, date string,
 		conv.Error = &msg
 	}
 	return conv, rates
+}
+
+// logReportRateFailure logs a failed lookup of the rate(s) from -> to.
+func logReportRateFailure(c *gin.Context, from, to string, err error) {
+	requestLogger(c).WarnContext(c.Request.Context(), "report exchange rate lookup failed",
+		slog.String("from", from), slog.String("to", to), slog.Any("error", err))
 }
 
 // reportMemo gives the request the rate memo of s.rate, bounded by
@@ -255,7 +261,7 @@ func (s *Server) dayRates(c *gin.Context, need map[string][]string, target strin
 				if memo.down == nil {
 					memo.down = err
 				}
-				log.Printf("report exchange rates %s->%s: %v", cur, target, err)
+				logReportRateFailure(c, cur, target, err)
 			}
 			missing = append(missing, cur)
 			continue

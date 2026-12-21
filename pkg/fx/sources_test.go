@@ -196,3 +196,37 @@ func TestRatesOnSeries(t *testing.T) {
 		t.Errorf("fallback hits %d, want 3", cHits.Load())
 	}
 }
+
+// One failed fallback date fails the whole call with that date's error, not
+// with the cancellation it causes for the other dates, and at most
+// fallbackParallel requests are in flight.
+func TestRatesOnFallbackError(t *testing.T) {
+	var fHits, inFlight, peak atomic.Int32
+	ff := frankfurterStub(t, &fHits)
+	defer ff.Close()
+	ca := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+		}
+		if strings.Contains(r.URL.Path, "@2026-03-01/") {
+			http.NotFound(w, r) // ErrUnsupported
+			return
+		}
+		select { // the others hang until the failure cancels them
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			t.Error("request not cancelled after the first error")
+		}
+	}))
+	defer ca.Close()
+	now := time.Date(2026, 3, 13, 12, 0, 0, 0, time.UTC)
+	c := &Client{BaseURL: ff.URL, FallbackURL: ca.URL + "/pkg", Clock: func() time.Time { return now }}
+	days := []string{"2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06", "2026-03-07"}
+	if _, err := c.RatesOn(context.Background(), "VND", "THB", days, time.UTC, true); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("err %v, want ErrUnsupported", err)
+	}
+	if p := peak.Load(); p > fallbackParallel {
+		t.Errorf("%d requests in flight, want at most %d", p, fallbackParallel)
+	}
+}
