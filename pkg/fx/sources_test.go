@@ -86,7 +86,7 @@ func TestFallbackSource(t *testing.T) {
 	defer ca.Close()
 	now := time.Date(2026, 3, 13, 12, 0, 0, 0, time.UTC)
 	cache := &keyCache{}
-	c := &Client{BaseURL: ff.URL, FallbackURL: ca.URL + "/pkg", Cache: cache, Now: func() time.Time { return now }}
+	c := &Client{BaseURL: ff.URL, FallbackURL: ca.URL + "/pkg", Cache: cache, Clock: func() time.Time { return now }}
 	ctx := context.Background()
 
 	// ECB pair: Frankfurter only.
@@ -117,7 +117,7 @@ func TestFallbackSource(t *testing.T) {
 		t.Errorf("unknown: %v", err)
 	}
 	// Without a fallback, a non-ECB pair is unsupported.
-	c2 := &Client{BaseURL: ff.URL, Now: c.Now}
+	c2 := &Client{BaseURL: ff.URL, Clock: c.Clock}
 	if _, err := c2.Rate(ctx, "VND", "THB", "", nil); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("no fallback: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestRatesOnSeries(t *testing.T) {
 	defer ca.Close()
 	now := time.Date(2026, 3, 13, 12, 0, 0, 0, time.UTC)
 	cache := &keyCache{}
-	c := &Client{BaseURL: ff.URL, FallbackURL: ca.URL + "/pkg", Cache: cache, Now: func() time.Time { return now }}
+	c := &Client{BaseURL: ff.URL, FallbackURL: ca.URL + "/pkg", Cache: cache, Clock: func() time.Time { return now }}
 	ctx := context.Background()
 
 	// 03-07/08 are a weekend (rate of Friday 03-06); 03-01 a Sunday (rate of

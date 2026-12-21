@@ -2,8 +2,10 @@
 package helper
 
 import (
+	"net/http"
 	"os"
 	"strings"
+	"time"
 )
 
 // WithSearchPath adds search_path=schema to a postgres URL
@@ -29,4 +31,13 @@ func EnvOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// HTTPClient returns hc, or when hc is nil a new client with the given
+// timeout: the default for types whose HTTP client field is optional.
+func HTTPClient(hc *http.Client, timeout time.Duration) *http.Client {
+	if hc != nil {
+		return hc
+	}
+	return &http.Client{Timeout: timeout}
 }

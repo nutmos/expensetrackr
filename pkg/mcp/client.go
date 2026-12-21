@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nutmos/expensetrackr/pkg/helper"
 )
 
 // maxResponseSize bounds an API response body read by the client.
@@ -112,10 +114,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if ifMatch != "" {
 		req.Header.Set("If-Match", ifMatch)
 	}
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 2 * time.Minute}
-	}
+	hc := helper.HTTPClient(c.HTTP, 2*time.Minute)
 	res, err := hc.Do(req)
 	if err != nil {
 		return response{}, fmt.Errorf("cannot reach the expensetrackr server at %s: %w", c.BaseURL, err)

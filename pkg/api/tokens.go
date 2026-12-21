@@ -83,7 +83,7 @@ func (s *Server) loadAPIToken(c *gin.Context, tok string) (user.User, store.APIT
 	if err != nil || subtle.ConstantTimeCompare([]byte(t.TokenHash), []byte(hash)) != 1 {
 		return user.User{}, store.APIToken{}, false
 	}
-	now := s.now()
+	now := s.Clock.Now()
 	if t.RevokedAt != nil {
 		return user.User{}, store.APIToken{}, false
 	} else if t.ExpiresAt != nil && !now.Before(*t.ExpiresAt) {
@@ -188,7 +188,7 @@ func (s *Server) createToken(c *gin.Context) {
 	}
 	t := store.APIToken{UserUID: u.UID.String(), Name: name, Prefix: prefix, TokenHash: auth.HashToken(plain), Scopes: scopes}
 	if in.ExpiresInDays != nil {
-		exp := s.now().Add(time.Duration(*in.ExpiresInDays) * hoursPerDay * time.Hour).UTC().Truncate(time.Second)
+		exp := s.Clock.Now().Add(time.Duration(*in.ExpiresInDays) * hoursPerDay * time.Hour).UTC().Truncate(time.Second)
 		t.ExpiresAt = &exp
 	}
 	if err := s.Store.CreateAPIToken(c.Request.Context(), &t); err != nil {
