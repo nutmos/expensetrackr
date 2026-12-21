@@ -59,6 +59,34 @@ test.describe("reports", () => {
     await expect(page.locator("#rb-export")).toBeEnabled();
   });
 
+  test("balance transactions: several balances, select all, no hidden ones", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const bank = await api.createBalance({ name: "Bank", currency: "USD", balance: "200.00" });
+    const old = await api.createBalance({ name: "Old account", currency: "USD", balance: "5.00" });
+    expect((await page.request.post(`/api/balances/${old.uid}/hide`)).ok()).toBeTruthy();
+
+    await page.goto(`/reports/balance-transactions?balance=${wallet.uid}`);
+    const body = page.locator("#report-body");
+    const picker = page.locator("#rb-filter-form .msel");
+    await expect(picker.locator(".msel-summary")).toHaveText("Wallet");
+    await expect(body.locator(".report-statement")).toHaveCount(1);
+
+    await picker.locator(".msel-button").click();
+    // The hidden balance is not offered.
+    await expect(picker.locator(".msel-option")).toHaveCount(2);
+    await picker.getByRole("searchbox").fill("old");
+    await expect(picker.locator(".msel-option")).toHaveCount(0);
+    await picker.getByRole("searchbox").fill("");
+    await picker.getByRole("button", { name: "Select all" }).click();
+    await page.keyboard.press("Escape");
+    await expect(picker.locator(".msel-summary")).toHaveText("All balances (2)");
+    await expect(body.locator(".report-statement")).toHaveCount(2);
+    await expect(rowWith(body, "Bank")).toContainText("200.00");
+    await expect(body).not.toContainText("Old account");
+    await expect(page).toHaveURL(new RegExp(`balance=[^&]*${bank.uid}`));
+    await expect(page.locator("#rb-export")).toBeEnabled();
+  });
+
   test("balance movement draws a line of the balance over time", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
     const food = await api.createCategory({ name: "Food" });

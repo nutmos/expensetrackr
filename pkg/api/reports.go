@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/fx"
@@ -348,7 +349,7 @@ func (s *Server) balanceTransactionsReport(c *gin.Context) {
 }
 
 // assetsLiabilitiesReport answers GET /api/reports/assets-liabilities?currency=:
-// the current balances, per currency, by type and by account, and combined
+// the current balances (hidden ones left out), per currency, by type and by account, and combined
 // into currency (the user's base currency by default) at the latest rates.
 func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 	fields := map[string]string{}
@@ -357,11 +358,13 @@ func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
 		return
 	}
-	items, err := s.Store.ListBalances(c.Request.Context(), sessionUserUID(c), "")
+	all, err := s.Store.ListBalances(c.Request.Context(), sessionUserUID(c), "")
 	if err != nil {
 		internalError(c, err)
 		return
 	}
+	// Hidden balances are left out of the report.
+	items := slices.DeleteFunc(all, func(b balance.Balance) bool { return b.Hidden })
 	now := time.Now
 	if s.Now != nil {
 		now = s.Now

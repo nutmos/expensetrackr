@@ -343,20 +343,26 @@
 
   // ---- Balance transactions (issue #160) ---------------------------------------
 
-  // ?balance=<uid>&from=YYYY-MM-DD&to=YYYY-MM-DD (or &all=1), like income &
-  // expenses; no range = this month. Export PDF prints the statement (the
-  // print stylesheet keeps only the report) so the browser saves it as PDF.
+  // ?balance=<uid>[,<uid>…]&from=YYYY-MM-DD&to=YYYY-MM-DD (or &all=1), like
+  // income & expenses; no range = this month. The balances are picked with
+  // multiselect.js (searchable, Select all). One balance: its statement.
+  // Several: a summary table with a row per balance, then each statement.
+  // Export PDF prints the statements (the print stylesheet keeps only the
+  // report, each statement on its own page) so the browser saves them as PDF.
 
   const rbSel = $("#rb-balance");
   const rbExport = $("#rb-export");
-  let rbReport = null; // last loaded report, for the PDF file name
+  let rbReports = null; // last loaded reports [{body}], for the PDF file name
+  let rbRange = null; // {from, to} of rbReports
+
+  Multiselect.enhance(rbSel, { noun: "balance", nouns: "balances" });
 
   async function fillBalanceSelect(sel, keep) {
     let list = [];
     try {
-      const res = await fetch("/api/balances?include_hidden=true");
+      const res = await fetch("/api/balances"); // hidden balances are not offered
       const body = await res.json();
-      if (res.ok) list = body.balances || [];
+      if (res.ok) list = (body.balances || []).filter((b) => !b.hidden);
     } catch (_) { /* empty list */ }
     sel._balances = list;
     sel.replaceChildren();
@@ -371,7 +377,7 @@
       g.label = heading;
       for (const b of items) {
         const o = Object.assign(document.createElement("option"), {
-          value: b.uid, textContent: `${b.name} (${b.currency})${b.hidden ? " · hidden" : ""}`,
+          value: b.uid, textContent: `${b.name} (${b.currency})`,
         });
         o.dataset.short = b.name; // multiselect.js summary
         g.append(o);
@@ -395,34 +401,101 @@
     if (!from && !to && query.get("all") !== "1") ({ from, to } = presetRange("this-month"));
     $("#rb-from").value = from;
     $("#rb-to").value = to;
-    await fillBalanceSelect(rbSel, query.get("balance") || "");
+    const keep = (query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean);
+    await fillBalanceSelect(rbSel, keep);
     rbQuery();
     await loadBalanceTransactions();
   }
 
+  const rbUIDs = () => [...rbSel.selectedOptions].map((o) => o.value).filter(Boolean);
+
   function rbQuery() {
-    setRangeQuery($("#rb-from").value, $("#rb-to").value, rbSel.value ? { balance: rbSel.value } : null);
+    const uids = rbUIDs();
+    setRangeQuery($("#rb-from").value, $("#rb-to").value, uids.length ? { balance: uids.join(",") } : null);
+  }
+
+  function statementURL(uid, from, to) {
+    const params = new URLSearchParams({ balance_uid: uid });
+    App.setDateRange(params, from, to); // whole days in this device's time zone
+    return "/api/reports/balance-transactions?" + params;
   }
 
   async function loadBalanceTransactions() {
     const myGen = ++gen;
-    rbReport = null;
+    rbReports = null;
     rbExport.disabled = true;
-    const uid = rbSel.value;
-    if (!uid) {
+    const uids = rbUIDs();
+    if (!uids.length) {
       bodyEl.replaceChildren();
-      statusEl.textContent = "Add a balance first.";
+      statusEl.textContent = (rbSel._balances || []).length ? "Choose at least one balance." : "Add a balance first.";
       return;
     }
     const from = $("#rb-from").value, to = $("#rb-to").value;
-    const params = new URLSearchParams({ balance_uid: uid });
-    App.setDateRange(params, from, to); // whole days in this device's time zone
     await App.loadCurrencies();
-    const body = await fetchReport("/api/reports/balance-transactions?" + params, myGen);
-    if (!body) return;
-    rbReport = { body, from, to };
+    if (uids.length === 1) {
+      const body = await fetchReport(statementURL(uids[0], from, to), myGen);
+      if (!body) return;
+      rbReports = [body];
+      rbRange = { from, to };
+      rbExport.disabled = false;
+      bodyEl.append(statement(body, from, to));
+      bodyEl.append(el("p", "muted small report-printed", `Generated ${shownDate(new Date())}`));
+      return;
+    }
+
+    statusEl.textContent = "Loading…";
+    bodyEl.replaceChildren();
+    const results = await mapLimit(uids, FETCH_AT_ONCE, (uid) => getReport(statementURL(uid, from, to)));
+    if (myGen !== gen) return;
+    const bad = results.findIndex((r) => r.error);
+    if (bad >= 0) {
+      const name = ((rbSel._balances || []).find((b) => b.uid === uids[bad]) || { name: uids[bad] }).name;
+      statusEl.textContent = `${name}: ${results[bad].error}`;
+      return;
+    }
+    statusEl.textContent = "";
+    const bodies = results.map((r) => r.body);
+    rbReports = bodies;
+    rbRange = { from, to };
     rbExport.disabled = false;
 
+    // Overview: a row per balance, each in its own currency (never added up).
+    const head = el("div", "report-statement-head");
+    head.append(el("h3", "report-cur", `${bodies.length} balances`));
+    head.append(el("p", "report-range muted", `Period: ${rangeText(from, to)}`));
+    bodyEl.append(head);
+    const wrap = el("div", "table-wrap");
+    const table = el("table", "statement statement-overview stack-table");
+    const thead = el("thead");
+    const hr = el("tr");
+    for (const [t, cls] of [["Balance", ""], ["Currency", ""], ["Opening", "num"], ["In", "num"], ["Out", "num"], ["Closing", "num"], ["Transactions", "num"]]) {
+      hr.append(el("th", cls, t));
+    }
+    thead.append(hr);
+    const tbody = el("tbody");
+    for (const body of bodies) {
+      const b = body.balance;
+      const tr = el("tr");
+      tr.append(el("td", "", `${b.name}${b.kind === "liability" ? " (debt)" : ""}`));
+      tr.append(el("td", "", b.currency));
+      tr.append(el("td", "num", fmtNeg(body.opening_amount)));
+      tr.append(el("td", "num pos-text", fmtAmount(body.money_in)));
+      tr.append(el("td", "num neg-text", fmtAmount(body.money_out)));
+      tr.append(el("td", "num", fmtNeg(body.closing_amount)));
+      tr.append(el("td", "num", String(body.count)));
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    App.labelCells(table);
+    wrap.append(table);
+    bodyEl.append(wrap);
+    for (const body of bodies) bodyEl.append(statement(body, from, to));
+    bodyEl.append(el("p", "muted small report-printed", `Generated ${shownDate(new Date())}`));
+  }
+
+  // One balance's statement: heading, summary and table of transactions.
+  function statement(body, from, to) {
+    const sec = el("section", "report-statement");
     const b = body.balance;
     const liability = b.kind === "liability";
     const what = liability ? "Debt" : "Balance";
@@ -430,7 +503,7 @@
     head.append(el("h3", "report-cur", `${b.name} · ${App.currencyText(b.currency)}`));
     head.append(el("p", "report-range muted",
       `${TYPE_LABEL[b.type] || b.type}${b.hidden ? " (hidden)" : ""} · Period: ${rangeText(from, to)}`));
-    bodyEl.append(head);
+    sec.append(head);
 
     const summary = el("dl", "report-summary");
     const item = (label, value, cls) => {
@@ -443,12 +516,12 @@
     item(liability ? "Out (charges)" : "Money out", fmtAmount(body.money_out), "neg-text");
     item(`Closing ${what.toLowerCase()}`, fmtNeg(body.closing_amount));
     item("Transactions", String(body.count));
-    bodyEl.append(summary);
+    sec.append(summary);
 
     const list = body.transactions || [];
     if (!list.length) {
-      bodyEl.append(el("p", "group-empty", "No transactions in this period."));
-      return;
+      sec.append(el("p", "group-empty", "No transactions in this period."));
+      return sec;
     }
     const wrap = el("div", "table-wrap");
     const table = el("table", "statement stack-table");
@@ -484,8 +557,8 @@
     table.append(thead, tbody, tfoot);
     App.labelCells(table);
     wrap.append(table);
-    bodyEl.append(wrap);
-    bodyEl.append(el("p", "muted small report-printed", `Generated ${shownDate(new Date())}`));
+    sec.append(wrap);
+    return sec;
   }
 
   // "−1,234.50" for a negative decimal string, else fmtAmount.
@@ -521,9 +594,10 @@
   // file name while printing. A real PDF is made by the browser, so names and
   // notes in any script (e.g. Thai) come out right with no server-side fonts.
   rbExport.addEventListener("click", () => {
-    if (!rbReport) return;
-    const { body, from, to } = rbReport;
-    const name = `${body.balance.name} transactions ${from || "start"} to ${to || ymd(new Date())}`
+    if (!rbReports) return;
+    const { from, to } = rbRange;
+    const who = rbReports.length === 1 ? rbReports[0].balance.name : `${rbReports.length} balances`;
+    const name = `${who} transactions ${from || "start"} to ${to || ymd(new Date())}`
       .replace(/[\\/:*?"<>|]+/g, "-");
     const saved = document.title;
     document.title = name;

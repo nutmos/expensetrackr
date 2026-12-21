@@ -595,12 +595,12 @@
       </div>
 
       <div id="report-assets-liabilities" class="report" hidden>
-        <p class="muted small">Current balances of assets (payment accounts, other assets) and debts of liabilities (credit cards, other liabilities). "All currencies" adds every currency up in your base currency (Settings) at current exchange rates; each currency is then shown separately, unconverted.</p>
+        <p class="muted small">Current balances of assets (payment accounts, other assets) and debts of liabilities (credit cards, other liabilities); hidden balances are left out. "All currencies" adds every currency up in your base currency (Settings) at current exchange rates; each currency is then shown separately, unconverted.</p>
       </div>
 
       <div id="report-balance-transactions" class="report" hidden>
         <form id="rb-filter-form" class="filters report-filters">
-          <label>Balance <select id="rb-balance" required></select></label>
+          <label>Balances <select id="rb-balance" multiple></select></label>
           <label>From <input type="date" id="rb-from"></label>
           <label>To <input type="date" id="rb-to"></label>
           <button type="submit" class="secondary">Show</button>
@@ -612,7 +612,7 @@
           </span>
           <button type="button" id="rb-export" disabled title="Opens the print dialog: choose “Save as PDF”">Export PDF</button>
         </form>
-        <p class="muted small">Every transaction that moved the balance, oldest first, in the balance's currency. For a credit card or other liability, “In” lowers the debt (payments) and “Out” raises it (charges). Export PDF opens the print dialog: choose “Save as PDF”.</p>
+        <p class="muted small">Every transaction that moved the balance, oldest first, in the balance's currency. Pick several balances (or Select all) to get a summary row for each, then a statement per balance. For a credit card or other liability, “In” lowers the debt (payments) and “Out” raises it (charges). Export PDF opens the print dialog: choose “Save as PDF”.</p>
       </div>
 
       <div id="report-balance-movement" class="report" hidden>
