@@ -54,13 +54,6 @@ func mapUserErr(err error) error {
 	return err
 }
 
-func nullStr(p *string) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
 // CreateUser inserts a validated profile with a new UUID v7 uid. Auth fields
 // (password hash, verification, last login) start empty; status is active.
 func (s *Store) CreateUser(ctx context.Context, u *user.User) error {
@@ -78,7 +71,7 @@ func (s *Store) CreateUser(ctx context.Context, u *user.User) error {
 	err = s.db.QueryRowContext(ctx,
 		`INSERT INTO users (uid, username, email, display_name, preferences, status, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-		u.UID, nullStr(u.Username), nullStr(u.Email), u.DisplayName, u.Preferences.StoredJSON(), string(u.Status), u.CreatedAt).Scan(&u.ID)
+		u.UID, nullable(u.Username), nullable(u.Email), u.DisplayName, u.Preferences.StoredJSON(), string(u.Status), u.CreatedAt).Scan(&u.ID)
 	if err != nil {
 		if m := mapUserErr(err); m != err {
 			return m
@@ -148,7 +141,7 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, fn func(cur user.User)
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE users SET username = $1, email = $2, email_verified_at = $3, display_name = $4, preferences = $5, updated_at = $6
 		 WHERE id = $7`,
-			nullStr(next.Username), nullStr(next.Email), nullStr(next.EmailVerifiedAt), next.DisplayName, next.Preferences.StoredJSON(), now, id); err != nil {
+			nullable(next.Username), nullable(next.Email), nullable(next.EmailVerifiedAt), next.DisplayName, next.Preferences.StoredJSON(), now, id); err != nil {
 			if m := mapUserErr(err); m != err {
 				return m
 			}
@@ -235,7 +228,7 @@ func (s *Store) SetPasswordHash(ctx context.Context, uid string, hash *string) e
 		}
 		res, err := tx.ExecContext(ctx,
 			`UPDATE users SET password_hash = $1, password_updated_at = $2, updated_at = $3 WHERE uid = $4`,
-			nullStr(hash), stamp, now, uid)
+			nullable(hash), stamp, now, uid)
 		if err != nil {
 			return fmt.Errorf("set password hash: %w", err)
 		}
@@ -271,7 +264,7 @@ func (s *Store) CreateIdentity(ctx context.Context, id *user.Identity) error {
 	err = s.db.QueryRowContext(ctx,
 		`INSERT INTO user_identities (uid, user_uid, provider, provider_subject, email, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-		id.UID, id.UserUID, string(id.Provider), id.ProviderSubject, nullStr(id.Email), id.CreatedAt).Scan(&id.ID)
+		id.UID, id.UserUID, string(id.Provider), id.ProviderSubject, nullable(id.Email), id.CreatedAt).Scan(&id.ID)
 	if err != nil {
 		if m := mapUserErr(err); m != err {
 			return m
@@ -325,14 +318,6 @@ func prefixed(p, cols string) string {
 		parts[i] = p + strings.TrimSpace(c)
 	}
 	return strings.Join(parts, ", ")
-}
-
-func strPtr(n sql.NullString) *string {
-	if !n.Valid {
-		return nil
-	}
-	s := n.String
-	return &s
 }
 
 func scanUser(r scanner) (user.User, error) {
