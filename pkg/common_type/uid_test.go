@@ -1,6 +1,7 @@
 package common_type
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -68,5 +69,19 @@ func TestNewUID(t *testing.T) {
 	// them monotonic within a millisecond too).
 	if b <= a {
 		t.Errorf("NewUID not increasing: %q then %q", a, b)
+	}
+}
+
+func TestParseUID(t *testing.T) {
+	const canon = "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+	for _, in := range []string{canon, "  A1B2C3D4-E5F6-4789-A012-3456789ABCDE "} {
+		if u, err := ParseUID(in); err != nil || u != canon {
+			t.Errorf("ParseUID(%q) = %q, %v; want %q, nil", in, u, err, canon)
+		}
+	}
+	for _, in := range []string{"", "  ", "abc", "a1b2c3d4e5f64789a0123456789abcde", "{" + canon + "}", "urn:uuid:" + canon} {
+		if u, err := ParseUID(in); !errors.Is(err, ErrInvalidUID) || u != "" {
+			t.Errorf("ParseUID(%q) = %q, %v; want ErrInvalidUID", in, u, err)
+		}
 	}
 }

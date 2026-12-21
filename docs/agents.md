@@ -28,6 +28,14 @@ whether an account exists (`up`, `status`, `logs`, `down`, `reset --yes`).
 Copy or symlink the folders into your agent's skills directory (e.g.
 `~/.claude/skills/` or `.cursor/skills/`).
 
+`skills/golang-*/` are general Go-development skills vendored from
+[samber/cc-skills-golang](https://github.com/samber/cc-skills-golang)
+(commit `545e9d9`, MIT, see
+[`LICENSE-cc-skills-golang`](../skills/LICENSE-cc-skills-golang)): code style,
+error handling, concurrency, testing, security, performance, database,
+observability and more. To update them, copy that repo's `skills/` folders
+over these.
+
 **API tokens** are the simpler option for agents: create one in
 **Settings → API tokens** (e.g. named "Expense agent", scope `read` or
 `write`), copy it once, and send it as a Bearer header — no login, cookie jar

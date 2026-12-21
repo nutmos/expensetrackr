@@ -117,10 +117,11 @@ func pathUID(name, uid string) (string, error) {
 	if uid == "" {
 		return "", fmt.Errorf("%s is required", name)
 	}
-	if u := common_type.NormalizeUID(uid); u.Valid() {
-		return u.String(), nil
+	u, err := common_type.ParseUID(uid)
+	if err != nil {
+		return "", fmt.Errorf("%s %w: use a uid from a list or get tool, got %q", name, err, uid)
 	}
-	return "", fmt.Errorf("%s must be a UUID (a uid from a list or get tool), got %q", name, uid)
+	return u.String(), nil
 }
 
 func setIf(q url.Values, key, val string) {

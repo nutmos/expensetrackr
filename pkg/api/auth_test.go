@@ -229,7 +229,7 @@ func TestLoginThrottle(t *testing.T) {
 
 func TestSessionExpiry(t *testing.T) {
 	now := time.Now()
-	srv, _ := newAuthServer(t, &Server{Now: func() time.Time { return now }})
+	srv, _ := newAuthServer(t, &Server{Clock: func() time.Time { return now }})
 	c := &authClient{t: t, h: srv.Router()}
 	c.req("POST", "/api/auth/register", `{"username":"nat","password":"pw-12345"}`, nil)
 	c.login("nat", "pw-12345")

@@ -116,7 +116,7 @@ func writeTransactionError(c *gin.Context, err error) {
 
 // balanceErrorCases: 409 currency change while in use. (Balance names may
 // repeat since schema v2.)
-// (Version conflicts are answered by balanceConflict, which needs the store.)
+// (Version conflicts are answered by Server.balances().conflict, which needs the store.)
 var balanceErrorCases = []errorCase{
 	{store.ErrBalanceInUse, http.StatusConflict, withText("balance_in_use",
 		map[string]string{"currency": "cannot change while transactions reference this balance (no exchange-rate conversion)"})},

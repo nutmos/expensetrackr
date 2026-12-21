@@ -99,7 +99,7 @@ func newFXServerWithFallback(t *testing.T, fxURL, fallbackURL string) (http.Hand
 	st := storetest.Open(t)
 	static := fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}}
 	client := &fx.Client{BaseURL: fxURL, FallbackURL: fallbackURL, Cache: st, HTTP: &http.Client{Timeout: 2 * time.Second},
-		Now: func() time.Time { return time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC) }}
+		Clock: func() time.Time { return time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC) }}
 	return loggedIn(t, (&Server{Store: st, Static: static, FX: client}).Router(), st), st
 }
 
