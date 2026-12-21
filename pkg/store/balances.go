@@ -30,7 +30,10 @@ func nullInt(p *int64) any {
 // CreateBalance inserts a validated balance owned by userUID, assigns a new
 // UUID v7 as UID, and fills in ID and CreatedAt. Any UID already on b is
 // overwritten. Its beginning_balance transaction (the amount it starts with,
-// dated now) is recorded in the same database transaction.
+// dated now) is recorded in the same database transaction. A user who has
+// not chosen a base currency gets this balance's currency as theirs (issue
+// #277): the first balance says how the user's money is held far better
+// than a fixed default does.
 func (s *Store) CreateBalance(ctx context.Context, userUID string, b *balance.Balance) error {
 	scale, ok := money.MinorUnits(b.Currency)
 	if !ok {
@@ -53,12 +56,26 @@ func (s *Store) CreateBalance(ctx context.Context, userUID string, b *balance.Ba
 			nullInt(next.BalanceMinor), nullInt(next.DebtMinor), nullInt(next.LimitMinor), next.CreatedAt).Scan(&next.ID); err != nil {
 			return fmt.Errorf("insert balance: %w", err)
 		}
+		if err := adoptBaseCurrency(ctx, tx, userUID, next.Currency); err != nil {
+			return err
+		}
 		return recordBeginningBalance(ctx, tx, userUID, next, next.CreatedAt, s.now())
 	})
 	if err != nil {
 		return err
 	}
 	*b = next
+	return nil
+}
+
+// adoptBaseCurrency sets the base_currency preference of userUID to cur
+// unless the user already has one.
+func adoptBaseCurrency(ctx context.Context, tx *sql.Tx, userUID, cur string) error {
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET preferences = preferences || jsonb_build_object('base_currency', $2::text)
+		 WHERE uid = $1 AND NOT preferences ? 'base_currency'`, userUID, cur); err != nil {
+		return fmt.Errorf("set base currency: %w", err)
+	}
 	return nil
 }
 

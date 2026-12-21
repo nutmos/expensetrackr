@@ -378,7 +378,8 @@
             <small class="err" data-for="type"></small>
           </label>
           <label>Base currency
-            <select id="b-currency" name="currency" required><option value="">Select a currency…</option></select>
+            <select id="b-currency" name="currency" required aria-describedby="b-currency-hint"><option value="">Select a currency…</option></select>
+            <small class="muted" id="b-currency-hint" hidden>Reports and budgets will use this currency too. You can change that in Settings.</small>
             <small class="err" data-for="currency"></small>
           </label>
           <label class="asset-only">Balance

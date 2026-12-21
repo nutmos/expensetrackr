@@ -116,7 +116,7 @@ func BalanceCurrencies(items []balance.Balance) []string {
 	return sortedKeys(seen)
 }
 
-func sortedKeys(m map[string]bool) []string {
+func sortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)

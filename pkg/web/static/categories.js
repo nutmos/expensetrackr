@@ -25,12 +25,14 @@
     $("#c-budget-field").hidden = $("#c-type").value !== "expense";
   }
 
-  async function baseCurrency() {
+  // The currency a new budget starts in: the one the user spends in most,
+  // else their base currency (default_budget_currency, issue #277).
+  async function budgetCurrency() {
     try {
-      const res = await fetch("/api/auth/me");
+      const res = await fetch("/api/categories?type=expense");
       if (!res.ok) return "";
-      const me = await res.json();
-      return (me.preferences && me.preferences.base_currency) || "";
+      const body = await res.json();
+      return body.default_budget_currency || "";
     } catch (_) { return ""; }
   }
 
@@ -53,7 +55,7 @@
       if (query.get("type") === "income") $("#c-type").value = "income";
       syncBudgetField();
       $("#c-name").focus();
-      const [, cur] = await Promise.all([App.fillCurrencySelect(curSel, { mine: true }), baseCurrency()]);
+      const [, cur] = await Promise.all([App.fillCurrencySelect(curSel, { mine: true }), budgetCurrency()]);
       if (my === gen && cur && !curSel.value) App.setCurrency(curSel, cur);
       return;
     }
@@ -62,9 +64,9 @@
     form.hidden = true; // until loaded
     let c;
     try {
-      const [res, , base] = await Promise.all([fetch(`/api/categories/${params.uid}`), App.fillCurrencySelect(curSel, { mine: true }), baseCurrency()]);
+      const [res, , base] = await Promise.all([fetch(`/api/categories/${params.uid}`), App.fillCurrencySelect(curSel, { mine: true }), budgetCurrency()]);
       c = await res.json().catch(() => ({}));
-      c.baseCurrency = base;
+      c.defaultBudgetCurrency = base;
       if (my !== gen) return;
       if (!res.ok) {
         setStatus(res.status === 404 ? "This category does not exist (it may have been deleted)." : c.error || `Could not load category (${res.status})`, "bad");
@@ -81,7 +83,7 @@
     $("#c-type").value = c.type;
     $("#c-description").value = c.description || "";
     $("#c-budget").value = c.budget || "";
-    App.setCurrency(curSel, c.budget_currency || c.baseCurrency || "");
+    App.setCurrency(curSel, c.budget_currency || c.defaultBudgetCurrency || "");
     syncBudgetField();
     $("#c-name").focus();
   }

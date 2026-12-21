@@ -39,14 +39,31 @@ func (s *Server) resolveCategory(c *gin.Context) (category.Category, bool) {
 	return cat, true
 }
 
-// defaultBudgetCurrency fills in the user's base currency as the currency
-// of a budget sent without one (issue #250).
-func defaultBudgetCurrency(c *gin.Context, in *category.Input) {
-	if strings.TrimSpace(string(in.Budget)) == "" || strings.TrimSpace(in.BudgetCurrency) != "" {
-		return
+// budgetCurrency is the default currency of a new budget: the one the user
+// has the most expenses in this past year or, without any, their base
+// currency (issue #277).
+func (s *Server) budgetCurrency(c *gin.Context) (string, error) {
+	cur, err := s.Store.TopExpenseCurrency(c.Request.Context(), sessionUserUID(c))
+	if err != nil || cur != "" {
+		return cur, err
 	}
 	u, _ := currentUser(c)
-	in.BudgetCurrency = u.Preferences.WithDefaults().BaseCurrency
+	return u.Preferences.WithDefaults().BaseCurrency, nil
+}
+
+// defaultBudgetCurrency fills in the currency of a budget sent without one
+// (see budgetCurrency). It reports false after answering with an error.
+func (s *Server) defaultBudgetCurrency(c *gin.Context, in *category.Input) bool {
+	if strings.TrimSpace(string(in.Budget)) == "" || strings.TrimSpace(in.BudgetCurrency) != "" {
+		return true
+	}
+	cur, err := s.budgetCurrency(c)
+	if err != nil {
+		internalError(c, err)
+		return false
+	}
+	in.BudgetCurrency = cur
+	return true
 }
 
 func (s *Server) createCategory(c *gin.Context) {
@@ -54,7 +71,9 @@ func (s *Server) createCategory(c *gin.Context) {
 	if !decodeBody(c, &in, true) {
 		return
 	}
-	defaultBudgetCurrency(c, &in)
+	if !s.defaultBudgetCurrency(c, &in) {
+		return
+	}
 	cat, err := in.Validate()
 	if err != nil {
 		writeCategoryError(c, err)
@@ -84,7 +103,12 @@ func (s *Server) listCategories(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"categories": items, "count": len(items)})
+	budgetCur, err := s.budgetCurrency(c)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"categories": items, "count": len(items), "default_budget_currency": budgetCur})
 }
 
 func (s *Server) getCategory(c *gin.Context) {
@@ -103,7 +127,13 @@ func (s *Server) replaceCategory(c *gin.Context) {
 	if !decodeBody(c, &in, true) {
 		return
 	}
-	defaultBudgetCurrency(c, &in)
+	// A budget sent without a currency keeps the one it had.
+	if cur.BudgetCurrency != nil && strings.TrimSpace(string(in.Budget)) != "" && strings.TrimSpace(in.BudgetCurrency) == "" {
+		in.BudgetCurrency = *cur.BudgetCurrency
+	}
+	if !s.defaultBudgetCurrency(c, &in) {
+		return
+	}
 	next, err := in.Validate()
 	if err != nil {
 		writeCategoryError(c, err)

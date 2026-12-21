@@ -516,6 +516,7 @@ versioning lives in `pkg/store/migrate.go`.
 | 12      | asset sale with a principal of 0: `transactions_amount_minor_check` also accepts `amount_minor = 0` on an `asset_sale` with a gain (`gain_loss_minor > 0`, not `NULL`) |
 | 13      | close the account with the last repayment: adds `transactions.close_account boolean NOT NULL DEFAULT false` and `transactions_close_account_check` (repay_debt only) |
 | 14      | a second exchange-rate source: adds `fx_rates.source text NOT NULL DEFAULT 'frankfurter'` with `fx_rates_source_check` (`frankfurter` or `currency_api`), and widens `transactions_rate_source_check` to accept `currency_api` |
+| 15      | base currency for users without one (issue #277): sets `users.preferences.base_currency` to the currency of the user's oldest balance where the key is absent; no schema change |
 
 **Coming from SQLite?** Earlier versions stored everything in
 `data/expenses.db`. That data is **not migrated**: the Postgres version starts

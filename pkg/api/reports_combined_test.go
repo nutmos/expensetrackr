@@ -45,7 +45,27 @@ func TestCombinedReports(t *testing.T) {
 		t.Errorf("rate: %v", r)
 	}
 
-	// Assets & liabilities in the default base currency (USD), latest rates.
+	// Assets & liabilities in the base currency, which the first balance
+	// set (THB, issue #277), at the latest rates.
+	_, body = do(t, h, "GET", "/api/reports/assets-liabilities", "")
+	if comb, _ := body["combined"].(map[string]any); comb == nil || comb["currency"] != "THB" || comb["assets"] != "345713.85" {
+		t.Errorf("combined in the first balance's currency: %v", body["combined"])
+	}
+
+	// The base currency preference is the default target.
+	rec, me := do(t, h, "GET", "/api/auth/me", "")
+	if rec.Code != 200 {
+		t.Fatalf("me: %d %v", rec.Code, me)
+	}
+	uidv, _ := me["uid"].(string)
+	if uidv == "" {
+		if u, ok := me["user"].(map[string]any); ok {
+			uidv, _ = u["uid"].(string)
+		}
+	}
+	if rec, b := do(t, h, "PUT", "/api/users/"+uidv+"/preferences", `{"base_currency":"USD"}`); rec.Code != 200 {
+		t.Fatalf("set base currency: %d %v", rec.Code, b)
+	}
 	rec, body = do(t, h, "GET", "/api/reports/assets-liabilities", "")
 	if rec.Code != 200 {
 		t.Fatalf("assets-liabilities: %d %v", rec.Code, body)
@@ -69,25 +89,6 @@ func TestCombinedReports(t *testing.T) {
 	// The per-currency sections are unchanged.
 	if curs := body["currencies"].([]any); len(curs) != 2 || curs[0].(map[string]any)["assets"] != "9900.00" {
 		t.Errorf("per-currency: %v", curs)
-	}
-
-	// The base currency preference is the default target.
-	rec, me := do(t, h, "GET", "/api/auth/me", "")
-	if rec.Code != 200 {
-		t.Fatalf("me: %d %v", rec.Code, me)
-	}
-	uidv, _ := me["uid"].(string)
-	if uidv == "" {
-		if u, ok := me["user"].(map[string]any); ok {
-			uidv, _ = u["uid"].(string)
-		}
-	}
-	if rec, b := do(t, h, "PUT", "/api/users/"+uidv+"/preferences", `{"base_currency":"THB"}`); rec.Code != 200 {
-		t.Fatalf("set base currency: %d %v", rec.Code, b)
-	}
-	_, body = do(t, h, "GET", "/api/reports/assets-liabilities", "")
-	if comb, _ := body["combined"].(map[string]any); comb == nil || comb["currency"] != "THB" || comb["assets"] != "345713.85" {
-		t.Errorf("combined in base currency: %v", body["combined"])
 	}
 
 	// A currency without a rate: no combined section, and the reason.

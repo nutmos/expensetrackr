@@ -2818,7 +2818,7 @@ components:
 
     BudgetsReport:
       type: object
-      required: [report, month, from, to, budgets, rates]
+      required: [report, month, from, to, budgets, rates, conversion_error]
       properties:
         report: { type: string, enum: [budgets] }
         month: { type: string, example: '2026-11' }
@@ -2832,28 +2832,45 @@ components:
           type: array
           description: The exchange rates used, by `to` then `from`.
           items: { $ref: '#/components/schemas/ExchangeRate' }
+        conversion_error:
+          type: string
+          nullable: true
+          description: >-
+            Every missing exchange rate, stated once (issue #277); null when every amount was converted.
+            The budgets it affects list the spending left out in `unconverted`.
+          example: null
     ReportBudget:
       type: object
-      required: [category_uid, category_name, currency, budget, budget_minor, spent, spent_minor, remaining, remaining_minor, percent, over_budget, count, other_currencies, error]
+      required: [category_uid, category_name, currency, budget, budget_minor, spent, spent_minor, remaining, remaining_minor, percent, over_budget, count, other_currencies, unconverted, error]
       properties:
         category_uid: { $ref: '#/components/schemas/Uid' }
         category_name: { type: string, example: Food }
         currency: { type: string, description: The budget's currency; `spent` and `remaining` are in it too., example: THB }
         budget: { type: string, example: '8000.00' }
         budget_minor: { type: string, description: Integer minor units, as a string., example: '800000' }
-        spent: { type: string, nullable: true, description: Spent in the month; null when an exchange rate is missing., example: '6250.50' }
-        spent_minor: { type: string, nullable: true, example: '625050' }
-        remaining: { type: string, nullable: true, description: budget − spent; negative when over budget., example: '1749.50' }
-        remaining_minor: { type: string, nullable: true, example: '174950' }
+        spent: { type: string, description: 'Spent in the month, without the amounts in `unconverted` (spending in other currencies with no exchange rate).', example: '6250.50' }
+        spent_minor: { type: string, example: '625050' }
+        remaining: { type: string, description: budget − spent; negative when over budget., example: '1749.50' }
+        remaining_minor: { type: string, example: '174950' }
         percent: { type: integer, nullable: true, description: spent as a whole percentage of budget (rounded down); may exceed 100., example: 78 }
         over_budget: { type: boolean, description: spent > budget. }
         count: { type: integer, description: Expense transactions in the category (a split transaction once per part)., example: 14 }
         other_currencies:
           type: array
-          description: Currencies of expenses that were converted into `currency`.
+          description: Currencies of expenses converted (or, when a rate is missing, to be converted) into `currency`.
           items: { type: string }
           example: [USD]
-        error: { type: string, nullable: true, description: Why `spent` is null., example: null }
+        unconverted:
+          type: array
+          description: Spending not counted in `spent` because no exchange rate into `currency` was available, per currency (by code). Empty when everything was counted.
+          items:
+            type: object
+            required: [currency, amount, amount_minor]
+            properties:
+              currency: { type: string, example: SGD }
+              amount: { type: string, description: In `currency` of this entry., example: '42.80' }
+              amount_minor: { type: string, example: '4280' }
+        error: { type: string, nullable: true, description: 'Why some spending is unconverted (e.g. "no exchange rate to THB for SGD"); null otherwise.', example: null }
 
     BalanceTransactionsReport:
       type: object
@@ -2980,12 +2997,18 @@ components:
       additionalProperties: false
     CategoryList:
       type: object
-      required: [categories, count]
+      required: [categories, count, default_budget_currency]
       properties:
         categories:
           type: array
           items: { $ref: '#/components/schemas/Category' }
         count: { type: integer, example: 1 }
+        default_budget_currency:
+          type: string
+          description: >-
+            The currency a budget sent without `budget_currency` gets: the one with the most expenses in the past
+            year, or the base currency when there are none (issue #277).
+          example: THB
 
     Preferences:
       type: object

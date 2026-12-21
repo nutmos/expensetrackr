@@ -286,15 +286,22 @@ by name, with what was spent in it in one calendar month.
   rate of the day they were spent on, like the combined income & expense
   section (so a month's budget and that month's combined report agree),
   rounded per currency and day; the rates are in `rates`.
-  When a rate is unavailable, that budget's `spent`, `remaining` and `percent`
-  are `null` and `error` says why; the other budgets are unaffected.
+  When a rate is unavailable (issue #277), the budget still counts everything
+  else: `spent`, `remaining` and `percent` leave out that spending, which is
+  listed per currency in `unconverted` (`currency`, `amount`, `amount_minor`),
+  and `error` names the missing rate. `over_budget` is then a lower bound
+  (true for sure; false may change once the rest is converted). The report's
+  `conversion_error` states every missing rate once (e.g. `"no exchange rate
+  to THB for SGD"`), or is `null`; the web page shows it once above the
+  budgets, hatches the part of each affected bar that is unknown, and lists
+  the uncounted amounts on the row.
 
 Each entry has `category_uid`, `category_name`, `currency` (the budget's),
 `budget`, `spent`, `remaining` (budget − spent, negative when over), their
 `_minor` forms (strings), `percent` (whole percent of the budget, rounded
 down, may exceed 100), `over_budget`, `count` (expense transactions; a split
-counts once per part), `other_currencies` (the currencies converted) and
-`error`. A user without budgets gets an empty `budgets` list.
+counts once per part), `other_currencies` (the currencies converted, or to
+be converted), `unconverted` and `error`. A user without budgets gets an empty `budgets` list.
 
 ```bash
 curl -s -b jar 'http://127.0.0.1:8080/api/reports/budgets?month=2026-11&tz=Asia/Bangkok'
@@ -308,9 +315,10 @@ curl -s -b jar 'http://127.0.0.1:8080/api/reports/budgets?month=2026-11&tz=Asia/
     { "category_uid": "…", "category_name": "Food", "currency": "THB",
       "budget": "8000.00", "budget_minor": "800000", "spent": "6250.50", "spent_minor": "625050",
       "remaining": "1749.50", "remaining_minor": "174950", "percent": 78, "over_budget": false,
-      "count": 14, "other_currencies": ["USD"], "error": null }
+      "count": 14, "other_currencies": ["USD"], "unconverted": [], "error": null }
   ],
-  "rates": [ { "from": "USD", "to": "THB", "rate": "33.615", "date": "2026-11-28", "source": "frankfurter" } ]
+  "rates": [ { "from": "USD", "to": "THB", "rate": "33.615", "date": "2026-11-28", "source": "frankfurter" } ],
+  "conversion_error": null
 }
 ```
 

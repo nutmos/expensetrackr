@@ -209,6 +209,26 @@ func sortCategories(cats []category.Category) {
 	})
 }
 
+// TopExpenseCurrency is the currency userUID has the most expenses in over
+// the year before now (ties: the most recent, then by code), or "" if they
+// have none. A new budget defaults to it (issue #277): the currency a user
+// spends in is what they budget in, whatever their base currency.
+func (s *Store) TopExpenseCurrency(ctx context.Context, userUID string) (string, error) {
+	var cur string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT currency FROM transactions
+		 WHERE user_uid = $1 AND type = 'expense' AND spent_at_utc > $2
+		 GROUP BY currency ORDER BY count(*) DESC, max(spent_at_utc) DESC, currency LIMIT 1`,
+		userUID, s.now().AddDate(-1, 0, 0)).Scan(&cur)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("top expense currency: %w", err)
+	}
+	return strings.TrimSpace(cur), nil
+}
+
 // ListCategories returns the user's categories (expense first, then income),
 // by name. typ "" means all.
 func (s *Store) ListCategories(ctx context.Context, userUID string, typ category.Type) ([]category.Category, error) {

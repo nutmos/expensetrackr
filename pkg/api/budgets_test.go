@@ -2,6 +2,7 @@ package api
 
 import (
 	"testing"
+	"time"
 )
 
 // TestCategoryBudget covers the budget fields of a category (issue #250).
@@ -103,5 +104,65 @@ func TestBudgetsReportEmpty(t *testing.T) {
 	}
 	if rec, _ := do(t, h, "GET", "/reports/budgets", ""); rec.Code != 200 {
 		t.Errorf("/reports/budgets page: %d", rec.Code)
+	}
+}
+
+// TestBudgetCurrencyDefaultsAndMissingRates: issue #277. The base currency
+// comes from the first balance, a new budget defaults to the currency spent
+// in most, and with no exchange rates the budgets report still counts what
+// needs no conversion and states the missing rate once.
+func TestBudgetCurrencyDefaultsAndMissingRates(t *testing.T) {
+	h := newTestServer(t) // no exchange-rate service
+	defaultCur := func() any {
+		t.Helper()
+		_, body := do(t, h, "GET", "/api/categories", "")
+		return body["default_budget_currency"]
+	}
+	if got := defaultCur(); got != "USD" {
+		t.Errorf("default budget currency without data = %v, want USD", got)
+	}
+	thb := seedPayable(t, h, "KBank", "THB")
+	if got := defaultCur(); got != "THB" {
+		t.Errorf("default budget currency after a THB balance = %v, want THB (base currency)", got)
+	}
+	sgd := seedPayable(t, h, "DBS", "SGD")
+	other := mkCat(t, h, "Other", "expense")["uid"].(string)
+	now := time.Now().UTC()
+	at := now.Format(time.RFC3339)
+	for i := 0; i < 2; i++ {
+		mustTx(t, h, `{"type":"expense","amount":"3","currency":"SGD","balance_uid":"`+sgd+`","category_uid":"`+other+`","spent_at":"`+at+`"}`)
+	}
+	if got := defaultCur(); got != "SGD" {
+		t.Errorf("default budget currency = %v, want SGD (most expenses)", got)
+	}
+	rec, food := do(t, h, "POST", "/api/categories", `{"name":"Food","type":"expense","budget":"500"}`)
+	if rec.Code != 201 || food["budget_currency"] != "SGD" {
+		t.Fatalf("budget without currency: %d %v", rec.Code, food)
+	}
+	f := food["uid"].(string)
+	if rec, b := do(t, h, "PUT", "/api/categories/"+f, `{"name":"Food","type":"expense","budget":"500","budget_currency":"THB"}`); rec.Code != 200 || b["budget_currency"] != "THB" {
+		t.Fatalf("set THB: %d %v", rec.Code, b)
+	}
+	// A PUT without a currency keeps the budget's own.
+	if rec, b := do(t, h, "PUT", "/api/categories/"+f, `{"name":"Food","type":"expense","budget":"600"}`); rec.Code != 200 || b["budget_currency"] != "THB" {
+		t.Fatalf("PUT keeps currency: %d %v", rec.Code, b)
+	}
+
+	mustTx(t, h, `{"type":"expense","amount":"100","currency":"THB","balance_uid":"`+thb+`","category_uid":"`+f+`","spent_at":"`+at+`"}`)
+	mustTx(t, h, `{"type":"expense","amount":"10","currency":"SGD","balance_uid":"`+sgd+`","category_uid":"`+f+`","spent_at":"`+at+`"}`)
+	rec, body := do(t, h, "GET", "/api/reports/budgets?month="+now.Format("2006-01"), "")
+	if rec.Code != 200 {
+		t.Fatalf("budgets: %d %v", rec.Code, body)
+	}
+	if body["conversion_error"] != "no exchange rate to THB for SGD" {
+		t.Errorf("conversion_error = %v", body["conversion_error"])
+	}
+	b := body["budgets"].([]any)[0].(map[string]any)
+	unconv, _ := b["unconverted"].([]any)
+	if b["spent"] != "100.00" || b["remaining"] != "500.00" || b["percent"].(float64) != 16 || b["error"] == nil || len(unconv) != 1 {
+		t.Fatalf("food: %v", b)
+	}
+	if u := unconv[0].(map[string]any); u["currency"] != "SGD" || u["amount"] != "10.00" || u["amount_minor"] != "1000" {
+		t.Errorf("unconverted: %v", u)
 	}
 }
