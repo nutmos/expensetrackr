@@ -31,11 +31,11 @@ func TestUserStore(t *testing.T) {
 
 	a := newUser(t, st, user.Input{DisplayName: "Alice", Username: sp("Alice"), Email: sp("Alice@Example.com"),
 		Preferences: json.RawMessage(`{ "base_currency": "thb" }`)})
-	if !isUUIDv4(a.UID) || *a.Username != "alice" || *a.Email != "alice@example.com" ||
+	if !isUUIDv7(a.UID.String()) || *a.Username != "alice" || *a.Email != "alice@example.com" ||
 		a.Preferences.BaseCurrency != "THB" || a.Status != user.StatusActive || a.HasPassword {
 		t.Fatalf("created: %+v", a)
 	}
-	got, err := st.GetUserByUID(ctx, a.UID)
+	got, err := st.GetUserByUID(ctx, a.UID.String())
 	if err != nil || !reflect.DeepEqual(got.Preferences, a.Preferences) || got.PasswordHash != nil {
 		t.Fatalf("get: %+v %v", got, err)
 	}
@@ -63,7 +63,7 @@ func TestUserStore(t *testing.T) {
 
 	// Password hash: stored, never lost by profile updates; email change
 	// clears verification.
-	if err := st.SetPasswordHash(ctx, a.UID, sp("$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA")); err != nil {
+	if err := st.SetPasswordHash(ctx, a.UID.String(), sp("$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.db.ExecContext(ctx, `UPDATE users SET email_verified_at = '2026-10-08T00:00:00Z' WHERE uid = $1`, a.UID); err != nil {
@@ -88,20 +88,20 @@ func TestUserStore(t *testing.T) {
 	}
 	// The only user with a password keeps it (issue #77); once another
 	// user has one, it can be removed.
-	if err := st.SetPasswordHash(ctx, a.UID, nil); !errors.Is(err, ErrLastPasswordUser) {
+	if err := st.SetPasswordHash(ctx, a.UID.String(), nil); !errors.Is(err, ErrLastPasswordUser) {
 		t.Fatalf("remove last password: %v, want ErrLastPasswordUser", err)
 	}
-	if got, _ := st.GetUserByUID(ctx, a.UID); !got.HasPassword {
+	if got, _ := st.GetUserByUID(ctx, a.UID.String()); !got.HasPassword {
 		t.Errorf("last password was removed: %+v", got)
 	}
 	admin2 := user.User{Username: sp("other-admin"), DisplayName: "Other"}
 	if err := st.RegisterUser(ctx, &admin2, "$2a$04$abcdefghijklmnopqrstuuJ3nL0bS6xkBVb0iH8B3lXz9P2vS5V3a", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetPasswordHash(ctx, a.UID, nil); err != nil {
+	if err := st.SetPasswordHash(ctx, a.UID.String(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := st.GetUserByUID(ctx, a.UID); got.HasPassword || got.PasswordUpdated != nil {
+	if got, _ := st.GetUserByUID(ctx, a.UID.String()); got.HasPassword || got.PasswordUpdated != nil {
 		t.Errorf("password removed: %+v", got)
 	}
 	if err := st.SetPasswordHash(ctx, "00000000-0000-4000-8000-000000000000", sp("x")); !errors.Is(err, ErrNotFound) {
@@ -109,16 +109,16 @@ func TestUserStore(t *testing.T) {
 	}
 
 	// Identities.
-	g := user.Identity{UserUID: a.UID, Provider: user.ProviderGoogle, ProviderSubject: " 1234567890 ", Email: sp("alice@gmail.com")}
-	if err := st.CreateIdentity(ctx, &g); err != nil || !isUUIDv4(g.UID) || g.ProviderSubject != "1234567890" {
+	g := user.Identity{UserUID: a.UID.String(), Provider: user.ProviderGoogle, ProviderSubject: " 1234567890 ", Email: sp("alice@gmail.com")}
+	if err := st.CreateIdentity(ctx, &g); err != nil || !isUUIDv7(g.UID) || g.ProviderSubject != "1234567890" {
 		t.Fatalf("create identity: %+v %v", g, err)
 	}
-	ap := user.Identity{UserUID: a.UID, Provider: user.ProviderApple, ProviderSubject: "1234567890"}
+	ap := user.Identity{UserUID: a.UID.String(), Provider: user.ProviderApple, ProviderSubject: "1234567890"}
 	if err := st.CreateIdentity(ctx, &ap); err != nil {
 		t.Fatalf("same subject, other provider: %v", err)
 	}
 	other := newUser(t, st, user.Input{DisplayName: "Carol"})
-	dup := user.Identity{UserUID: other.UID, Provider: user.ProviderGoogle, ProviderSubject: "1234567890"}
+	dup := user.Identity{UserUID: other.UID.String(), Provider: user.ProviderGoogle, ProviderSubject: "1234567890"}
 	if err := st.CreateIdentity(ctx, &dup); !errors.Is(err, ErrDuplicateIdentity) {
 		t.Errorf("duplicate (provider, subject) for another user: %v", err)
 	}
@@ -127,10 +127,10 @@ func TestUserStore(t *testing.T) {
 		t.Errorf("identity for unknown user: %v", err)
 	}
 	var ve *validate.ValidationError
-	if err := st.CreateIdentity(ctx, &user.Identity{UserUID: a.UID, Provider: "github", ProviderSubject: "1"}); !errors.As(err, &ve) {
+	if err := st.CreateIdentity(ctx, &user.Identity{UserUID: a.UID.String(), Provider: "github", ProviderSubject: "1"}); !errors.As(err, &ve) {
 		t.Errorf("unknown provider: %v", err)
 	}
-	if ids, err := st.ListIdentities(ctx, a.UID); err != nil || len(ids) != 2 || ids[0].Provider != user.ProviderGoogle || *ids[0].Email != "alice@gmail.com" {
+	if ids, err := st.ListIdentities(ctx, a.UID.String()); err != nil || len(ids) != 2 || ids[0].Provider != user.ProviderGoogle || *ids[0].Email != "alice@gmail.com" {
 		t.Errorf("list identities: %+v %v", ids, err)
 	}
 	if u, err := st.FindUserByIdentity(ctx, user.ProviderApple, "1234567890"); err != nil || u.UID != a.UID {

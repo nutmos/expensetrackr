@@ -15,9 +15,11 @@ const uidLen = 36 // canonical UUID form
 // "none".
 type UID string
 
-// NewUID returns a random UUID v4 in canonical lowercase form.
+// NewUID returns a new UUID v7 in canonical lowercase form. A v7 UUID starts
+// with a millisecond Unix timestamp, so uids sort roughly by creation time
+// and new rows land near each other in the uid indexes (v4 scattered them).
 func NewUID() (UID, error) {
-	id, err := uuid.NewRandom()
+	id, err := uuid.NewV7()
 	if err != nil {
 		return "", fmt.Errorf("generate uid: %w", err)
 	}

@@ -23,7 +23,7 @@ func newUserStore(t *testing.T, names ...string) (*Store, []string) {
 		if err := st.RegisterUser(context.Background(), &u, "$2a$04$hash", false); err != nil {
 			t.Fatal(err)
 		}
-		uids = append(uids, u.UID)
+		uids = append(uids, u.UID.String())
 	}
 	return st, uids
 }

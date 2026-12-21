@@ -88,16 +88,16 @@ func TestDeleteBalanceKeepsOtherUsers(t *testing.T) {
 	if err := f.st.RegisterUser(ctx, &u, "$2a$04$unused", false); err != nil {
 		t.Fatal(err)
 	}
-	other := &fixture{t: t, st: f.st, userUID: u.UID}
+	other := &fixture{t: t, st: f.st, userUID: u.UID.String()}
 	other.pay = mustBalance(t, balance.Input{Name: "pay", Type: "payment_account", Currency: "THB", Balance: dec("10")})
-	if err := f.st.CreateBalance(ctx, u.UID, &other.pay); err != nil {
+	if err := f.st.CreateBalance(ctx, u.UID.String(), &other.pay); err != nil {
 		t.Fatal(err)
 	}
 	other.create(other.tx("expense", "1", "THB", other.pay, nil))
 	if n, err := f.st.DeleteBalance(ctx, f.userUID, f.pay.ID); err != nil || n != 2 { // + its beginning balance
 		t.Fatalf("delete: %d, %v", n, err)
 	}
-	if got, err := withoutBeginning(f.st.List(ctx, u.UID, ListFilter{})); err != nil || len(got) != 1 {
+	if got, err := withoutBeginning(f.st.List(ctx, u.UID.String(), ListFilter{})); err != nil || len(got) != 1 {
 		t.Errorf("other user's transactions: %d, %v", len(got), err)
 	}
 	other.want(other.pay, "9.00", 2)

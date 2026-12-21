@@ -22,7 +22,7 @@ func (s *Server) registerCategoryRoutes(api *gin.RouterGroup) {
 // requireAuth guarantees a user on these routes; "" would match no rows.
 func sessionUserUID(c *gin.Context) string {
 	u, _ := currentUser(c)
-	return u.UID
+	return u.UID.String()
 }
 
 // resolveCategory looks up /api/categories/:uid (400 malformed, 404 unknown).

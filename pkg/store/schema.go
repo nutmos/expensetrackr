@@ -7,7 +7,8 @@ package store
 //
 // Conventions:
 //   - id: internal bigint identity, never exposed by the API.
-//   - uid: the public id, a uuid (server-assigned v4, immutable).
+//   - uid: the public id, a uuid (server-assigned v7, immutable; rows
+//     created before the switch to v7 keep their v4 uid).
 //   - Times are timestamptz, written and read in UTC at second precision
 //     (the API formats them as RFC 3339 "...Z").
 //   - JSON documents are jsonb. Case-insensitive uniqueness uses lower(...)

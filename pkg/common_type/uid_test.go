@@ -1,6 +1,10 @@
 package common_type
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/google/uuid"
+)
 
 func TestNormalizeUID(t *testing.T) {
 	if got := NormalizeUID("  A1B2C3D4-E5F6-4789-A012-3456789ABCDE "); got != "a1b2c3d4-e5f6-4789-a012-3456789abcde" {
@@ -53,7 +57,16 @@ func TestNewUID(t *testing.T) {
 	if err != nil || !a.Valid() || a != NormalizeUID(string(a)) {
 		t.Fatalf("NewUID = %q, %v", a, err)
 	}
-	if b, _ := NewUID(); a == b {
+	if id := uuid.MustParse(string(a)); id.Version() != 7 || id.Variant() != uuid.RFC4122 {
+		t.Errorf("NewUID = %q: version %d, variant %v; want an RFC 9562 v7", a, id.Version(), id.Variant())
+	}
+	b, _ := NewUID()
+	if a == b {
 		t.Error("NewUID returned the same uid twice")
+	}
+	// v7 uids are time-ordered: one made later sorts after (google/uuid keeps
+	// them monotonic within a millisecond too).
+	if b <= a {
+		t.Errorf("NewUID not increasing: %q then %q", a, b)
 	}
 }

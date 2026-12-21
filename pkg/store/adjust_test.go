@@ -28,7 +28,7 @@ func seedOwner(t *testing.T, st *Store) string {
 	if err := st.RegisterUser(context.Background(), &u, "$2a$04$unused", false); err != nil {
 		t.Fatal(err)
 	}
-	return u.UID
+	return u.UID.String()
 }
 
 type fixture struct {

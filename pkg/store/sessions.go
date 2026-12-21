@@ -87,7 +87,7 @@ func (s *Store) RegisterUser(ctx context.Context, u *user.User, hash string, fir
 	if err != nil {
 		return err
 	}
-	u.ID, u.UID, u.CreatedAt, u.Status = id, uid.String(), now, user.StatusActive
+	u.ID, u.UID, u.CreatedAt, u.Status = id, uid, now, user.StatusActive
 	u.PasswordHash, u.PasswordUpdated, u.HasPassword = &hash, &now, true
 	return nil
 }

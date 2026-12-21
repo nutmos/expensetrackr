@@ -34,7 +34,7 @@ func resetFixture(t *testing.T) (url string, st *store.Store, alice user.User) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if err := st.CreateSession(ctx, &store.Session{TokenHash: strings.Repeat("a", 64), UserUID: alice.UID,
+	if err := st.CreateSession(ctx, &store.Session{TokenHash: strings.Repeat("a", 64), UserUID: alice.UID.String(),
 		CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestResetPasswordGenerated(t *testing.T) {
 	if len(pw) < 20 || strings.Contains(out, "reset") {
 		t.Fatalf("stdout should be only the new password, got %q", out)
 	}
-	h := currentHash(t, st, alice.UID)
+	h := currentHash(t, st, alice.UID.String())
 	if !auth.CheckPassword(h, pw) || auth.CheckPassword(h, "old-password") {
 		t.Error("printed password does not replace the old one")
 	}
@@ -85,14 +85,14 @@ func TestResetPasswordFromStdin(t *testing.T) {
 	if out != "" {
 		t.Errorf("a chosen password must not be echoed, stdout %q", out)
 	}
-	if !auth.CheckPassword(currentHash(t, st, alice.UID), "brand-new-pass") {
+	if !auth.CheckPassword(currentHash(t, st, alice.UID.String()), "brand-new-pass") {
 		t.Error("password from stdin not set")
 	}
 }
 
 func TestResetPasswordErrors(t *testing.T) {
 	url, st, alice := resetFixture(t)
-	before := currentHash(t, st, alice.UID)
+	before := currentHash(t, st, alice.UID.String())
 	for _, tc := range []struct {
 		name, stdin string
 		args        []string
@@ -114,7 +114,7 @@ func TestResetPasswordErrors(t *testing.T) {
 			}
 		})
 	}
-	if currentHash(t, st, alice.UID) != before {
+	if currentHash(t, st, alice.UID.String()) != before {
 		t.Error("a failed run changed the password")
 	}
 }
