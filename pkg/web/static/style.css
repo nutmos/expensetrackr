@@ -412,6 +412,13 @@ td.acct, td.cat { min-width: 7em; }
 .report-tab.active { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
 .report-filters { margin-bottom: 6px; }
 .report-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.report-presets button[aria-pressed="true"] { background: var(--accent-tint); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }
+/* One height for every control, so their labels line up. */
+.report-filters :is(input, select, button) { height: 2.25rem; padding-top: 0; padding-bottom: 0; }
+/* Export PDF is beside the title, on the balance transactions report only. */
+#rb-export { padding: 5px 10px; }
+#view-reports:has(#report-balance-transactions[hidden]) #rb-export { display: none; }
+@media screen { .print-only { display: none; } }
 .report-range { margin: 4px 0 0; font-size: 0.9rem; }
 .report-currency { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .report-currency h3.report-cur { margin: 0 0 8px; }
@@ -494,6 +501,12 @@ table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--bord
   .bar-value { grid-area: value; }
   .bar-track { grid-area: track; height: 12px; }
   .report-filters label { flex: 1 1 40%; }
+  .report-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-left: -14px; margin-right: -14px; padding: 3px 14px; }
+  .report-tabs::-webkit-scrollbar { display: none; }
+  .report-tab { flex: none; }
+  .report-presets { flex: 1 1 100%; display: grid; grid-auto-flow: column; grid-auto-columns: auto; }
+  .report-presets button { padding-left: 4px; padding-right: 4px; font-size: 0.85rem; }
+  .report-filters .msel-button { max-width: none; }
 }
 
 /* Hidden balances (issue #147) and the delete dialog. */

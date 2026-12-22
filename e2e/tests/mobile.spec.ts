@@ -21,6 +21,16 @@ test.describe("phone layout @mobile", () => {
     }
   });
 
+  test("the report tabs are one row with the open one in view (issue #328)", async ({ page, api }) => {
+    await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
+    await page.goto("/reports/budgets");
+    const tabs = page.locator("#report-tabs");
+    await expect(tabs.locator(".active")).toHaveText("Budgets");
+    await expect(tabs.locator(".active")).toBeInViewport({ ratio: 1 });
+    const tops = await tabs.locator("a").evaluateAll((list) => new Set(list.map((a) => a.getBoundingClientRect().top)).size);
+    expect(tops).toBe(1);
+  });
+
   test("tapping the date or time opens the picker", async ({ page, api, hasTouch }) => {
     test.skip(!hasTouch, "touch devices only; a desktop types them (transactions.spec.ts)");
     await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });

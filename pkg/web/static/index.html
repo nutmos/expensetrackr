@@ -581,20 +581,20 @@
     <section class="card">
       <div class="list-header">
         <h2>Reports</h2>
+        <button type="button" id="rb-export" class="secondary" disabled title="Opens the print dialog: choose “Save as PDF”">Export PDF</button>
       </div>
       <nav class="report-tabs" id="report-tabs" aria-label="Report type"></nav>
 
       <div id="report-income-expense" class="report" hidden>
         <form id="r-filter-form" class="filters report-filters">
-          <label>From <input type="date" id="r-from"></label>
-          <label>To <input type="date" id="r-to"></label>
-          <button type="submit" class="secondary">Show</button>
           <span class="report-presets">
             <button type="button" class="secondary" data-preset="this-month">This month</button>
             <button type="button" class="secondary" data-preset="last-month">Last month</button>
             <button type="button" class="secondary" data-preset="this-year">This year</button>
             <button type="button" class="secondary" data-preset="all">All time</button>
           </span>
+          <label>From <input type="date" id="r-from"></label>
+          <label>To <input type="date" id="r-to"></label>
         </form>
         <div class="report-help">
           <p class="muted small">Income and expenses in the chosen dates, by category.</p>
@@ -617,17 +617,15 @@
 
       <div id="report-balance-transactions" class="report" hidden>
         <form id="rb-filter-form" class="filters report-filters">
-          <label>Balances <select id="rb-balance" multiple></select></label>
-          <label>From <input type="date" id="rb-from"></label>
-          <label>To <input type="date" id="rb-to"></label>
-          <button type="submit" class="secondary">Show</button>
           <span class="report-presets">
             <button type="button" class="secondary" data-preset="this-month">This month</button>
             <button type="button" class="secondary" data-preset="last-month">Last month</button>
             <button type="button" class="secondary" data-preset="this-year">This year</button>
             <button type="button" class="secondary" data-preset="all">All time</button>
           </span>
-          <button type="button" id="rb-export" disabled title="Opens the print dialog: choose “Save as PDF”">Export PDF</button>
+          <label>Balances <select id="rb-balance" multiple></select></label>
+          <label>From <input type="date" id="rb-from"></label>
+          <label>To <input type="date" id="rb-to"></label>
         </form>
         <div class="report-help">
           <p class="muted small">Every transaction that moved the balance, oldest first, in its currency.</p>
@@ -640,6 +638,12 @@
 
       <div id="report-balance-movement" class="report" hidden>
         <form id="rm-filter-form" class="filters report-filters">
+          <span class="report-presets">
+            <button type="button" class="secondary" data-preset="this-month">This month</button>
+            <button type="button" class="secondary" data-preset="last-month">Last month</button>
+            <button type="button" class="secondary" data-preset="this-year">This year</button>
+            <button type="button" class="secondary" data-preset="all">All time</button>
+          </span>
           <label>Balances <select id="rm-balance" multiple></select></label>
           <label>From <input type="date" id="rm-from"></label>
           <label>To <input type="date" id="rm-to"></label>
@@ -649,13 +653,6 @@
             <option value="week">Week</option>
             <option value="month">Month</option>
           </select></label>
-          <button type="submit" class="secondary">Show</button>
-          <span class="report-presets">
-            <button type="button" class="secondary" data-preset="this-month">This month</button>
-            <button type="button" class="secondary" data-preset="last-month">Last month</button>
-            <button type="button" class="secondary" data-preset="this-year">This year</button>
-            <button type="button" class="secondary" data-preset="all">All time</button>
-          </span>
         </form>
         <div class="report-help">
           <p class="muted small">The balance at the end of each day, week or month, in its currency.</p>
@@ -668,7 +665,6 @@
       <div id="report-budgets" class="report" hidden>
         <form id="rbu-filter-form" class="filters report-filters">
           <label>Month <input type="month" id="rbu-month" required></label>
-          <button type="submit" class="secondary">Show</button>
           <span class="report-presets">
             <button type="button" class="secondary" data-month="-1" aria-label="Previous month">← Previous</button>
             <button type="button" class="secondary" data-month="0">This month</button>

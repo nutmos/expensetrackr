@@ -254,6 +254,21 @@ function setRangeQuery(from: string, to: string, extra?: Record<string, string>)
   App.replaceQuery(q.toString());
 }
 
+// Marks the preset button (This month, …) that matches the form's dates.
+function markPreset(id: string) {
+  const from = $input(`#${id}-from`).value, to = $input(`#${id}-to`).value;
+  document.querySelectorAll<HTMLElement>(`#${id}-filter-form [data-preset]`).forEach((b) => {
+    const p = presetRange(b.dataset.preset);
+    b.setAttribute("aria-pressed", String(p.from === from && p.to === to));
+  });
+}
+
+// Dates apply as soon as they change, like on the transactions list; there
+// is no Show button (issue #328).
+for (const id of ["r-from", "r-to", "rb-from", "rb-to", "rm-from", "rm-to", "rbu-month"]) {
+  $input("#" + id).addEventListener("change", (ev) => (ev.target as HTMLInputElement).form?.requestSubmit());
+}
+
 async function enterIncomeExpense(query: URLSearchParams) {
   let from = dateParam(query, "from");
   let to = dateParam(query, "to");
@@ -274,6 +289,7 @@ function rangeText(from: string, to: string) {
 }
 
 async function loadIncomeExpense() {
+  markPreset("r");
   const myGen = ++gen;
   const from = $input("#r-from").value, to = $input("#r-to").value;
   const params = new URLSearchParams();
@@ -286,7 +302,8 @@ async function loadIncomeExpense() {
     statusEl.textContent = `No income or expenses (${rangeText(from, to)}).`;
     return;
   }
-  const heading = el("p", "report-range muted", `Period: ${rangeText(from, to)}`);
+  // The filter shows the period; it is repeated only in print.
+  const heading = el("p", "report-range muted print-only", `Period: ${rangeText(from, to)}`);
   bodyEl.append(heading);
   const comb = combinedSection(body, "the exchange rate of each day");
   if (comb) {
@@ -492,6 +509,7 @@ function statementURL(uid: string, from: string, to: string) {
 }
 
 async function loadBalanceTransactions() {
+  markPreset("rb");
   const myGen = ++gen;
   rbReports = null;
   rbExport.disabled = true;
@@ -533,7 +551,7 @@ async function loadBalanceTransactions() {
   // Overview: a row per balance, each in its own currency (never added up).
   const head = el("div", "report-statement-head");
   head.append(el("h3", "report-cur", `${bodies.length} balances`));
-  head.append(el("p", "report-range muted", `Period: ${rangeText(from, to)}`));
+  head.append(el("p", "report-range muted print-only", `Period: ${rangeText(from, to)}`));
   bodyEl.append(head);
   const wrap = el("div", "table-wrap");
   const table = el("table", "statement statement-overview stack-table");
@@ -572,8 +590,9 @@ function statement(body: BalanceTransactionsReport, from: string, to: string) {
   const what = liability ? "Debt" : "Balance";
   const head = el("div", "report-statement-head");
   head.append(el("h3", "report-cur", `${b.name} · ${App.currencyText(b.currency)}`));
-  head.append(el("p", "report-range muted",
-    `${TYPE_LABEL[b.type] || b.type} · Period: ${rangeText(from, to)}`));
+  const about = el("p", "report-range muted", TYPE_LABEL[b.type] || b.type);
+  about.append(el("span", "print-only", ` · Period: ${rangeText(from, to)}`));
+  head.append(about);
   sec.append(head);
 
   const summary = el("dl", "report-summary");
@@ -779,6 +798,7 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (item: T, i: number) =>
 }
 
 async function loadBalanceMovement() {
+  markPreset("rm");
   const myGen = ++gen;
   rmCharts = [];
   if (rmObserver) rmObserver.disconnect();
@@ -1387,6 +1407,11 @@ function renderTabs(active: string) {
     if (r.id === active) a.setAttribute("aria-current", "page");
     nav.append(a);
   }
+  // On a phone the tabs are one row that scrolls: bring the open one into view.
+  requestAnimationFrame(() => {
+    const a = nav.querySelector<HTMLElement>(".active");
+    if (a) nav.scrollLeft += a.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - a.offsetWidth) / 2;
+  });
 }
 
 function showReport(r: Report, query: URLSearchParams) {

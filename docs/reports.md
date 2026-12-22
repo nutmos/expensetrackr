@@ -75,7 +75,8 @@ curl -s -b jar 'http://127.0.0.1:8080/api/reports/income-expense?from=2026-11-01
 
 On the web page the range is picked with **From** / **To** dates (whole days
 in the device's time zone) or the **This month**, **Last month**, **This
-year** and **All time** buttons; it is kept in the URL (`?all=1` for all
+year** and **All time** buttons (the one in use is highlighted); a change
+applies at once. The range is kept in the URL (`?all=1` for all
 time) so it can be bookmarked. With no range in the URL the page shows the
 current month. Each currency gets an Income vs Expenses bar chart, the net,
 and an "Expenses by category" and "Income by category" chart with each

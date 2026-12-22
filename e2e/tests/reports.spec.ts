@@ -102,6 +102,35 @@ test.describe("reports", () => {
     await expect(body).toContainText("A balance in the link is hidden or no longer exists");
   });
 
+  test("report filters apply at once and mark the preset in use (issue #328)", async ({ page, api }) => {
+    await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const exportPDF = page.getByRole("button", { name: "Export PDF" });
+    await page.goto("/reports/income-expense");
+    const form = page.locator("#r-filter-form");
+    const thisMonth = form.getByRole("button", { name: "This month" });
+    await expect(thisMonth).toHaveAttribute("aria-pressed", "true");
+    await expect(exportPDF).toBeHidden();
+
+    await page.locator("#r-from").fill("2020-01-15");
+    await expect(page).toHaveURL(/from=2020-01-15/);
+    await expect(thisMonth).toHaveAttribute("aria-pressed", "false");
+    await form.getByRole("button", { name: "All time" }).click();
+    await expect(form.getByRole("button", { name: "All time" })).toHaveAttribute("aria-pressed", "true");
+
+    await page.goto("/reports/balance-transactions");
+    await expect(exportPDF).toBeEnabled();
+    // The filter shows the period; the statement repeats it only in print.
+    const period = page.locator("#report-body").getByText(/Period:/).last();
+    await expect(period).toBeHidden();
+    await page.emulateMedia({ media: "print" });
+    await expect(period).toBeVisible();
+    await page.emulateMedia({ media: "screen" });
+
+    await page.goto("/reports/budgets");
+    await page.locator("#rbu-month").fill("2020-02");
+    await expect(page).toHaveURL(/month=2020-02/);
+  });
+
   test("balance movement draws a line of the balance over time", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
     const food = await api.createCategory({ name: "Food" });
