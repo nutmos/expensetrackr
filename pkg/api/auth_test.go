@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,6 +226,45 @@ func TestLoginThrottle(t *testing.T) {
 	now = now.Add(6 * time.Minute)
 	if rec := c.req("POST", "/api/auth/login", `{"username":"nat","password":"pw-12345"}`, nil); rec.Code != 200 {
 		t.Fatalf("after lockout: %d", rec.Code)
+	}
+}
+
+// Attempts sent at the same time are held to the same limit as attempts sent
+// one after another.
+func TestPasswordAttemptsInParallel(t *testing.T) {
+	srv, _ := newAuthServer(t, &Server{})
+	h := srv.Router()
+	c := &authClient{t: t, h: h, ip: "10.0.0.1"}
+	c.req("POST", "/api/auth/register", `{"username":"nat","password":"pw-12345"}`, nil)
+	c.login("nat", "pw-12345")
+	for _, tc := range []struct {
+		method, path, body string
+		wrong              int
+	}{
+		{"POST", "/api/auth/login", `{"username":"nat","password":"nope-nope"}`, 401},
+		{"PUT", "/api/auth/password", `{"current_password":"nope-nope","new_password":"new-pass-1"}`, 403},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			var checked, refused atomic.Int32
+			var wg sync.WaitGroup
+			for range 30 {
+				cl := *c
+				wg.Go(func() {
+					switch rec := cl.req(tc.method, tc.path, tc.body, nil); rec.Code {
+					case tc.wrong:
+						checked.Add(1)
+					case 429:
+						refused.Add(1)
+					default:
+						t.Errorf("status %d %s", rec.Code, rec.Body)
+					}
+				})
+			}
+			wg.Wait()
+			if checked.Load() != 5 || refused.Load() != 25 {
+				t.Errorf("%d passwords checked, %d refused; want 5 and 25", checked.Load(), refused.Load())
+			}
+		})
 	}
 }
 
