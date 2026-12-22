@@ -36,6 +36,13 @@ error handling, concurrency, testing, security, performance, database,
 observability and more. To update them, copy that repo's `skills/` folders
 over these.
 
+[`skills/typescript-expert/`](../skills/typescript-expert/SKILL.md) is a general
+TypeScript skill (compiler errors, strict mode, tooling) copied from
+[buildwithclaude.com](https://buildwithclaude.com/skill/typescript-expert);
+its source is
+[sickn33/agentic-awesome-skills](https://github.com/sickn33/agentic-awesome-skills).
+Only `SKILL.md` is included, not the upstream repo's supporting files.
+
 **API tokens** are the simpler option for agents: create one in
 **Settings → API tokens** (e.g. named "Expense agent", scope `read` or
 `write`), copy it once, and send it as a Bearer header — no login, cookie jar
