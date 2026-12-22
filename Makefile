@@ -27,8 +27,9 @@ help: ## Show this help.
 # The web page's scripts are TypeScript (pkg/web/src). esbuild, pinned as a Go
 # tool in go.mod, bundles them into the .js files the server embeds, so
 # building needs no Node. The .js files are not committed. esbuild only strips
-# the types; `make web-check` checks them.
-ESBUILD = $(GO) tool esbuild --bundle --format=iife --target=es2022 --charset=utf8 --log-level=warning
+# the types; `make web-check` checks them. GOOS and GOARCH are cleared because
+# esbuild runs on this machine, also when cross-compiling the server.
+ESBUILD = GOOS= GOARCH= $(GO) tool esbuild --bundle --format=iife --target=es2022 --charset=utf8 --log-level=warning
 
 .PHONY: web
 web: ## Build the web page's scripts from pkg/web/src (TypeScript).
