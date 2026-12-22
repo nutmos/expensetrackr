@@ -77,19 +77,15 @@ func resetBeginningBalance(ctx context.Context, tx *sql.Tx, userUID string, b ba
 // pullBeginningBalances moves the beginning balance of every balance e
 // references (balance_uid, to_balance_uid) back to e's date and time when e
 // is dated earlier (version +1). e must be a transaction other than a
-// beginning balance.
+// beginning balance, and the caller must hold the locks on those balances.
 func pullBeginningBalances(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) error {
 	if e.Type == transaction.BeginningBalance {
 		return nil
 	}
-	uids := []string{string(e.BalanceUID)}
-	if e.ToBalanceUID != nil {
-		uids = append(uids, string(*e.ToBalanceUID))
-	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE transactions SET spent_at = $1, spent_at_utc = $2, updated_at = $3, version = version + 1
 		 WHERE user_uid = $4 AND type = $5 AND balance_uid = ANY($6::uuid[]) AND spent_at_utc > $2`,
-		e.SpentAt, spentUTC(e), now, userUID, string(transaction.BeginningBalance), uids); err != nil {
+		e.SpentAt, spentUTC(e), now, userUID, string(transaction.BeginningBalance), balanceRefs(e)); err != nil {
 		return fmt.Errorf("move beginning balance: %w", err)
 	}
 	return nil

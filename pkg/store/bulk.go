@@ -144,9 +144,21 @@ type BulkOutcome struct {
 // batch and is returned, whatever the options. No network calls happen here: FX rates
 // must already be resolved on the items.
 func (s *Store) CreateBulk(ctx context.Context, userUID string, items []BulkItem, opts BulkOptions) (BulkOutcome, error) {
-	out := BulkOutcome{Results: make([]BulkResult, len(items))}
+	var out BulkOutcome
 	rolledBack := false
 	err := s.inTx(ctx, "bulk insert", func(tx *sql.Tx) error {
+		out = BulkOutcome{Results: make([]BulkResult, len(items))} // inTx may run this again
+		// Lock the balances of the whole batch up front: item by item, two
+		// batches could each hold a balance the other needs next.
+		var refs []*transaction.Transaction
+		for i := range items {
+			if items[i].Err == nil {
+				refs = append(refs, &items[i].Tx)
+			}
+		}
+		if _, err := lockBalances(ctx, tx, userUID, refs...); err != nil {
+			return fmt.Errorf("bulk insert: %w", err)
+		}
 		now := s.nowRFC3339()
 		failed := 0
 		var touched []string
@@ -251,7 +263,7 @@ func (s *Store) CreateBulk(ctx context.Context, userUID string, items []BulkItem
 		return nil
 	})
 	if err != nil {
-		return out, err
+		return BulkOutcome{}, err
 	}
 	out.Committed = !rolledBack
 	return out, nil

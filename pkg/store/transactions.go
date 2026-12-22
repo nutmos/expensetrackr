@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +44,9 @@ func (s *Store) Create(ctx context.Context, userUID string, e *transaction.Trans
 	}
 	var next transaction.Transaction
 	err := s.inTx(ctx, "insert transaction", func(tx *sql.Tx) error {
+		if _, err := lockBalances(ctx, tx, userUID, e); err != nil {
+			return err
+		}
 		var err error
 		next, err = insertTx(ctx, tx, userUID, *e, s.nowRFC3339())
 		return err
@@ -56,7 +60,8 @@ func (s *Store) Create(ctx context.Context, userUID string, e *transaction.Trans
 
 // insertTx inserts e (already validated, not a server-recorded type) inside
 // tx, applies its balance effects and moves the beginning balances of its
-// balances back to its date when it is earlier. A duplicate (balance_uid, import_ref) is a
+// balances back to its date when it is earlier. The caller must hold the
+// locks on e's balances (lockBalances). A duplicate (balance_uid, import_ref) is a
 // *DuplicateImportRefError.
 func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) (transaction.Transaction, error) {
 	scale, ok := money.MinorUnits(e.Currency)
@@ -336,7 +341,8 @@ func (s *Store) GetByUID(ctx context.Context, userUID string, uid common_type.UI
 // transaction fn returns, all inside one database transaction (so a PUT's
 // read-modify-write is atomic). fn receives the current row and returns the
 // new, already validated values; an error from fn aborts the update and is
-// returned unchanged. ID, UID and CreatedAt are preserved, UpdatedAt is set
+// returned unchanged. fn may be called more than once (see inTx). ID, UID and
+// CreatedAt are preserved, UpdatedAt is set
 // to now (UTC) and Version is incremented.
 //
 // If opts.Version > 0 and differs from the stored version, ErrVersionConflict
@@ -347,22 +353,10 @@ func (s *Store) GetByUID(ctx context.Context, userUID string, uid common_type.UI
 func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts WriteOptions, fn func(cur transaction.Transaction) (transaction.Transaction, error)) (transaction.Transaction, error) {
 	var saved transaction.Transaction
 	err := s.inTx(ctx, "update transaction", func(tx *sql.Tx) error {
-		// Other writes lock a balance before moving its beginning balance
-		// (pullBeginningBalances); an edit of the beginning balance itself
-		// takes the same order (its balance never changes), so the two
-		// cannot deadlock.
-		var typ, buid string
-		if err := tx.QueryRowContext(ctx, `SELECT type, balance_uid FROM transactions WHERE id = $1 AND user_uid = $2`, id, userUID).Scan(&typ, &buid); err == nil &&
-			typ == string(transaction.BeginningBalance) {
-			if _, err := lockBalanceUIDs(ctx, tx, userUID, []string{buid}); err != nil {
-				return err
-			}
-		}
-
-		cur, err := scan(tx.QueryRowContext(ctx, `SELECT `+selectCols+` FROM transactions WHERE id = $1 AND user_uid = $2 FOR UPDATE`, id, userUID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
+		// The balances are locked before the transaction row (see inTx), so
+		// read the row without a lock first to learn which balances these
+		// are, then lock it and check that it is still the same.
+		cur, err := transactionTx(ctx, tx, userUID, id, false)
 		if err != nil {
 			return err
 		}
@@ -372,6 +366,16 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		next, err := fn(cur)
 		if err != nil {
 			return err
+		}
+		if _, err := lockBalances(ctx, tx, userUID, &cur, &next); err != nil {
+			return err
+		}
+		locked, err := transactionTx(ctx, tx, userUID, id, true)
+		if err != nil {
+			return err
+		}
+		if locked.Version != cur.Version {
+			return errStaleRead
 		}
 		// A server-recorded transaction (balance adjustment, beginning
 		// balance) keeps its type, and nothing else becomes one.
@@ -465,16 +469,23 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 // beginning balance.
 func (s *Store) DeleteWith(ctx context.Context, userUID string, id int64, opts WriteOptions) error {
 	return s.inTx(ctx, "delete transaction", func(tx *sql.Tx) error {
-
-		cur, err := scan(tx.QueryRowContext(ctx, `SELECT `+selectCols+` FROM transactions WHERE id = $1 AND user_uid = $2 FOR UPDATE`, id, userUID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
+		// Balances first, then the row, as in UpdateWith.
+		seen, err := transactionTx(ctx, tx, userUID, id, false)
+		if err != nil {
+			return err
 		}
+		if _, err := lockBalances(ctx, tx, userUID, &seen); err != nil {
+			return err
+		}
+		cur, err := transactionTx(ctx, tx, userUID, id, true)
 		if err != nil {
 			return err
 		}
 		if opts.Version > 0 && cur.Version != opts.Version {
 			return ErrVersionConflict
+		}
+		if !slices.Equal(balanceRefs(cur), balanceRefs(seen)) {
+			return errStaleRead
 		}
 		if cur.Type == transaction.BeginningBalance {
 			return ErrUndeletable
@@ -487,6 +498,21 @@ func (s *Store) DeleteWith(ctx context.Context, userUID string, id int64, opts W
 		}
 		return nil
 	})
+}
+
+// transactionTx returns userUID's transaction id inside tx, or ErrNotFound.
+// With lock the row is locked FOR UPDATE; take the locks on its balances
+// first (see inTx).
+func transactionTx(ctx context.Context, tx *sql.Tx, userUID string, id int64, lock bool) (transaction.Transaction, error) {
+	query := `SELECT ` + selectCols + ` FROM transactions WHERE id = $1 AND user_uid = $2`
+	if lock {
+		query += ` FOR UPDATE`
+	}
+	e, err := scan(tx.QueryRowContext(ctx, query, id, userUID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return transaction.Transaction{}, ErrNotFound
+	}
+	return e, err
 }
 
 // directionArg is the adjustment_direction column value (NULL unless next is

@@ -496,9 +496,11 @@ versioning lives in `pkg/store/migrate.go`.
 - **Database from a newer build:** startup fails with `unsupported database
   schema` and the database is not modified.
 - **Concurrency:** writes run on a small connection pool. Writes that read and
-  then change the same rows lock them (`SELECT … FOR UPDATE`; balances are
-  locked in a fixed order, so concurrent transfers can't deadlock), and
-  category writes are serialized per user.
+  then change the same rows lock them (`SELECT … FOR UPDATE`). The lock order is the same everywhere: first
+  every balance the write involves, in uid order, then transaction rows, so
+  these writes can't deadlock with each other. If Postgres still aborts a
+  write to break a deadlock (SQLSTATE `40P01`), the store runs it again, up to
+  5 times in all. Category writes are serialized per user.
 
 | Version | Change |
 |---------|--------|

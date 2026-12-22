@@ -48,12 +48,10 @@ func reverseBalanceEffects(ctx context.Context, tx *sql.Tx, userUID string, olds
 // applyEffects is applyBalanceEffects for any number of reversed
 // transactions (olds) and at most one applied one (next).
 func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*transaction.Transaction, next *transaction.Transaction, now string) error {
-	// Lock every balance this write touches before reading any of them, in
-	// one statement and in uid order: concurrent writes to the same balance
-	// then queue instead of losing an update (the reads below are followed by
-	// absolute writes), and a fixed order rules out deadlocks between them.
-	// The locked rows are returned and used below; they can't change until
-	// this transaction ends.
+	// The caller already holds these locks (it takes them before touching any
+	// transaction row; see inTx), so this never waits: it reads the rows as
+	// they are now. They can't change until this transaction ends, so the
+	// absolute writes below lose no concurrent update.
 	locked, err := lockBalances(ctx, tx, userUID, append(olds[:len(olds):len(olds)], next)...)
 	if err != nil {
 		return err
@@ -143,19 +141,27 @@ func effectCurrency(e transaction.Transaction, ef transaction.Effect) string {
 }
 
 // lockBalances takes row locks (SELECT ... FOR UPDATE) on the user's
-// balances referenced by txs, in uid order, and returns them by uid. Missing
-// balances are simply absent; the caller reports them.
+// balances referenced by txs, in uid order, and returns them by uid. That
+// includes a linked asset whose value the transaction does not move (return
+// on investment): its beginning balance may move (pullBeginningBalances).
+// Missing balances are simply absent; the caller reports them.
 func lockBalances(ctx context.Context, tx *sql.Tx, userUID string, txs ...*transaction.Transaction) (map[string]balance.Balance, error) {
 	var uids []string
 	for _, e := range txs {
-		if e == nil {
-			continue
-		}
-		for _, ef := range e.Effects() {
-			uids = append(uids, string(ef.BalanceUID))
+		if e != nil {
+			uids = append(uids, balanceRefs(*e)...)
 		}
 	}
 	return lockBalanceUIDs(ctx, tx, userUID, uids)
+}
+
+// balanceRefs returns the uids of the balances e references.
+func balanceRefs(e transaction.Transaction) []string {
+	uids := []string{string(e.BalanceUID)}
+	if e.ToBalanceUID != nil {
+		uids = append(uids, string(*e.ToBalanceUID))
+	}
+	return uids
 }
 
 // lockBalanceUIDs takes row locks on the user's balances with the given uids
