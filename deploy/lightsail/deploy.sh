@@ -20,8 +20,13 @@
 #   expensetrackr-caddy  HTTPS on :443 (and :80 for redirects/ACME), proxies to app
 #
 # The Postgres password is generated on the first run and kept in .env
-# (mode 600) next to this script. If the new app container does not become
-# healthy, the previous image is started again and the script fails.
+# (mode 600) next to this script.
+#
+# Before the new image starts, the database is dumped to backups/ (the last
+# KEEP_BACKUPS are kept). If the new app container does not become healthy, the
+# previous image is started again and the script fails; if the new image had
+# already migrated the database, which the previous one could not open, the
+# dump is restored first. See docs/deploy.md.
 set -euo pipefail
 
 : "${IMAGE:?IMAGE is required, e.g. ghcr.io/owner/repo:sha-abc1234}"
@@ -42,6 +47,7 @@ APP=expensetrackr-app
 CADDY=expensetrackr-caddy
 PG_IMAGE=postgres:18.6-alpine
 CADDY_IMAGE=caddy:2.10-alpine
+KEEP_BACKUPS=5
 
 docker() { sudo docker "$@"; }
 
@@ -121,21 +127,94 @@ run_app() {
     "$1" >/dev/null
 }
 
+psql_db() { # database, psql arguments...
+  local db=$1; shift
+  docker exec "$DB" psql -U expense -d "$db" -v ON_ERROR_STOP=1 -qtAX "$@"
+}
+
+# Schema version of the database; empty when no server has set it up yet.
+schema_version() {
+  local exists
+  exists=$(psql_db expense -c "SELECT to_regclass('public.schema_migrations') IS NOT NULL") || return 1
+  [[ $exists == t ]] || return 0
+  psql_db expense -c "SELECT max(version) FROM schema_migrations"
+}
+
+# Dumps the database to $BACKUP. Written under another name first, so that
+# only complete dumps look like one.
+BACKUP=
+backup_db() { # schema version
+  local file
+  file=backups/expense-$(date -u +%Y%m%dT%H%M%SZ)-v$1.dump
+  mkdir -p backups && chmod 700 backups || return 1
+  rm -f backups/*.partial
+  if ! ( umask 077; docker exec "$DB" pg_dump -U expense -d expense -Fc > "$file.partial" ) || ! mv "$file.partial" "$file"; then
+    rm -f "$file.partial"
+    return 1
+  fi
+  BACKUP=$file
+}
+
+# Puts $BACKUP back as the database "expense". It is restored next to the
+# current one, which is then renamed and kept: it holds whatever was written
+# after the dump, and if the restore fails nothing has changed.
+restore_db() {
+  local stamp
+  stamp=$(date -u +%Y%m%d%H%M%S)
+  psql_db postgres -c "CREATE DATABASE expense_restore_$stamp" || return 1
+  if ! docker exec -i "$DB" pg_restore -U expense -d "expense_restore_$stamp" --exit-on-error < "$BACKUP" ||
+    ! psql_db postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'expense'" >/dev/null ||
+    ! psql_db postgres --single-transaction \
+      -c "ALTER DATABASE expense RENAME TO expense_failed_$stamp" \
+      -c "ALTER DATABASE expense_restore_$stamp RENAME TO expense"; then
+    psql_db postgres -c "DROP DATABASE IF EXISTS expense_restore_$stamp" || true
+    return 1
+  fi
+  echo "The database of the failed deploy is kept as expense_failed_$stamp" >&2
+}
+
+start_previous() {
+  echo "==> Rolling back to $PREVIOUS" >&2
+  run_app "$PREVIOUS" && wait_healthy "$APP" 120 || echo "Rollback is not healthy either" >&2
+}
+
 PREVIOUS=$(docker inspect -f '{{.Config.Image}}' "$APP" 2>/dev/null || true)
 echo "==> Deploying $IMAGE${PREVIOUS:+ (was $PREVIOUS)}"
+VERSION=$(schema_version) || { echo "Cannot read the database's schema version; nothing was changed" >&2; exit 1; }
+# Stopped before the dump, so that no write can fall between the two.
 docker rm -f "$APP" >/dev/null 2>&1 || true
-run_app "$IMAGE"
+if [[ -n "$VERSION" ]]; then
+  echo "==> Backing up the database (schema version $VERSION)"
+  if ! backup_db "$VERSION"; then
+    echo "Could not back up the database; not deploying" >&2
+    [[ -z "$PREVIOUS" ]] || start_previous
+    exit 1
+  fi
+  echo "    $PWD/$BACKUP"
+fi
 
-if ! wait_healthy "$APP" 120; then
+if ! run_app "$IMAGE" || ! wait_healthy "$APP" 120; then
   echo "New app container is not healthy; logs:" >&2
   docker logs --tail 100 "$APP" >&2 || true
   docker rm -f "$APP" >/dev/null 2>&1 || true
   if [[ -n "$PREVIOUS" ]]; then
-    echo "==> Rolling back to $PREVIOUS" >&2
-    run_app "$PREVIOUS"
-    wait_healthy "$APP" 120 || echo "Rollback is not healthy either" >&2
+    # Without a migration the previous image can use the database as it is,
+    # with anything written since the dump.
+    NOW_VERSION=$(schema_version) || { echo "Cannot read the schema version; not restoring the backup" >&2; NOW_VERSION=$VERSION; }
+    if [[ -n "$BACKUP" && "$NOW_VERSION" != "$VERSION" ]]; then
+      echo "==> The database was migrated from version $VERSION to $NOW_VERSION; restoring $BACKUP" >&2
+      if ! restore_db; then
+        echo "Could not restore the backup; the app is stopped. Restore $PWD/$BACKUP by hand (docs/deploy.md)" >&2
+        exit 1
+      fi
+    fi
+    start_previous
   fi
   exit 1
+fi
+# Oldest first by name; keep the last ones.
+if [[ -d backups ]]; then
+  find backups -maxdepth 1 -name 'expense-*.dump' | sort | head -n "-$KEEP_BACKUPS" | xargs -r rm -f
 fi
 
 # --- Caddy (HTTPS on 443) ---------------------------------------------------

@@ -30,6 +30,48 @@ Repository variables (or secrets) used by the workflow:
 | `CLOUDFLARE_ORIGIN_CERT` | no (secret) | Cloudflare Origin CA certificate (PEM) |
 | `CLOUDFLARE_ORIGIN_KEY` | no (secret) | Its private key (PEM) |
 
+## Backups and rollback
+
+The server migrates the database when it starts, and an older build refuses
+to open a database that a newer one has migrated. So on every deploy the
+script stops the app and dumps the database before it starts the new image.
+If the dump fails, nothing is deployed and the previous image starts again.
+
+Dumps are kept in `~/expensetrackr/backups/` on the instance, readable only by
+the deploy user, as `expense-<UTC time>-v<schema version>.dump`. A successful
+deploy keeps the newest five. They are on the same disk as the database, so
+they do not protect against losing the instance.
+
+When the new container does not become healthy, the script starts the previous
+image again and fails:
+
+- If the new image did not migrate the database, the database is left alone.
+- If it did, the dump is restored first. The migrated database, with anything
+  written to it in the meantime, is kept under the name
+  `expense_failed_<time>`. Drop it when you no longer need it:
+
+  ```sh
+  sudo docker exec expensetrackr-db dropdb -U expense expense_failed_<time>
+  ```
+
+### Restoring a dump by hand
+
+For example to go back to an older image after a successful deploy that
+migrated the database. Everything written since the dump is left behind in
+`expense_old`.
+
+```sh
+cd ~/expensetrackr
+sudo docker stop expensetrackr-app
+sudo docker exec expensetrackr-db createdb -U expense expense_new
+sudo docker exec -i expensetrackr-db pg_restore -U expense -d expense_new --exit-on-error < backups/<file>.dump
+sudo docker exec expensetrackr-db psql -U expense -d postgres \
+  -c "ALTER DATABASE expense RENAME TO expense_old" \
+  -c "ALTER DATABASE expense_new RENAME TO expense"
+```
+
+Then run the deploy workflow with the tag of the image that matches the dump.
+
 ## Behind the Cloudflare proxy
 
 To serve the domain through Cloudflare (DNS record with the orange cloud,
