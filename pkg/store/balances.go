@@ -411,7 +411,9 @@ func scanBalance(r scanner) (balance.Balance, error) {
 		return b, fmt.Errorf("scan balance: %w", err)
 	}
 	b.Type = balance.Type(typ)
-	b.SetAmounts(scale, int64Ptr(bal), int64Ptr(debt), int64Ptr(limit))
+	balP, debtP, limitP := int64Ptr(bal), int64Ptr(debt), int64Ptr(limit)
+	scale = currentScale(b.Currency, scale, balP, debtP, limitP)
+	b.SetAmounts(scale, balP, debtP, limitP)
 	b.CreatedAt, b.UpdatedAt = ts(created), nullTS(updated)
 	return b, nil
 }

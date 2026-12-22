@@ -452,7 +452,11 @@ as `1234`. The number of decimals per currency comes from the ISO 4217 table in
 `pkg/money/currency.go`. Input with more decimals than the currency
 allows is rejected rather than rounded. Extra trailing zeros are accepted
 because they carry no value (`"1500.00"` JPY is 1500, `"1.230"` USD is 1.23). `amount_scale` is stored on every row so
-a row still reads correctly if the currency table changes later. The API accepts
+a row still reads correctly if the currency table changes later: the store
+converts a row's amounts to the currency's current number of decimals when it
+reads them, and writes them at that scale the next time the row changes. If a
+currency loses decimals that a stored amount uses, that amount stays as it is,
+and a write that would combine it with an amount at another scale is rejected. The API accepts
 `amount` as a JSON string (`"120.50"`, recommended) or a JSON number (`120.50`).
 A number is read as its literal text, never as a float. Responses return both
 `amount` (a decimal string) and `amount_minor`.

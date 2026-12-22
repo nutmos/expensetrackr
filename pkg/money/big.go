@@ -39,6 +39,21 @@ func RescaleMinor(v *big.Int, from, to int) *big.Int {
 	return out
 }
 
+// RescaleExact is RescaleMinor for one stored amount: v converted from
+// exponent from to exponent to, and whether that is possible without losing
+// digits or leaving the int64 range.
+func RescaleExact(v int64, from, to int) (int64, bool) {
+	if from == to {
+		return v, true
+	}
+	in := big.NewInt(v)
+	out := RescaleMinor(in, from, to)
+	if !out.IsInt64() || RescaleMinor(out, to, from).Cmp(in) != 0 {
+		return 0, false
+	}
+	return out.Int64(), true
+}
+
 // pow10Cached holds 10^0 .. 10^(len-1): currency exponents and rate digits
 // stay well inside it.
 var pow10Cached = func() [40]*big.Int {

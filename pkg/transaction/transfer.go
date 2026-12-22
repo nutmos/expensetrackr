@@ -70,7 +70,9 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource = &m, &amt, &r, &source
 		return nil
 	}
-	if e.conversionUnchanged(prev) {
+	// The stored to_amount is kept only if it is at to_currency's current
+	// number of decimals (the store converts it on read when it can).
+	if e.conversionUnchanged(prev) && *prev.ToAmount == money.FormatAmount(*prev.ToAmountMinor, toScale) {
 		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource, e.RateDate = prev.ToAmountMinor, prev.ToAmount, prev.ExchangeRate, prev.RateSource, prev.RateDate
 		return nil
 	}

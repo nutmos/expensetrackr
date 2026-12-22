@@ -80,6 +80,9 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 			if !ok {
 				continue // balance deleted since: nothing left to adjust
 			}
+			if err := checkScale(b, *old, ef); err != nil {
+				return err
+			}
 			add(uid, -ef.ValueDelta(b.Type.IsLiability()))
 			reversedCurrency[uid] = effectCurrency(*old, ef)
 		}
@@ -97,6 +100,9 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 					msg = fmt.Sprintf("balance %q is in %s but to_currency is %s", b.Name, b.Currency, want)
 				}
 				return validate.Field(ef.Field, msg)
+			}
+			if err := checkScale(b, *next, ef); err != nil {
+				return err
 			}
 			add(uid, ef.ValueDelta(b.Type.IsLiability()))
 		}
@@ -125,10 +131,24 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE balances SET balance_minor = $1, debt_minor = $2, version = version + 1, updated_at = $3 WHERE id = $4`,
-			nullable(b.BalanceMinor), nullable(b.DebtMinor), now, b.ID); err != nil {
+			// b may have been read at another scale than it is stored at
+			// (see currentScale), so every amount is written with the scale.
+			`UPDATE balances SET amount_scale = $1, balance_minor = $2, debt_minor = $3, limit_minor = $4, version = version + 1, updated_at = $5 WHERE id = $6`,
+			b.Scale, nullable(b.BalanceMinor), nullable(b.DebtMinor), nullable(b.LimitMinor), now, b.ID); err != nil {
 			return fmt.Errorf("adjust balance %s: %w", uid, err)
 		}
+	}
+	return nil
+}
+
+// checkScale refuses to add an effect of e to b when their minor units have
+// different scales. They are both read at the currency's current scale, so
+// this happens only when one of them could not be converted exactly.
+func checkScale(b balance.Balance, e transaction.Transaction, ef transaction.Effect) error {
+	if scale := effectScale(e, ef); scale != b.Scale {
+		return validate.Field(ef.Field, fmt.Sprintf(
+			"balance %q is stored with %d decimals of %s but the transaction with %d; edit the one with more decimals so that both have the number %s uses now",
+			b.Name, b.Scale, b.Currency, scale, b.Currency))
 	}
 	return nil
 }

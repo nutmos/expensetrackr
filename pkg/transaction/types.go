@@ -45,6 +45,7 @@ type Transaction struct {
 	UID          UID     `json:"uid"`            // server-assigned UUID v7, immutable
 	Amount       string  `json:"amount"`         // decimal string, e.g. "120.50"
 	AmountMinor  int64   `json:"amount_minor"`   // integer minor units, e.g. 12050
+	Scale        int     `json:"-"`              // minor-unit digits of the amounts in Currency; set by the store
 	Currency     string  `json:"currency"`       // ISO 4217, e.g. "THB"
 	Type         Type    `json:"type"`           // expense | income | transfer | asset_purchase | return_on_investment | asset_sale | repay_debt | balance_adjustment | beginning_balance
 	BalanceUID   UID     `json:"balance_uid"`    // paying (expense, asset_purchase), receiving (income, return_on_investment, asset_sale) or source (transfer) balance
@@ -76,6 +77,7 @@ type Transaction struct {
 	// per 1 source unit) and where the rate came from. See docs/exchange-rates.md.
 	ToAmount      *string `json:"to_amount"`       // decimal string in to_currency
 	ToAmountMinor *int64  `json:"to_amount_minor"` // to_amount in minor units of to_currency
+	ToScale       int     `json:"-"`               // minor-unit digits of to_amount_minor; set by the store
 	ToCurrency    *string `json:"to_currency"`     // destination balance currency
 	ExchangeRate  *string `json:"exchange_rate"`   // decimal string, to_currency per 1 currency
 	RateSource    *string `json:"rate_source"`     // "frankfurter" | "currency_api" | "manual"

@@ -1,6 +1,7 @@
 package money
 
 import (
+	"math"
 	"math/big"
 	"testing"
 )
@@ -56,4 +57,24 @@ func TestPow10(t *testing.T) {
 		}
 	}()
 	Pow10(-1)
+}
+
+func TestRescaleExact(t *testing.T) {
+	for _, tc := range []struct {
+		v        int64
+		from, to int
+		want     int64
+		ok       bool
+	}{
+		{150, 2, 2, 150, true},
+		{-150, 2, 3, -1500, true},
+		{1500, 3, 2, 150, true},
+		{1505, 3, 2, 0, false},
+		{math.MaxInt64, 2, 3, 0, false},
+		{0, 4, 0, 0, true},
+	} {
+		if got, ok := RescaleExact(tc.v, tc.from, tc.to); got != tc.want || ok != tc.ok {
+			t.Errorf("RescaleExact(%d, %d, %d) = %d, %v; want %d, %v", tc.v, tc.from, tc.to, got, ok, tc.want, tc.ok)
+		}
+	}
 }
