@@ -35,6 +35,16 @@ test.describe("phone layout @mobile", () => {
     expect(await page.evaluate(() => (window as unknown as { picked: string[] }).picked)).toEqual(["spent_date", "spent_time"]);
   });
 
+  test("report controls are tall enough to tap (issue #332)", async ({ page, api, hasTouch }) => {
+    test.skip(!hasTouch, "touch devices only");
+    await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
+    await page.goto("/reports/balance-movement");
+    await expect(page.locator("#report-body .line-chart svg")).toBeVisible();
+    for (const el of await page.locator("#view-reports :is(.report-tab, .report-filters button, .report-filters input, summary):visible").all()) {
+      expect((await el.boundingBox())!.height, await el.innerText()).toBeGreaterThanOrEqual(43.5);
+    }
+  });
+
   test("add an expense on a phone", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
     await api.createCategory({ name: "Snacks" });
