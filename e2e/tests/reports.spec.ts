@@ -172,4 +172,31 @@ test.describe("reports", () => {
     await page.keyboard.press("Escape");
     await expect(page.locator("#report-status")).toHaveText("Choose at least one balance.");
   });
+
+  test("balance movement stops at today, or at the last future transaction (issue #319)", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const food = await api.createCategory({ name: "Food" });
+    const inDays = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
+    const url = (from: number, to: number) =>
+      `/reports/balance-movement?balance=${wallet.uid}&interval=day&from=${inDays(from).slice(0, 10)}&to=${inDays(to).slice(0, 10)}`;
+    const body = page.locator("#report-body");
+    const dots = body.locator(".lc-dot");
+
+    await page.goto(url(-1, 5));
+    await expect(dots).toHaveCount(2);
+    await body.getByText("Show as a table").click();
+    await expect(body.locator(".movement-table tbody tr")).toHaveCount(2);
+
+    await page.goto(url(2, 5));
+    await expect(body).toContainText("This range is after today");
+    await expect(dots).toHaveCount(0);
+
+    await api.createTransaction({
+      type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "8.00", currency: "USD", spent_at: inDays(3),
+    });
+    await page.goto(url(-1, 5));
+    await expect(dots).toHaveCount(5);
+    await body.locator(".lc-hit").hover({ position: { x: 5, y: 20 } });
+    await expect(body.locator(".lc-tip")).toContainText("Balance");
+  });
 });
