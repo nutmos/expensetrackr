@@ -180,6 +180,7 @@ After creating the PR:
 3. **Suggest next steps**:
    - Add reviewers if needed: `gh pr edit --add-reviewer USERNAME`
    - Add labels if needed: `gh pr edit --add-label "bug"`
+4. **Watch the comments and implement fix**
 
 ## Error Handling
 
