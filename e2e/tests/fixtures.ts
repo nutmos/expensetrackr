@@ -123,7 +123,7 @@ export const test = base.extend<Fixtures>({
 
 export { expect };
 
-// Picks an option of a searchable dropdown (combobox.js): type to filter,
+// Picks an option of a searchable dropdown (combobox.ts): type to filter,
 // click the option whose label matches, and check the choice stuck and the
 // list closed (it must not reopen when the click falls on the field's label).
 export async function choose(combo: Locator, search: string, option: string | RegExp): Promise<void> {

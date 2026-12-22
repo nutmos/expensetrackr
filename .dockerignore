@@ -1,4 +1,4 @@
-# Only go.mod, go.sum, cmd/ and pkg/ are needed to build the image.
+# Only go.mod, go.sum, Makefile, cmd/ and pkg/ are needed to build the image.
 .git
 .github
 bin
@@ -12,3 +12,7 @@ skills
 server.log
 # End-to-end tests (Node + Playwright) are not part of the image.
 e2e/
+# Built inside the image from pkg/web/src.
+pkg/web/static/*.js
+pkg/apidoc/swagger-ui/swagger-initializer.js
+pkg/web/node_modules

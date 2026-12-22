@@ -18,8 +18,11 @@ ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 # Dependencies first, so code changes don't re-download modules.
 COPY go.mod go.sum ./
 RUN go mod download
+COPY Makefile ./
 COPY cmd ./cmd
 COPY pkg ./pkg
+# The web page's scripts (TypeScript), bundled with esbuild (a Go tool).
+RUN apk add --no-cache make && make web
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/expense-server ./cmd/server \
  && GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/expense-mcp ./cmd/mcp
 

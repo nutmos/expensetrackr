@@ -334,6 +334,6 @@ kept in the URL.
 3. `pkg/api/reports.go`: register `GET /api/reports/<id>`.
 4. `pkg/apidoc/openapi.yaml`: document the path and response schema, and add
    the schema to `TestOpenAPIResponseShapes`.
-5. `pkg/web/static/reports.js`: add it to `REPORTS`, and its
+5. `pkg/web/src/reports.ts`: add it to `REPORTS`, and its
    `#report-<id>` block to `index.html`. The page route `/reports/<id>` is
    served for every id in `Catalog`.

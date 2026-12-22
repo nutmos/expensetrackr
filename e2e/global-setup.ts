@@ -38,6 +38,7 @@ function buildServer(): string {
   // E2E_SERVER_BIN: an already built server (relative paths are from the repo root).
   if (process.env.E2E_SERVER_BIN) return path.resolve(repoRoot, process.env.E2E_SERVER_BIN);
   const bin = path.join(repoRoot, "bin", "expense-server-e2e");
+  execFileSync("make", ["web"], { cwd: repoRoot, stdio: "inherit" }); // the page's scripts, embedded in the server
   execFileSync(process.env.GO || "go", ["build", "-o", bin, "./cmd/server"], {
     cwd: repoRoot,
     stdio: "inherit",

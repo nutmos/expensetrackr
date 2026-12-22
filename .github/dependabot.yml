@@ -24,6 +24,14 @@ updates:
     groups:
       e2e:
         patterns: ["*"]
+  # TypeScript, which type-checks the web page (pkg/web).
+  - package-ecosystem: npm
+    directory: /pkg/web
+    schedule:
+      interval: weekly
+    groups:
+      web:
+        patterns: ["*"]
   # Base images in the Dockerfile (golang, alpine) and compose.yaml (postgres).
   - package-ecosystem: docker
     directory: /

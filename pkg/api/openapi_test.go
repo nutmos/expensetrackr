@@ -301,6 +301,13 @@ func TestOpenAPIServed(t *testing.T) {
 		t.Error("bundle does not define SwaggerUIBundle")
 	}
 
+	// Ours, built from pkg/web/src by `make web`.
+	res = get("/swagger/swagger-initializer.js")
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || !bytes.Contains(body(res), []byte("/api/openapi.yaml")) {
+		t.Errorf("swagger-initializer.js: %d; run `make web`", res.StatusCode)
+	}
+
 	res = get("/swagger/nope.js")
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusNotFound || !bytes.Contains(body(res), []byte(`"error":"not found"`)) {

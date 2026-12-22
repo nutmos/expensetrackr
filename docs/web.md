@@ -9,9 +9,9 @@ Signed out, the page shows only a **Log in** card (or **Create your account**
 on first run); signed in, the header shows the display name and a **Log out**
 button. See [docs/auth.md](auth.md).
 
-A small single-page app (vanilla JS, no build step) with real,
+A small single-page app (TypeScript without a framework, bundled into one `app.js`; see [Web page code](development.md#web-page-code)) with real,
 history-friendly URLs. Gin serves the same embedded `index.html` for every page
-path, and `router.js` shows the view for `location.pathname`:
+path, and `router.ts` shows the view for `location.pathname`:
 
 | URL                          | Page |
 |------------------------------|------|
@@ -46,13 +46,13 @@ spec, or a spec operation has no route.
 **Content Security Policy.** Every response carries a strict CSP
 (`default-src 'self'`, no inline script or style, no framing) plus
 `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy` (see
-[auth.md](auth.md#security-headers)). Keep page code in `/static/*.js` and
-`style.css`: inline `<script>`, `<style>`, `style=""` and `on…=""` attributes
+[auth.md](auth.md#security-headers)). Keep page code in `pkg/web/src/*.ts`
+and `style.css`: inline `<script>`, `<style>`, `style=""` and `on…=""` attributes
 are blocked. `el.style.x = …` from JS is fine. Swagger UI has its own, looser
 CSP (inline styles and `data:` images).
 
 **Currency dropdowns.** The transaction and balance forms pick the currency
-from a searchable dropdown (the shared `combobox.js`) filled from
+from a searchable dropdown (the shared `combobox.ts`) filled from
 `GET /api/currencies`, so the page offers exactly the codes the server accepts
 (`pkg/money`). Options read "🇹🇭 THB · Baht"; search matches code or name, and
 the submitted value is always the plain code. On the
@@ -84,7 +84,7 @@ become one card per row: transactions, balances, categories, the balance
 totals, the balance transactions report and API tokens. Tables that use the
 generic `.stack-table` layout show each cell as a "Label value" line, the
 labels copied from the column headers by `App.labelCells(table)`
-(`router.js`); call it after rendering the rows of any new such table. Form
+(`router.ts`); call it after rendering the rows of any new such table. Form
 fields use 16px text there so iOS Safari does not zoom in on focus. The rules
 apply to the screen only, so printing (Export PDF) keeps the full table.
 
