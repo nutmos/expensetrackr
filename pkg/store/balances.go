@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
@@ -293,43 +294,17 @@ func (s *Store) DeleteBalanceWith(ctx context.Context, userUID string, id int64,
 		if err != nil {
 			return fmt.Errorf("delete balance: %w", err)
 		}
-		// Lock this balance and every balance its transactions move, in uid
-		// order like every transaction write (see applyBalanceEffects), so
-		// this waits for (or blocks) concurrent writes without deadlocking.
-		// The transactions are read again after locking: one written in
-		// between is then included, and any balance it adds is locked too.
-		locked := map[string]balance.Balance{}
-		var txs []transaction.Transaction
-		for {
-			txs, err = balanceTransactionsTx(ctx, tx, userUID, uid)
-			if err != nil {
-				return err
-			}
-			uids := []string{uid}
-			for i := range txs {
-				for _, ef := range txs[i].Effects() {
-					uids = append(uids, string(ef.BalanceUID))
-				}
-			}
-			var missing []string
-			for _, u := range uids {
-				if _, ok := locked[u]; !ok {
-					missing = append(missing, u)
-				}
-			}
-			more, err := lockBalanceUIDs(ctx, tx, userUID, missing)
-			if err != nil {
-				return err
-			}
-			grew := false
-			for u, b := range more {
-				if _, ok := locked[u]; !ok {
-					locked[u], grew = b, true
-				}
-			}
-			if !grew {
-				break
-			}
+		// Lock this balance and every balance its transactions reference, all
+		// at once and before the transactions themselves, like every other
+		// write (see inTx).
+		uids, err := linkedBalanceUIDsTx(ctx, tx, userUID, uid)
+		if err != nil {
+			return err
+		}
+		uids = append(uids, uid)
+		locked, err := lockBalanceUIDs(ctx, tx, userUID, uids)
+		if err != nil {
+			return err
 		}
 		cur, ok := locked[uid]
 		if !ok {
@@ -337,6 +312,20 @@ func (s *Store) DeleteBalanceWith(ctx context.Context, userUID string, id int64,
 		}
 		if opts.Version > 0 && cur.Version != opts.Version {
 			return ErrVersionConflict
+		}
+		// No transaction can start or stop using this balance now. One written
+		// before the lock may have linked a balance that is not locked: start
+		// over then, as locking it now would break the lock order.
+		txs, err := balanceTransactionsTx(ctx, tx, userUID, uid)
+		if err != nil {
+			return err
+		}
+		for i := range txs {
+			for _, ref := range balanceRefs(txs[i]) {
+				if !slices.Contains(uids, ref) {
+					return errStaleRead
+				}
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM balances WHERE id = $1`, cur.ID); err != nil {
 			return fmt.Errorf("delete balance: %w", err)
@@ -365,8 +354,30 @@ func (s *Store) DeleteBalanceWith(ctx context.Context, userUID string, id int64,
 	return removed, nil
 }
 
+// linkedBalanceUIDsTx returns the uids of the balances referenced by
+// userUID's transactions that reference balance uid (uid itself included, if
+// there are any). It locks nothing.
+func linkedBalanceUIDsTx(ctx context.Context, tx *sql.Tx, userUID, uid string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT balance_uid FROM transactions WHERE user_uid = $1 AND (balance_uid = $2 OR to_balance_uid = $2)
+		UNION SELECT to_balance_uid FROM transactions WHERE user_uid = $1 AND balance_uid = $2 AND to_balance_uid IS NOT NULL`, userUID, uid)
+	if err != nil {
+		return nil, fmt.Errorf("linked balances: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			return nil, fmt.Errorf("linked balances: %w", err)
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 // balanceTransactionsTx returns userUID's transactions that reference balance
-// uid as balance_uid or to_balance_uid, locked FOR UPDATE.
+// uid as balance_uid or to_balance_uid, locked FOR UPDATE. The caller must
+// hold the lock on that balance (see inTx).
 func balanceTransactionsTx(ctx context.Context, tx *sql.Tx, userUID, uid string) ([]transaction.Transaction, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+selectCols+` FROM transactions
 		WHERE user_uid = $1 AND (balance_uid = $2 OR to_balance_uid = $2) ORDER BY id FOR UPDATE`, userUID, uid)

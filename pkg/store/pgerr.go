@@ -11,6 +11,7 @@ const (
 	pgUniqueViolation     = "23505"
 	pgForeignKeyViolation = "23503"
 	pgInvalidText         = "22P02" // e.g. a malformed uuid
+	pgDeadlockDetected    = "40P01" // Postgres aborted this transaction to break a deadlock
 )
 
 // pgError returns the Postgres error inside err, if any.
@@ -33,6 +34,13 @@ func isUniqueViolation(err error, constraint string) bool {
 func isForeignKeyViolation(err error) bool {
 	pe, ok := pgError(err)
 	return ok && pe.Code == pgForeignKeyViolation
+}
+
+// isDeadlock reports whether Postgres aborted the transaction to break a
+// deadlock. Nothing was written, so it can run again.
+func isDeadlock(err error) bool {
+	pe, ok := pgError(err)
+	return ok && pe.Code == pgDeadlockDetected
 }
 
 // isInvalidText reports a value Postgres could not parse for its column

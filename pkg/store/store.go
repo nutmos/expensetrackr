@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	mathrand "math/rand/v2"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -153,11 +154,46 @@ func (s *Store) Close() error { return s.db.Close() }
 // without failing: inTx then returns nil (dry runs, failed atomic batches).
 var errRollback = errors.New("rollback requested")
 
+// errStaleRead, returned by an inTx callback, restarts the transaction: what
+// it read before taking its locks (to know which to take) had changed by the
+// time it held them. It is an ErrVersionConflict for the caller if that keeps
+// happening.
+var errStaleRead = fmt.Errorf("%w (while it was being written)", ErrVersionConflict)
+
+const (
+	maxTxAttempts = 5                     // runs of an inTx callback, the first included
+	txRetryDelay  = 10 * time.Millisecond // longest wait before the first retry; grows with each
+)
+
 // inTx runs fn in one database transaction: it commits if fn returns nil and
 // rolls back otherwise. fn's error is returned unchanged (sentinels such as
 // ErrNotFound stay comparable with errors.Is and keep their text); begin and
 // commit failures are wrapped as "op: ...". A panic in fn rolls back too.
+//
+// When Postgres aborts the transaction to break a deadlock, or fn returns
+// errStaleRead, it runs again from the start, so fn may be called more than
+// once: it must not depend on what an earlier call left behind.
+//
+// Lock order: a write first locks every balance it touches or whose
+// transactions it touches, in one statement in uid order (lockBalances,
+// lockBalanceUIDs), and only then locks or writes transaction rows. Writes
+// that follow it cannot deadlock with each other; the retry covers the rest
+// (e.g. deleting a user, which cascades).
 func (s *Store) inTx(ctx context.Context, op string, fn func(tx *sql.Tx) error) error {
+	for attempt := 1; ; attempt++ {
+		err := s.inTxOnce(ctx, op, fn)
+		if attempt == maxTxAttempts || (!isDeadlock(err) && !errors.Is(err, errStaleRead)) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(mathrand.N(time.Duration(attempt) * txRetryDelay)):
+		}
+	}
+}
+
+func (s *Store) inTxOnce(ctx context.Context, op string, fn func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("%s: %w", op, err)
