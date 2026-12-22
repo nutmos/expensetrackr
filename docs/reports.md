@@ -322,8 +322,11 @@ curl -s -b jar 'http://127.0.0.1:8080/api/reports/budgets?month=2026-11&tz=Asia/
 }
 ```
 
-The web page shows one bar per category, filled up to the budget: green below
-80%, amber from 80% to 100%, red over budget, with the amount left (or over).
+The web page shows one bar per category, the most used budget first: green
+below 80%, amber from 80% to 100%, red over budget, with the amount left (or
+over). When a budget is overspent, a mark on every bar shows where the budget
+ends and the bars run past it, up to twice the budget. The number of overspent
+categories comes first, and the currency is named once when all share it.
 **← Previous**, **This month** and **Next →** move between months; the month is
 kept in the URL.
 

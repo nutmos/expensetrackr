@@ -1291,7 +1291,14 @@ async function loadBudgets() {
     statusEl.textContent = "No category has a budget yet. Edit an expense category to set its monthly budget.";
     return;
   }
-  bodyEl.append(el("p", "report-range muted", `Month: ${monthTitle(body.month)}`));
+  // Overspent first, then the closest to it (issue #330).
+  const used = (b: (typeof list)[number]) => (b.spent === null ? -1 : num(b.spent) / (num(b.budget) || 1));
+  list.sort((a, b) => used(b) - used(a));
+  const oneCurrency = new Set(list.map((b) => b.currency)).size === 1;
+  bodyEl.append(el("p", "report-range muted",
+    `Month: ${monthTitle(body.month)}` + (oneCurrency ? ` · amounts in ${App.currencyText(list[0].currency)}` : "")));
+  const over = list.filter((b) => b.over_budget).length;
+  if (over) bodyEl.append(el("p", "report-net neg-text", `${over} categor${over === 1 ? "y is" : "ies are"} over budget.`));
   // Missing exchange rates are stated once (issue #277); each budget still
   // shows what it could count, and lists what it couldn't.
   if (body.conversion_error) {
@@ -1303,13 +1310,16 @@ async function loadBudgets() {
   const chart = el("div", "bar-chart budget-chart");
   chart.setAttribute("role", "list");
   chart.setAttribute("aria-label", `Budgets for ${monthTitle(body.month)}`);
+  // Every bar has the same scale, with room past the budget (up to twice it)
+  // when one is overspent; a mark on each bar shows where the budget ends.
+  const scale = Math.min(2, Math.max(1, ...list.map(used)));
   for (const b of list) {
     const row = el("div", "bar-row");
     row.setAttribute("role", "listitem");
     row.dataset.uid = b.category_uid;
     const label = el("div", "bar-label");
     label.append(el("span", "bar-name", b.category_name));
-    label.append(el("span", "bar-sub muted", `Budget ${fmtAmount(b.budget)} ${App.currencyText(b.currency)}`));
+    label.append(el("span", "bar-sub muted", `Budget ${fmtAmount(b.budget)}${oneCurrency ? "" : " " + App.currencyText(b.currency)}`));
     const track = el("div", "bar-track");
     const value = el("div", "bar-value");
     if (b.spent === null) { // an older server: nothing could be counted
@@ -1324,9 +1334,14 @@ async function loadBudgets() {
       const uncounted = (b.unconverted || []).map((u) => `${fmtAmount(u.amount)} ${u.currency}`).join(", ");
       if (uncounted) track.classList.add("bar-partial");
       const fill = el("div", "bar-fill " + (b.over_budget ? "bar-expense" : pct >= 80 ? "bar-warn" : "bar-income"));
-      const w = Math.min(100, (num(b.spent) / (num(b.budget) || 1)) * 100);
+      const w = Math.min(100, (used(b) / scale) * 100);
       fill.style.width = (w > 0 && w < 0.5 ? 0.5 : w) + "%";
       track.append(fill);
+      if (scale > 1) {
+        const limit = el("div", "bar-limit");
+        limit.style.left = 100 / scale + "%";
+        track.append(limit);
+      }
       value.append(el("span", "bar-amount", `${fmtAmount(b.spent)} · ${pct}%`));
       if (b.over_budget) {
         value.append(el("span", "bar-note neg-text", `${fmtAmount(String(b.remaining).slice(1))} over`));
@@ -1346,8 +1361,6 @@ async function loadBudgets() {
   const sec = el("section", "report-currency");
   sec.append(chart);
   bodyEl.append(sec);
-  const over = list.filter((b) => b.over_budget).length;
-  if (over) bodyEl.append(el("p", "report-net neg-text", `${over} categor${over === 1 ? "y is" : "ies are"} over budget.`));
   if (body.rates && body.rates.length) {
     bodyEl.append(el("p", "muted small report-rates", "Converted at the exchange rate of each day: " + ratesText(body.rates)));
   }
