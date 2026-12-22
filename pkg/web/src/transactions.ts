@@ -1621,11 +1621,23 @@ Combobox.enhance($select("#category_uid"));
 Combobox.enhance($select("#currency")); // issue #25; search matches code and name
 Combobox.enhance($select("#foreign_currency"), { clearable: true });
 
+// Desktop: the main pointer is a mouse or trackpad. Same query as the
+// .picker-field rules in style.css.
+const typesDates = window.matchMedia("(pointer: fine)");
 for (const inp of [spentDateInput, spentTimeInput]) {
   inp.addEventListener("input", updatePreview);
-  // Clicking anywhere on the field opens the picker (where supported); it
-  // opens on the date currently entered.
-  inp.addEventListener("click", () => { try { inp.showPicker(); } catch (_) {} });
+  // Tapping anywhere on the field opens the picker (where supported), on the
+  // date currently entered. With a mouse the value is typed instead: no
+  // picker on click, and not from the browser's shortcuts either (style.css
+  // hides its icon).
+  inp.addEventListener("click", () => {
+    if (typesDates.matches) return;
+    try { inp.showPicker(); } catch (_) {}
+  });
+  inp.addEventListener("keydown", (ev) => {
+    const opensPicker = ev.key === " " || ev.key === "F4" || (ev.altKey && (ev.key === "ArrowDown" || ev.key === "ArrowUp"));
+    if (typesDates.matches && opensPicker) ev.preventDefault();
+  });
 }
 $select("#type").addEventListener("change", () => applyType());
 // A transaction's currency must match its (source) balance: picking a
