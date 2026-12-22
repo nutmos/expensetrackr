@@ -135,6 +135,11 @@ test.describe("reports", () => {
     await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(3);
     const summary = body.locator("table.movement-summary");
     await expect(summary).toHaveCount(2);
+    // The colour key is beside the name, not above it (issue #323).
+    const key = summary.locator(".lc-name").first();
+    await expect(key).toHaveCSS("display", "inline-flex");
+    const [line, name] = [await key.locator(".lc-swatch").boundingBox(), await key.locator("span").last().boundingBox()];
+    expect(line!.x + line!.width).toBeLessThanOrEqual(name!.x);
     await expect(rowWith(body, "Bank")).toContainText("200.00");
     await expect(rowWith(body, "Euro cash")).toContainText("30.00");
     await expect(page.locator("#rm-filter-form .msel-summary")).toHaveText("All balances (3)");
