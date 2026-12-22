@@ -1,6 +1,19 @@
 import { test, expect, rowWith } from "./fixtures";
 
 test.describe("reports", () => {
+  test("an overdrawn account is not drawn like money you own (issue #333)", async ({ page, api }) => {
+    await api.createBalance({ name: "Checking", currency: "USD", balance: "100.00" });
+    const bills = await api.createBalance({ name: "Bills", currency: "USD", balance: "0.00" });
+    const fees = await api.createCategory({ name: "Fees" });
+    await api.createTransaction({
+      type: "expense", balance_uid: bills.uid, category_uid: fees.uid, amount: "8.00", currency: "USD", spent_at: new Date().toISOString(),
+    });
+    await page.goto("/reports/assets-liabilities");
+    const fill = (name: string) => page.locator("#report-body").getByRole("listitem").filter({ hasText: name }).locator(".bar-fill");
+    await expect(fill("Bills")).toHaveCSS("background-color", "rgb(220, 38, 38)");
+    await expect(fill("Checking")).toHaveCSS("background-color", "rgb(22, 163, 74)");
+  });
+
   test("income & expenses shows the totals by category", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "100.00" });
     const food = await api.createCategory({ name: "Food", type: "expense" });
