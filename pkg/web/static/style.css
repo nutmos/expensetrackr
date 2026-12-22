@@ -594,6 +594,8 @@ button, a.button { white-space: nowrap; }
   #view-reports .report-statement { break-before: page; }
   #view-reports .report-statement:first-child { break-before: auto; }
   #view-reports .pos-text, #view-reports .neg-text { color: inherit; }
+  /* Bars are backgrounds, which browsers leave out of print by default. */
+  #view-reports .bar-track, #view-reports .bar-fill { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
 /* ---- Date and time fields on phones (issue #181) ----------------------- */

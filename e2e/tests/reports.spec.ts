@@ -51,6 +51,10 @@ test.describe("reports", () => {
     await expect(body).toContainText("Car loan");
     await expect(body).toContainText("700.00");
     await expect(body).toContainText("500.00"); // net
+
+    // The bars are printed too (issue #325).
+    await page.emulateMedia({ media: "print" });
+    await expect(body.locator(".bar-fill").first()).toHaveCSS("print-color-adjust", "exact");
   });
 
   test("balance transactions report shows the opening and closing amounts", async ({ page, api }) => {
