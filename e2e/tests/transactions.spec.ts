@@ -141,6 +141,26 @@ test.describe("transactions", () => {
     expect((await api.getBalance(wallet.uid)).balance).toBe("100.00");
   });
 
+  test("the date and time fields never show two texts at once", async ({ page, api }) => {
+    await setup(api);
+    await page.goto("/transactions/new?type=expense");
+    for (const id of ["#spent_date", "#spent_time"]) {
+      const input = page.locator(id);
+      const label = page.locator(`${id} + .picker-text`);
+      const nativeColor = () => input.evaluate((el) => getComputedStyle(el, "::-webkit-datetime-edit").color);
+      // Idle: only the formatted label, and it is not cut off (12-hour time).
+      await expect(label).toBeVisible();
+      expect(await nativeColor()).toBe("rgba(0, 0, 0, 0)");
+      expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      // Editing: only the browser's own text.
+      await input.focus();
+      await expect(label).toBeHidden();
+      expect(await nativeColor()).not.toBe("rgba(0, 0, 0, 0)");
+      await input.blur();
+      await expect(label).toBeVisible();
+    }
+  });
+
   test("the list is grouped by day with each day's spent total", async ({ page, api }) => {
     const { wallet, food, salary } = await setup(api);
     // Noon UTC (the tests' time zone) on two days of the current year.
