@@ -39,6 +39,31 @@ test.describe("reports", () => {
     await expect(help.getByText(/Transfers, asset purchases/)).toBeVisible();
   });
 
+  test("an invalid range is marked and drops the old report (issue #324)", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const body = page.locator("#report-body");
+    for (const [path, id] of [["income-expense", "r"], ["balance-transactions", "rb"], ["balance-movement", "rm"]]) {
+      const now = new Date().toISOString();
+      const food = await api.createCategory({ name: `Food ${id}` });
+      await api.createTransaction({ type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "1.00", currency: "USD", spent_at: now });
+      await page.goto(`/reports/${path}`);
+      await expect(body).not.toBeEmpty();
+      const form = page.locator(`#${id}-filter-form`);
+      const to = page.locator(`#${id}-to`);
+      await page.locator(`#${id}-from`).fill("2026-03-02");
+      await to.fill("2026-03-01");
+      await form.evaluate((f: HTMLFormElement) => f.requestSubmit());
+      await expect(form.getByRole("alert")).toHaveText("“To” must not be earlier than “From”.");
+      await expect(to).toHaveAttribute("aria-invalid", "true");
+      await expect(body).toBeEmpty();
+
+      await form.getByRole("button", { name: "This month" }).click();
+      await expect(form.getByRole("alert")).toHaveCount(0);
+      await expect(to).not.toHaveAttribute("aria-invalid", "true");
+      await expect(body).not.toBeEmpty();
+    }
+  });
+
   test("assets & liabilities lists each account", async ({ page, api }) => {
     await api.createBalance({ name: "Checking", currency: "EUR", balance: "1200.00" });
     await api.createBalance({ name: "Car loan", type: "other_liability", currency: "EUR", debt: "700.00" });

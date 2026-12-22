@@ -413,6 +413,7 @@ td.acct, td.cat { min-width: 7em; }
 .report-filters { margin-bottom: 6px; }
 .report-presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .report-range { margin: 4px 0 0; font-size: 0.9rem; }
+.range-error { flex-basis: 100%; margin: 0; font-size: 0.9rem; }
 .report-currency { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .report-currency h3.report-cur { margin: 0 0 8px; }
 .report-currency h4 { margin: 14px 0 6px; font-size: 0.9rem; color: var(--muted); }
