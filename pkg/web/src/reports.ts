@@ -73,9 +73,9 @@ const REPORTS: Report[] = [
   { id: "budgets", title: "Budgets", enter: enterBudgets },
 ];
 
-const TX_TYPE_LABEL: Partial<Record<TransactionType, string>> = {
+const TX_TYPE_LABEL: Record<TransactionType, string> = {
   expense: "Expense", income: "Income", transfer: "Transfer", asset_purchase: "Asset purchase",
-  return_on_investment: "Return on investment", repay_debt: "Repay debt", balance_adjustment: "Balance adjustment", beginning_balance: "Beginning balance",
+  return_on_investment: "Return on investment", asset_sale: "Asset sale", repay_debt: "Repay debt", balance_adjustment: "Balance adjustment", beginning_balance: "Beginning balance",
 };
 const TYPE_GROUP: Record<BalanceType, string> = {
   payment_account: "Payment accounts", credit_card: "Credit cards",
