@@ -53,6 +53,16 @@ test.describe("reports", () => {
     await expect(body).toContainText("500.00"); // net
   });
 
+  test("a missing exchange rate points to the currencies below (issue #322)", async ({ page, api }) => {
+    // No exchange rates in these tests, so two currencies can't be combined.
+    await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    await api.createBalance({ name: "Euro cash", currency: "EUR", balance: "30.00" });
+    await page.goto("/reports/assets-liabilities");
+    const sections = page.locator("#report-body .report-currency");
+    await expect(sections).toHaveCount(3);
+    await expect(sections.first()).toContainText("Each currency is shown on its own below");
+  });
+
   test("balance transactions report shows the opening and closing amounts", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
     const food = await api.createCategory({ name: "Food" });

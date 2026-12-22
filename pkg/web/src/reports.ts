@@ -195,7 +195,7 @@ function combinedSection<T>(
   sec.append(el("h3", "report-cur", `All currencies · in ${App.currencyText(conv.currency)}`));
   if (!body.combined) {
     sec.append(el("p", "muted", "Can't combine currencies: " + (conv.error || "exchange rates unavailable") +
-      ". Each currency is shown on its own above; the base currency can be changed in Settings."));
+      ". Each currency is shown on its own below; the base currency can be changed in Settings."));
     return { sec, data: null };
   }
   const rates = conv.rates || [];
