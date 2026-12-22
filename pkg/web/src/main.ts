@@ -7,6 +7,7 @@ import "./router";
 import "./calc";
 import "./combobox";
 import "./multiselect";
+import "./datefield";
 import "./transactions";
 import "./balances";
 import "./categories";

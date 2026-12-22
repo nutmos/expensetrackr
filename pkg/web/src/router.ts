@@ -655,6 +655,12 @@ function fmtDate(v: DateValue) {
   return `${p2(d.getDate())} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+// "06 Oct 2026" from a calendar day "2026-10-06" (no time zone shift).
+function fmtDay(day: string) {
+  const [y, m, d] = day.split("-").map(Number);
+  return `${p2(d)} ${MONTHS[m - 1]} ${y}`;
+}
+
 // The time of day: "21:06" on a 24-hour device, "9:06 PM" on a 12-hour one.
 // Also accepts a bare "HH:MM" string (a time input's value).
 function fmtTime(v: DateValue) {
@@ -757,7 +763,7 @@ function rememberDateFilter(from: string, to: string) {
 
 export const App = {
   dateFilter, rememberDateFilter, currentMonthRange,
-  setDateRange, labelCells, loadCurrencies, loadPreferences, currencyText, setCurrency, fillCurrencySelect, fmtAmount, fmtBalance, fmtDateTime, fmtDate, fmtTime, uses12Hour,
+  setDateRange, labelCells, loadCurrencies, loadPreferences, currencyText, setCurrency, fillCurrencySelect, fmtAmount, fmtBalance, fmtDateTime, fmtDate, fmtDay, fmtTime, uses12Hour,
   cell, button, link, share, shareText, shareButton, rowMenu, clearErrors, showFieldErrors, setStatus,
   setFlash, takeFlash, route, navigate, returnToList, replaceQuery, ifMatch, showConflict, hideConflict,
   isUUID: (s: string) => UUID_RE.test(s),

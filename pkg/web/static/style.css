@@ -95,6 +95,13 @@ td.note { color: var(--muted); min-width: 10em; max-width: 280px; overflow-wrap:
   .picker-field.has-value input:focus::-webkit-datetime-edit { color: inherit; }
   .picker-field input:focus + .picker-text { visibility: hidden; }
 }
+/* Filters (datefield.ts): the calendar stays one click away with a mouse too. */
+.date-filter input { min-width: 9.5em; }
+.date-filter .picker-text { left: 9px; right: 30px; font-weight: 400; font-size: 0.8rem; }
+@media (pointer: fine) {
+  .date-filter input::-webkit-calendar-picker-indicator { display: block; cursor: pointer; }
+}
+@media screen and (max-width: 640px) { .date-filter input { min-width: 0; } .date-filter .picker-text { font-size: 16px; } }
 .foreign-row { display: flex; gap: 6px; }
 .foreign-row #foreign_amount, .foreign-row #c-budget { flex: 0 1 34%; min-width: 0; }
 .foreign-row .combo, .foreign-row select { flex: 1 1 66%; min-width: 0; }

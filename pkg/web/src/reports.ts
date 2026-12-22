@@ -63,7 +63,7 @@ interface ChartSpec {
 /** A fetched report, or why it could not be loaded. */
 type Loaded<T> = { body: T; error?: undefined } | { body?: undefined; error: string };
 
-const { fmtAmount } = App;
+const { fmtAmount, fmtDay } = App;
 
 const REPORTS: Report[] = [
   { id: "income-expense", title: "Income & expenses", enter: enterIncomeExpense },
@@ -153,9 +153,9 @@ function currencySection(code: string) {
 // Where rates came from, for the notes under converted amounts.
 const RATE_SOURCES: Partial<Record<string, string>> = { frankfurter: "European Central Bank via Frankfurter", currency_api: "currency-api" };
 
-// "1 USD = 33.615 THB (2026-10-06)" per pair; a pair converted at several
+// "1 USD = 33.615 THB (06 Oct 2026)" per pair; a pair converted at several
 // daily rates is summarized as its range ("1 USD = 33.1–34.0 THB, 12
-// daily rates from 2026-10-01 to 2026-10-31"). Then the sources.
+// daily rates from 01 Oct 2026 to 31 Oct 2026"). Then the sources.
 function ratesText(rates: ExchangeRate[]) {
   const pairs = new Map<string, ExchangeRate[]>();
   for (const r of rates) {
@@ -168,13 +168,13 @@ function ratesText(rates: ExchangeRate[]) {
   for (const list of pairs.values()) {
     const { from, to } = list[0];
     if (list.length === 1) {
-      parts.push(`1 ${from} = ${list[0].rate} ${to} (${list[0].date})`);
+      parts.push(`1 ${from} = ${list[0].rate} ${to} (${fmtDay(list[0].date)})`);
       continue;
     }
     const byRate = [...list].sort((a, b) => Number(a.rate) - Number(b.rate));
     const dates = list.map((r) => r.date).sort();
     const lo = byRate[0].rate, hi = byRate[byRate.length - 1].rate;
-    parts.push(`1 ${from} = ${lo === hi ? lo : `${lo}–${hi}`} ${to} (${list.length} daily rates from ${dates[0]} to ${dates[dates.length - 1]})`);
+    parts.push(`1 ${from} = ${lo === hi ? lo : `${lo}–${hi}`} ${to} (${list.length} daily rates from ${fmtDay(dates[0])} to ${fmtDay(dates[dates.length - 1])})`);
   }
   const sources = [...new Set(rates.map((r) => RATE_SOURCES[r.source] || r.source))];
   return `${parts.join(" · ")}. Source: ${sources.join(", ")}.`;
@@ -267,9 +267,9 @@ async function enterIncomeExpense(query: URLSearchParams) {
 }
 
 function rangeText(from: string, to: string) {
-  if (from && to) return from === to ? from : `${from} to ${to}`;
-  if (from) return `since ${from}`;
-  if (to) return `until ${to}`;
+  if (from && to) return from === to ? fmtDay(from) : `${fmtDay(from)} to ${fmtDay(to)}`;
+  if (from) return `since ${fmtDay(from)}`;
+  if (to) return `until ${fmtDay(to)}`;
   return "all time";
 }
 
@@ -728,11 +728,8 @@ function rmQuery() {
   setRangeQuery($input("#rm-from").value, $input("#rm-to").value, extra);
 }
 
-// "5 Nov 2026" from "2026-11-05" (no time zone shift).
-function dayText(s: string, withYear = true) {
-  const [y, m, d] = s.split("-").map(Number);
-  return `${d} ${MONTHS[m - 1]}${withYear ? " " + y : ""}`;
-}
+// "05 Nov 2026", or "05 Nov", from "2026-11-05".
+const dayText = (s: string, withYear = true) => (withYear ? fmtDay(s) : fmtDay(s).slice(0, 6));
 
 // The label of one point: its day, week or month.
 function periodText(p: Period, interval: Interval) {
@@ -869,7 +866,7 @@ function showOneMovement(body: BalanceMovementReport, from: string, to: string) 
     interval: body.interval,
     periods: points,
     series: [{ name: b.name, currency: b.currency, liability, points, cls: liability ? "lc-debt" : "", area: true }],
-    label: `${what} of ${b.name} from ${points.length ? points[0].date : ""} to ${points.length ? points[points.length - 1].end_date : ""}: ` +
+    label: `${what} of ${b.name} from ${points.length ? dayText(points[0].date) : ""} to ${points.length ? dayText(points[points.length - 1].end_date) : ""}: ` +
       `${body.opening_amount} to ${body.closing_amount} ${b.currency}`,
   });
 
@@ -1003,7 +1000,7 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
     addChart(box, {
       interval, periods, series,
       label: `${series.map((s) => s.name).join(", ")} in ${cur}` + (periods.length
-        ? ` from ${periods[0].date} to ${periods[periods.length - 1].end_date}` : ""),
+        ? ` from ${dayText(periods[0].date)} to ${dayText(periods[periods.length - 1].end_date)}` : ""),
     });
 
     // Table view: the amount of every balance at the end of each period.
