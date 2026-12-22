@@ -72,7 +72,7 @@ td.note { color: var(--muted); min-width: 10em; max-width: 280px; overflow-wrap:
 @media (max-width: 480px) {
   .datetime-row { flex-wrap: wrap; }
   #spent-date-field { flex-basis: 135px; }
-  #spent-time-field { flex-basis: 108px; }
+  #spent-time-field { flex-basis: 114px; }
 }
 /* Date / time inputs shown as "DD MMM YYYY" and "HH:mm" whatever the browser
    locale (issue #163): the native input keeps its picker and keyboard entry,
@@ -82,11 +82,15 @@ td.note { color: var(--muted); min-width: 10em; max-width: 280px; overflow-wrap:
 .picker-field.has-value input { color: transparent; }
 .picker-field.has-value input::-webkit-datetime-edit { color: transparent; }
 .picker-field .picker-text { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; white-space: nowrap; overflow: hidden; right: 30px; }
-/* While editing on a device with a mouse, show the native text instead of the
-   label: the browser highlights the focused part (day, month, hour…) in its
-   own colours, which would show through the label. Touch-only devices open a
-   picker and have no such parts, so they keep the label. */
-@media (any-pointer: fine) {
+/* Desktop (main pointer is a mouse or trackpad): the value is typed, so there
+   is no picker icon; transactions.ts keeps the picker closed. While editing,
+   show the native text instead of the label: the browser highlights the
+   focused part (day, month, hour…) in its own colours, which would show
+   through the label. Touch devices open a picker and keep the label. */
+@media (pointer: fine) {
+  .picker-field input { cursor: text; }
+  .picker-field input::-webkit-calendar-picker-indicator { display: none; }
+  .picker-field .picker-text { right: 10px; }
   .picker-field.has-value input:focus,
   .picker-field.has-value input:focus::-webkit-datetime-edit { color: inherit; }
   .picker-field input:focus + .picker-text { visibility: hidden; }

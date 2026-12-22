@@ -237,8 +237,10 @@ to the user; it is still never rendered on the page.
   the amount, and it is not part of the totals or balances.
 - Time is entered in the device's local time zone. A preview shows the exact
   RFC 3339 value that will be saved, with the device's offset for that date.
-  The fields read "06 Oct 2026" and "21:06" (or "9:06 PM"); while one is being
-  edited on a device with a mouse it shows the browser's own format instead.
+  The fields read "06 Oct 2026" and "21:06" (or "9:06 PM"). On a desktop
+  (mouse or trackpad) they are typed, with no pop-up picker, and show the
+  browser's own format while being edited; on touch devices a tap opens the
+  picker.
 - The add page remembers the last expense currency and account. Picking a
   balance fills in its currency (they must match).
 - Saving moves the balance(s); a note under the form explains the rules. Edits

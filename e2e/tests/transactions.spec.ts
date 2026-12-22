@@ -161,6 +161,37 @@ test.describe("transactions", () => {
     }
   });
 
+  test("on a desktop the date and time are typed, without a picker", async ({ page, api }) => {
+    const { wallet, food } = await setup(api);
+    await page.addInitScript(() => {
+      const w = window as unknown as { pickerCalls: number };
+      w.pickerCalls = 0;
+      HTMLInputElement.prototype.showPicker = () => { w.pickerCalls++; };
+    });
+    await page.goto("/transactions/new?type=expense");
+    const date = page.locator("#spent_date");
+    const time = page.locator("#spent_time");
+    await date.click({ position: { x: 16, y: 16 } }); // the first part (month)
+    await page.keyboard.type("03152026");
+    await time.click({ position: { x: 16, y: 16 } }); // the hour
+    await page.keyboard.type("0945PM");
+    await expect(date).toHaveValue("2026-03-15");
+    await expect(time).toHaveValue("21:45");
+    // The browser's own shortcuts for the picker are off too.
+    const blocked = await date.evaluate((el) => [{ key: " " }, { key: "F4" }, { key: "ArrowDown", altKey: true }, { key: "ArrowDown" }]
+      .map((k) => !el.dispatchEvent(new KeyboardEvent("keydown", { ...k, bubbles: true, cancelable: true }))));
+    expect(blocked).toEqual([true, true, true, false]);
+    expect(await page.evaluate(() => (window as unknown as { pickerCalls: number }).pickerCalls)).toBe(0);
+
+    await choose(combo(page, "balance_uid"), "Wallet", /Wallet/);
+    await page.locator("#amount").fill("5");
+    await choose(combo(page, "category_uid"), "Food", /Food/);
+    await form(page).getByRole("button", { name: "Save transaction" }).click();
+    await expect.poll(async () => (await api.getBalance(wallet.uid)).balance).toBe("95.00");
+    const { transactions } = await api.listTransactions(`?category_uid=${food.uid}`);
+    expect(new Date((transactions[0] as unknown as { spent_at: string }).spent_at).toISOString()).toBe("2026-03-15T21:45:00.000Z");
+  });
+
   test("the list is grouped by day with each day's spent total", async ({ page, api }) => {
     const { wallet, food, salary } = await setup(api);
     // Noon UTC (the tests' time zone) on two days of the current year.

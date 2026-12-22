@@ -21,6 +21,20 @@ test.describe("phone layout @mobile", () => {
     }
   });
 
+  test("tapping the date or time opens the picker", async ({ page, api, hasTouch }) => {
+    test.skip(!hasTouch, "touch devices only; a desktop types them (transactions.spec.ts)");
+    await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
+    await page.addInitScript(() => {
+      const w = window as unknown as { picked: string[] };
+      w.picked = [];
+      HTMLInputElement.prototype.showPicker = function () { w.picked.push(this.id); };
+    });
+    await page.goto("/transactions/new?type=expense");
+    await page.locator("#spent_date").tap();
+    await page.locator("#spent_time").tap();
+    expect(await page.evaluate(() => (window as unknown as { picked: string[] }).picked)).toEqual(["spent_date", "spent_time"]);
+  });
+
   test("add an expense on a phone", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
     await api.createCategory({ name: "Snacks" });
