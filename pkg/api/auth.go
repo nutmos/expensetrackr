@@ -309,10 +309,10 @@ func (s *Server) register(c *gin.Context) {
 
 const badLogin = "invalid username or password"
 
-// throttled writes 429 with Retry-After and returns true when key is locked
-// by the failed-attempt throttle.
+// throttled counts a password attempt for key (see auth.Throttle.Reserve), or
+// writes 429 with Retry-After and returns true when key is locked.
 func (s *Server) throttled(c *gin.Context, key string) bool {
-	d := s.auth.throttle.Locked(key)
+	d := s.auth.throttle.Reserve(key)
 	if d <= 0 {
 		return false
 	}
@@ -335,6 +335,7 @@ func (s *Server) login(c *gin.Context) {
 	ctx := c.Request.Context()
 	u, err := s.Store.GetUserByUsername(ctx, username)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.auth.throttle.Release(key) // no password was checked
 		internalError(c, err)
 		return
 	}
@@ -345,7 +346,6 @@ func (s *Server) login(c *gin.Context) {
 	// Always runs one bcrypt comparison (dummy hash for unknown users).
 	ok := auth.CheckPassword(hash, in.Password) && len(in.Password) <= auth.MaxPasswordLen
 	if !ok || u.Status != user.StatusActive {
-		s.auth.throttle.Fail(key)
 		c.JSON(http.StatusUnauthorized, errorBody{Error: badLogin, Code: "invalid_credentials"})
 		return
 	}
@@ -419,11 +419,11 @@ func (s *Server) changePassword(c *gin.Context) {
 		hash = *u.PasswordHash
 	}
 	if !auth.CheckPassword(hash, in.CurrentPassword) {
-		s.auth.throttle.Fail(key)
 		c.JSON(http.StatusForbidden, errorBody{Error: "current password is incorrect",
 			Fields: map[string]string{"current_password": "is incorrect"}})
 		return
 	}
+	s.auth.throttle.Reset(key)
 	newHash, err := auth.HashPassword(in.NewPassword)
 	if err != nil {
 		internalError(c, err)
@@ -433,6 +433,5 @@ func (s *Server) changePassword(c *gin.Context) {
 		writeUserError(c, err)
 		return
 	}
-	s.auth.throttle.Reset(key)
 	c.Status(http.StatusNoContent)
 }
