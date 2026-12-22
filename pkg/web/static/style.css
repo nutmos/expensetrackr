@@ -417,6 +417,16 @@ td.acct, td.cat { min-width: 7em; }
 .report-currency h3.report-cur { margin: 0 0 8px; }
 .report-currency h4 { margin: 14px 0 6px; font-size: 0.9rem; color: var(--muted); }
 .report-combined { border-top-width: 2px; }
+/* A currency under the combined section: one line that opens (issue #327). */
+.report-detail > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; padding: 2px 0; cursor: pointer; list-style: none; }
+.report-detail > summary::-webkit-details-marker { display: none; }
+.report-detail > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.report-detail > summary h3.report-cur { margin: 0; min-width: 6em; }
+.report-detail > summary h3.report-cur::before { content: "▸"; display: inline-block; width: 1.1em; color: var(--accent); }
+.report-detail[open] > summary { margin-bottom: 8px; }
+.report-detail[open] > summary h3.report-cur::before { content: "▾"; }
+.report-detail[open] .report-figures { display: none; } /* the section says it */
+.report-figures { display: flex; flex-wrap: wrap; gap: 0 18px; font-variant-numeric: tabular-nums; }
 .report-rates { margin: 10px 0 0; }
 .report-net { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
 .pos-text { color: var(--ok); }

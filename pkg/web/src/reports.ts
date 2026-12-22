@@ -150,6 +150,32 @@ function currencySection(code: string) {
   return sec;
 }
 
+// One currency of a report. Under a combined section it is detail: one line
+// of figures that opens to the whole section (issue #327). figures: [label,
+// text, class].
+function currencyDetail(code: string, collapsed: boolean, figures: [string, string, string?][], fill: (sec: HTMLElement) => void) {
+  if (!collapsed) {
+    const sec = currencySection(code);
+    fill(sec);
+    return sec;
+  }
+  const det = el("details", "report-currency report-detail");
+  const line = el("summary");
+  line.append(el("h3", "report-cur", App.currencyText(code)));
+  const figs = el("span", "report-figures");
+  for (const [label, text, cls] of figures) {
+    const fig = el("span", "report-figure");
+    fig.append(el("span", "muted", label), " ", el("strong", cls || "", text));
+    figs.append(fig, " ");
+  }
+  line.append(figs);
+  det.append(line);
+  fill(det);
+  return det;
+}
+
+const netCls = (s: string) => (isNeg(s) ? "neg-text" : isZero(s) ? "" : "pos-text");
+
 // Where rates came from, for the notes under converted amounts.
 const RATE_SOURCES: Partial<Record<string, string>> = { frankfurter: "European Central Bank via Frankfurter", currency_api: "currency-api" };
 
@@ -297,9 +323,9 @@ async function loadIncomeExpense() {
     bodyEl.append(comb.sec);
   }
   for (const c of list) {
-    const sec = currencySection(c.currency);
-    fillFlow(sec, c);
-    bodyEl.append(sec);
+    bodyEl.append(currencyDetail(c.currency, !!comb?.data, [
+      ["Income", fmtNeg(c.income)], ["Expenses", fmtNeg(c.expense)], ["Net", signed(c.net), netCls(c.net)],
+    ], (sec) => fillFlow(sec, c)));
   }
 }
 
@@ -317,19 +343,16 @@ function fillFlow(sec: HTMLElement, c: ReportCurrencyFlow) {
     ["Expenses by category", c.expense_by_category, c.expense, "bar-expense"],
     ["Income by category", c.income_by_category, c.income, "bar-income"],
   ] as const) {
+    if (!items || !items.length) continue; // the bars above already say 0
     const col = el("div", "report-col");
     col.append(el("h4", "", title));
-    if (!items || !items.length) {
-      col.append(el("p", "group-empty", "None in this period."));
-    } else {
-      const t = num(total);
-      col.append(barChart(items.map((it) => ({
-        label: it.category_name || (it.category_uid ? "(unknown category)" : "(no category)"),
-        amount: it.amount,
-        cls,
-        note: (t > 0 ? `${Math.round((num(it.amount) / t) * 1000) / 10}% · ` : "") + count(it.count, "transaction"),
-      })), { label: `${title} in ${c.currency}` }));
-    }
+    const t = num(total);
+    col.append(barChart(items.map((it) => ({
+      label: it.category_name || (it.category_uid ? "(unknown category)" : "(no category)"),
+      amount: it.amount,
+      cls,
+      note: (t > 0 ? `${Math.round((num(it.amount) / t) * 1000) / 10}% · ` : "") + count(it.count, "transaction"),
+    })), { label: `${title} in ${c.currency}` }));
     cols.append(col);
   }
   sec.append(cols);
@@ -377,9 +400,9 @@ async function enterAssetsLiabilities() {
     bodyEl.append(comb.sec);
   }
   for (const c of list) {
-    const sec = currencySection(c.currency);
-    fillPosition(sec, c);
-    bodyEl.append(sec);
+    bodyEl.append(currencyDetail(c.currency, !!comb?.data, [
+      ["Assets", fmtNeg(c.assets)], ["Liabilities", fmtNeg(c.liabilities)], ["Net worth", signed(c.net), netCls(c.net)],
+    ], (sec) => fillPosition(sec, c)));
   }
 }
 
