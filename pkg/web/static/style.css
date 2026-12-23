@@ -458,7 +458,8 @@ table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--bord
 .lc-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .lc-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 12px 0 0; font-size: 0.85rem; }
 .lc-key { display: inline-flex; align-items: center; gap: 6px; }
-.lc-end { fill: var(--fg); font-size: 11px; }
+/* The outline keeps a name readable where a longer line runs behind it. */
+.lc-end { fill: var(--fg); font-size: 11px; stroke: var(--surface); stroke-width: 3; paint-order: stroke; stroke-linejoin: round; }
 .lc-tip-row { display: flex; align-items: center; gap: 6px; }
 .lc-tip-name { flex: 1 1 auto; }
 .lc-tip-row .lc-tip-amt { margin-left: 10px; }

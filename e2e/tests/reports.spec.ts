@@ -196,7 +196,30 @@ test.describe("reports", () => {
     });
     await page.goto(url(-1, 5));
     await expect(dots).toHaveCount(5);
-    await body.locator(".lc-hit").hover({ position: { x: 5, y: 20 } });
-    await expect(body.locator(".lc-tip")).toContainText("Balance");
+    // Past the end of the line, the tooltip stays on its last point.
+    const day = (n: number) => String(Number(inDays(n).slice(8, 10)));
+    const hoverEnd = async () => {
+      const box = (await body.locator(".lc-hit").boundingBox())!;
+      await body.locator(".lc-hit").hover({ position: { x: box.width - 3, y: 20 } });
+    };
+    await hoverEnd();
+    await expect(body.locator(".lc-tip-when")).toHaveText(new RegExp(`^0?${day(3)} `));
+    await expect(body.locator(".lc-tip")).toContainText("42.00");
+
+    // By week: the week of today is the last one drawn.
+    const bank = await api.createBalance({ name: "Bank", currency: "USD", balance: "200.00" });
+    await page.goto(url(-7, 28).replace(wallet.uid, bank.uid).replace("interval=day", "interval=week"));
+    await expect(dots).toHaveCount(2);
+
+    // Compared: each line stops at its own end, with its name beside it.
+    await page.goto(url(-1, 5).replace(wallet.uid, `${wallet.uid},${bank.uid}`));
+    await expect(body.locator(".lc-line")).toHaveCount(2);
+    await expect(dots).toHaveCount(5 + 2);
+    const nameX = async (name: string) => (await body.locator(".lc-end", { hasText: name }).boundingBox())!.x;
+    expect(await nameX("Bank")).toBeLessThan((await nameX("Wallet")) - 50);
+    await body.getByText("Show as a table").click();
+    await expect(body.locator(".movement-table tbody tr")).toHaveCount(5);
+    await hoverEnd();
+    await expect(body.locator(".lc-tip-row")).toHaveCount(1); // only Wallet is known that day
   });
 });

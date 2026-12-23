@@ -1175,11 +1175,10 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
     for (let i = ends.length - 1; i >= 0; i--) {
       ends[i].ly = Math.min(ends[i].ly, i < ends.length - 1 ? ends[i + 1].ly - gap : bottom);
     }
-    const endX = Math.max(...ends.map((e) => e.x));
     const chars = Math.max(4, Math.floor((M.right - 10) / 6.5));
     for (const e of ends) {
       const text = e.name.length > chars ? e.name.slice(0, chars - 1) + "…" : e.name;
-      const t = svgEl("text", { x: endX + 8, y: e.ly, class: "lc-end", "dominant-baseline": "middle" }, text);
+      const t = svgEl("text", { x: e.x + 8, y: e.ly, class: "lc-end", "dominant-baseline": "middle" }, text);
       if (text !== e.name) t.append(svgEl("title", {}, e.name));
       svg.append(t);
     }
