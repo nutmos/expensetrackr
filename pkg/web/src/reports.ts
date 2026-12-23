@@ -231,6 +231,29 @@ async function fetchReport<T>(url: string, myGen: number): Promise<T | null> {
   }
 }
 
+// A range that ends before it starts: say so by the date fields and drop the
+// report, which is of another range (issue #324).
+function showRangeError(toInput: HTMLInputElement) {
+  clearRangeError();
+  gen++; // a report still loading is not of this range either
+  statusEl.textContent = "";
+  bodyEl.replaceChildren();
+  rbExport.disabled = true;
+  toInput.classList.add("invalid");
+  toInput.setAttribute("aria-invalid", "true");
+  const msg = el("p", "err range-error", "“To” must not be earlier than “From”.");
+  msg.setAttribute("role", "alert");
+  toInput.form?.append(msg);
+}
+
+function clearRangeError() {
+  document.querySelectorAll("#view-reports .range-error").forEach((e) => e.remove());
+  document.querySelectorAll("#view-reports input.invalid").forEach((e) => {
+    e.classList.remove("invalid");
+    e.removeAttribute("aria-invalid");
+  });
+}
+
 // ---- Income & expenses -----------------------------------------------------
 
 // The range lives in the URL (?from=YYYY-MM-DD&to=YYYY-MM-DD, or ?all=1),
@@ -247,6 +270,7 @@ function presetRange(name: string | undefined): DateRange {
 }
 
 function setRangeQuery(from: string, to: string, extra?: Record<string, string>) {
+  clearRangeError();
   const q = new URLSearchParams(extra || {});
   if (from) q.set("from", from);
   if (to) q.set("to", to);
@@ -339,7 +363,7 @@ $form("#r-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const from = $input("#r-from").value, to = $input("#r-to").value;
   if (from && to && from > to) {
-    statusEl.textContent = "“To” must not be earlier than “From”.";
+    showRangeError($input("#r-to"));
     return;
   }
   setRangeQuery(from, to);
@@ -642,7 +666,7 @@ $form("#rb-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const from = $input("#rb-from").value, to = $input("#rb-to").value;
   if (from && to && from > to) {
-    statusEl.textContent = "“To” must not be earlier than “From”.";
+    showRangeError($input("#rb-to"));
     return;
   }
   rbQuery();
@@ -1228,7 +1252,7 @@ $form("#rm-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const from = $input("#rm-from").value, to = $input("#rm-to").value;
   if (from && to && from > to) {
-    statusEl.textContent = "“To” must not be earlier than “From”.";
+    showRangeError($input("#rm-to"));
     return;
   }
   rmQuery();
@@ -1395,6 +1419,7 @@ function showReport(r: Report, query: URLSearchParams) {
   document.querySelectorAll<HTMLElement>("#view-reports .report").forEach((d) => (d.hidden = d.id !== `report-${r.id}`));
   statusEl.textContent = "";
   bodyEl.replaceChildren();
+  clearRangeError();
   return r.enter(query);
 }
 
