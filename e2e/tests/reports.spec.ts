@@ -127,6 +127,7 @@ test.describe("reports", () => {
 
   test("an invalid range is marked and drops the old report (issue #324)", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    await api.createBalance({ name: "Savings", currency: "USD", balance: "70.00" });
     const body = page.locator("#report-body");
     for (const [path, id] of [["income-expense", "r"], ["balance-transactions", "rb"], ["balance-movement", "rm"]]) {
       const now = new Date().toISOString();
@@ -147,6 +148,30 @@ test.describe("reports", () => {
       await expect(form.getByRole("alert")).toHaveCount(0);
       await expect(to).not.toHaveAttribute("aria-invalid", "true");
       await expect(body).not.toBeEmpty();
+
+      // The same for a range in the URL.
+      await page.goto(`/reports/${path}?from=2026-03-02&to=2026-03-01`);
+      await expect(form.getByRole("alert")).toHaveText("“To” must not be earlier than “From”.");
+      await expect(to).toHaveAttribute("aria-invalid", "true");
+      await expect(body).toBeEmpty();
+
+      // Another balance or interval does not ask for the invalid range.
+      if (id === "r") continue;
+      const asked: string[] = [];
+      page.on("request", (r) => { if (r.url().includes(`/api/reports/${path}`)) asked.push(r.url()); });
+      await form.locator(".msel-button").click();
+      await form.locator(".msel-option", { hasText: "Savings" }).getByRole("checkbox").check();
+      await page.keyboard.press("Escape");
+      if (id === "rm") await page.locator("#rm-interval").selectOption("week");
+      await expect(form.getByRole("alert")).toBeVisible();
+      await expect(to).toHaveAttribute("aria-invalid", "true");
+      await expect(body).toBeEmpty();
+      expect(asked).toEqual([]);
+
+      // With the range corrected, the new choice applies.
+      await form.getByRole("button", { name: "This month" }).click();
+      await expect(form.getByRole("alert")).toHaveCount(0);
+      await expect(body).toContainText("Savings");
     }
   });
 

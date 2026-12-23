@@ -73,7 +73,7 @@ export class Api {
     return this.request.get(`/api/balances/${uid}`).then((r) => json<Balance>(r, 200));
   }
 
-  createCategory(input: { name?: string; type?: "expense" | "income" }): Promise<Category> {
+  createCategory(input: { name?: string; type?: "expense" | "income"; budget?: string; budget_currency?: string }): Promise<Category> {
     const body = { name: uniqueName("Category"), type: "expense", ...input };
     return this.request.post("/api/categories", { data: body }).then((r) => json<Category>(r, 201));
   }
