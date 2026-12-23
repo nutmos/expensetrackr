@@ -272,6 +272,9 @@ drawn in amber). The area under the line is filled only when the y-axis
 includes zero; otherwise the fill would exaggerate the change. Hovering over (or tapping) the graph shows the period, its
 amount and its money in / out; **Show as a table** lists every point.
 
+In a range that ends after today, the line and the table stop at today, or at
+the last transaction dated after it.
+
 ## Budgets
 
 Issue #250. Every expense category with a [monthly budget](categories.md#budgets),

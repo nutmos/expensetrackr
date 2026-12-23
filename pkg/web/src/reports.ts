@@ -50,7 +50,7 @@ interface ChartSeries {
   liability: boolean;
   cls: string;
   area?: boolean;
-  points: (ReportMovementPoint | null)[];
+  points: (ReportMovementPoint | null)[]; // may stop before the last period
 }
 
 interface ChartSpec {
@@ -874,12 +874,13 @@ function showOneMovement(body: BalanceMovementReport, from: string, to: string) 
   const b = body.balance;
   const liability = b.kind === "liability";
   const what = liability ? "Debt" : "Balance";
-  const points = body.points || [];
+  const periods = body.points || [];
+  const points = knownPoints(periods);
   const head = el("div", "report-statement-head");
   head.append(el("h3", "report-cur", `${b.name} · ${App.currencyText(b.currency)}`));
   head.append(el("p", "report-range muted",
-    `${TYPE_LABEL[b.type] || b.type} · Period: ${spanText(points, from, to)} · ` +
-    intervalCount(points.length, body.interval)));
+    `${TYPE_LABEL[b.type] || b.type} · Period: ${spanText(periods, from, to)} · ` +
+    intervalCount(periods.length, body.interval)));
   bodyEl.append(head);
 
   const { summary, item } = summaryList();
@@ -891,11 +892,15 @@ function showOneMovement(body: BalanceMovementReport, from: string, to: string) 
   item("Transactions", String(body.count));
   bodyEl.append(summary);
 
+  if (!points.length) {
+    bodyEl.append(el("p", "group-empty", NOTHING_KNOWN));
+    return;
+  }
   const box = el("div", "line-chart");
   bodyEl.append(box);
   addChart(box, {
     interval: body.interval,
-    periods: points,
+    periods,
     series: [{ name: b.name, currency: b.currency, liability, points, cls: liability ? "lc-debt" : "", area: true }],
     label: `${what} of ${b.name} from ${points.length ? points[0].date : ""} to ${points.length ? points[points.length - 1].end_date : ""}: ` +
       `${body.opening_amount} to ${body.closing_amount} ${b.currency}`,
@@ -977,7 +982,7 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
       const byDate = new Map((body.points || []).map((p) => [p.date, p]));
       return {
         body, name: body.balance.name, currency: cur, liability: body.balance.kind === "liability",
-        points: periods.map((p) => byDate.get(p.date) || null), cls: seriesClass(body.balance),
+        points: knownPoints(periods.map((p) => byDate.get(p.date) || null)), cls: seriesClass(body.balance),
       };
     });
 
@@ -1015,6 +1020,13 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
     sumWrap.append(sum);
     sec.append(sumWrap);
 
+    const knownPeriods = Math.max(...series.map((s) => s.points.length));
+    if (!knownPeriods) {
+      sec.append(el("p", "group-empty", NOTHING_KNOWN));
+      bodyEl.append(sec);
+      continue;
+    }
+
     // Chart, with a legend when there is more than one line.
     if (series.length > 1) {
       const legend = el("div", "lc-legend");
@@ -1042,7 +1054,7 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
     for (const s of series) hr.append(el("th", "num", s.name));
     thead.append(hr);
     const tbody = el("tbody");
-    periods.forEach((p, i) => {
+    periods.slice(0, knownPeriods).forEach((p, i) => {
       const tr = el("tr");
       tr.append(el("td", "time", periodText(p, interval)));
       for (const s of series) tr.append(el("td", "num", s.points[i] ? fmtNeg(s.points[i].amount) : ""));
@@ -1054,6 +1066,21 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
     bodyEl.append(sec);
   }
 }
+
+// The points up to today: nobody knows the balances of the days after it, so
+// the line stops there (issue #319). Transactions dated in the future are
+// real entries, so the line goes on to the last one of them.
+function knownPoints<P extends ReportMovementPoint | null>(points: P[]): P[] {
+  const today = ymd(new Date());
+  let n = points.length;
+  for (; n > 0; n--) {
+    const p = points[n - 1];
+    if (p && (p.date <= today || p.count > 0)) break;
+  }
+  return points.slice(0, n);
+}
+
+const NOTHING_KNOWN = "This range is after today, so there is nothing to draw yet.";
 
 const negate = (s: string) => (isNeg(s) ? String(s).slice(1) : isZero(s) ? s : "-" + s);
 
@@ -1148,7 +1175,7 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
   }
 
   const dots = n === 1 || iw / (n - 1) >= 14; // markers only when they don't crowd
-  const ends: { y: number; ly: number; name: string }[] = []; // the end labels; ly: where the name goes
+  const ends: { x: number; y: number; ly: number; name: string }[] = []; // the end labels; ly: where the name goes
   series.forEach((s, k) => {
     const coords = vals[k].map((v, i): [number, number] | null => (v === null ? null : [x(i), y(v)]));
     const present = coords.filter((c) => c !== null);
@@ -1167,7 +1194,7 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
     }
     svg.append(svgEl("path", { d, class: "lc-line " + s.cls }));
     if (dots) for (const [px, py] of present) svg.append(svgEl("circle", { cx: px, cy: py, r: 3, class: "lc-dot " + s.cls }));
-    ends.push({ y: present[present.length - 1][1], ly: 0, name: s.name });
+    ends.push({ x: present[present.length - 1][0], y: present[present.length - 1][1], ly: 0, name: s.name });
   });
   if (endLabels) {
     // Stack the names in the order of their line ends, at least a line apart.
@@ -1180,7 +1207,7 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
     const chars = Math.max(4, Math.floor((M.right - 10) / 6.5));
     for (const e of ends) {
       const text = e.name.length > chars ? e.name.slice(0, chars - 1) + "…" : e.name;
-      const t = svgEl("text", { x: W - M.right + 8, y: e.ly, class: "lc-end", "dominant-baseline": "middle" }, text);
+      const t = svgEl("text", { x: e.x + 8, y: e.ly, class: "lc-end", "dominant-baseline": "middle" }, text);
       if (text !== e.name) t.append(svgEl("title", {}, e.name));
       svg.append(t);
     }
@@ -1195,18 +1222,19 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
   tip.hidden = true;
   box.append(svg, tip);
 
+  const last = Math.max(...series.map((s) => s.points.length)) - 1; // the last period with a point
   const show = (ev: PointerEvent) => {
-    if (!n) return;
+    if (last < 0) return;
     const r = svg.getBoundingClientRect();
     const px = ((ev.clientX - r.left) / r.width) * W;
-    const i = n === 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round(((px - M.left) / iw) * (n - 1))));
+    const i = n === 1 ? 0 : Math.max(0, Math.min(last, Math.round(((px - M.left) / iw) * (n - 1))));
     const cx = x(i);
     cross.setAttribute("x1", String(cx)); cross.setAttribute("x2", String(cx));
     cross.setAttribute("visibility", "visible");
     let cy = M.top + ih;
     series.forEach((s, k) => {
       const v = vals[k][i];
-      if (v === null) { focus[k].setAttribute("visibility", "hidden"); return; }
+      if (v == null) { focus[k].setAttribute("visibility", "hidden"); return; }
       focus[k].setAttribute("cx", String(cx)); focus[k].setAttribute("cy", String(y(v)));
       focus[k].setAttribute("visibility", "visible");
       cy = Math.min(cy, y(v));
@@ -1226,7 +1254,7 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
     } else {
       // Highest first, like the lines.
       const rows = series.map((s, k) => ({ s, p: s.points[i], v: vals[k][i] }))
-        .flatMap(({ s, p, v }) => (p && v !== null ? [{ s, p, v }] : []))
+        .flatMap(({ s, p, v }) => (p && v != null ? [{ s, p, v }] : []))
         .sort((a, b) => b.v - a.v);
       for (const { s, p } of rows) {
         const row = el("div", "lc-tip-row");
