@@ -205,10 +205,14 @@ function combinedSection<T>(
   return { sec, data: body.combined, note };
 }
 
-function netLine(label: string, amount: string) {
-  const p = el("p", "report-net");
-  p.append(el("span", "muted", label + " "));
-  p.append(el("strong", isNeg(amount) ? "neg-text" : isZero(amount) ? "" : "pos-text", signed(amount)));
+// The answer of a report (net, net worth): first and largest (issue #326).
+function netLine(label: string, amount: string, currency: string) {
+  const p = el("p", "report-lead");
+  p.append(el("span", "report-lead-label muted", label));
+  const value = el("span", "report-lead-value");
+  value.append(el("strong", isNeg(amount) ? "neg-text" : isZero(amount) ? "" : "pos-text", signed(amount)));
+  value.append(" ", el("span", "report-lead-cur muted", currency));
+  p.append(" ", value);
   return p;
 }
 
@@ -330,11 +334,11 @@ async function loadIncomeExpense() {
 // fillFlow draws one currency's income & expenses (or the combined one) into sec.
 function fillFlow(sec: HTMLElement, c: ReportCurrencyFlow) {
   const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  sec.append(netLine("Net (income − expenses)", c.net, c.currency));
   sec.append(barChart([
     { label: "Income", amount: c.income, cls: "bar-income", note: count(c.income_count, "transaction") },
     { label: "Expenses", amount: c.expense, cls: "bar-expense", note: count(c.expense_count, "transaction") },
   ], { label: `Income and expenses in ${c.currency}` }));
-  sec.append(netLine("Net (income − expenses)", c.net));
 
   const cols = el("div", "report-cols");
   for (const [title, items, total, cls] of [
@@ -409,11 +413,11 @@ async function enterAssetsLiabilities() {
 
 // fillPosition draws one currency's assets & liabilities (or the combined one) into sec.
 function fillPosition(sec: HTMLElement, c: ReportCurrencyPosition) {
+  sec.append(netLine("Net worth (assets − liabilities)", c.net, c.currency));
   sec.append(barChart([
     { label: "Assets", amount: c.assets, cls: "bar-asset" },
     { label: "Liabilities", amount: c.liabilities, cls: "bar-liability" },
   ], { label: `Assets and liabilities in ${c.currency}` }));
-  sec.append(netLine("Net worth (assets − liabilities)", c.net));
   sec.append(el("h4", "", "By account"));
   sec.append(barChart((c.accounts || []).map((a) => ({
     label: a.name,

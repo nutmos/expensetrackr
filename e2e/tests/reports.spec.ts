@@ -27,6 +27,8 @@ test.describe("reports", () => {
     // Total expenses 40.00, net 260.00.
     await expect(body).toContainText("40.00");
     await expect(body).toContainText("260.00");
+    // The net comes first, with its currency (issue #326).
+    await expect(body.locator(".report-currency > :nth-child(2)")).toHaveText("Net (income − expenses) +260.00 USD");
   });
 
   test("report rules sit behind a “What’s counted” disclosure (issue #279)", async ({ page, api }) => {

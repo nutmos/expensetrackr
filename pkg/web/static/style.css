@@ -420,6 +420,12 @@ td.acct, td.cat { min-width: 7em; }
 .report-combined { border-top-width: 2px; }
 .report-rates { margin: 10px 0 0; }
 .report-net { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+.report-lead { display: flex; flex-direction: column; margin: 4px 0 14px; }
+.report-lead-label { font-size: 0.9rem; }
+.report-lead-value { font-size: 2rem; line-height: 1.2; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.report-lead-cur { font-size: 1rem; letter-spacing: 0; }
+/* The first section answers the question; the ones after it are detail. */
+.report-currency ~ .report-currency .report-lead-value { font-size: 1.35rem; }
 .pos-text { color: var(--ok); }
 .neg-text { color: var(--err); }
 .report-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 28px; }

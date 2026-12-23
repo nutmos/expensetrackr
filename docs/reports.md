@@ -8,7 +8,8 @@ is exact (integer minor units summed with arbitrary precision) and reported
 **per currency**, so a user with THB and SGD accounts sees one section for
 each. The income & expense and assets & liabilities reports also have a
 **combined** section with every currency converted into one (see
-[All currencies combined](#all-currencies-combined)).
+[All currencies combined](#all-currencies-combined)). On the web page each of
+their sections opens with its answer in large type: the net, or the net worth.
 
 | Report | Web page | API |
 |---|---|---|
