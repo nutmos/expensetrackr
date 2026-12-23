@@ -215,7 +215,8 @@ On the web page, pick the balance and the range (same buttons as income &
 expenses). **Export PDF** opens the browser's print dialog; choose "Save as
 PDF". The print stylesheet keeps only the statement (no navigation or
 filters) and the suggested file name is "<balance> transactions <from> to
-<to>". The PDF is made by the browser, so names and notes in any script
+<to>". Dates on the page read "06 Oct 2026", in the filters too, whatever the
+browser's locale; only the file name keeps YYYY-MM-DD, which sorts. The PDF is made by the browser, so names and notes in any script
 (Thai included) print correctly without fonts on the server.
 
 ## Balance movement

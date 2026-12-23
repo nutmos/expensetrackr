@@ -194,6 +194,21 @@ test.describe("reports", () => {
     await expect(body).toContainText("Snacks");
     await expect(body).toContainText("42.00");
     await expect(page.locator("#rb-export")).toBeEnabled();
+
+    // One date format on the whole page (issue #331).
+    await page.goto(`/reports/balance-transactions?balance=${wallet.uid}&from=2026-02-01&to=2026-02-28`);
+    const label = (id: string) => page.locator(".picker-field").filter({ has: page.locator(id) }).locator(".picker-text");
+    await expect(label("#rb-from")).toHaveText("01 Feb 2026");
+    await expect(body).toContainText("01 Feb 2026 to 28 Feb 2026");
+    await page.locator("#rb-to").fill("2026-03-05");
+    await expect(label("#rb-to")).toHaveText("05 Mar 2026");
+    await page.getByRole("button", { name: "All time" }).click();
+    await expect(label("#rb-from")).toHaveText("");
+    await page.goto("/transactions?from=2026-02-01&to=2026-02-28");
+    await expect(label("#filter-from")).toHaveText("01 Feb 2026");
+    await page.goto(`/balances/${wallet.uid}?from=2026-02-01&to=2026-02-28`);
+    await expect(label("#bd-from")).toHaveText("01 Feb 2026");
+    await expect(label("#bd-to")).toHaveText("28 Feb 2026");
   });
 
   test("balance transactions names asset sales (issue #321)", async ({ page, api }) => {
