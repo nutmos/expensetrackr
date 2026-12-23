@@ -28,7 +28,7 @@ func FormatBigAmount(minor *big.Int, exponent int) string {
 
 // RescaleMinor converts minor units stored with exponent from to exponent to
 // (e.g. 1200 at 2 -> 12000 at 3). Going to fewer digits truncates toward
-// zero; stored amounts only ever gain digits when a currency table changes.
+// zero; use RescaleExact where no digit may be lost.
 func RescaleMinor(v *big.Int, from, to int) *big.Int {
 	out := new(big.Int).Set(v)
 	if to > from {

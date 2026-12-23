@@ -162,6 +162,15 @@ func TestScanConvertsAllAmounts(t *testing.T) {
 	split.CategoryUID = nil
 	split.Splits = []transaction.Split{{AmountMinor: 1000, CategoryUID: testCategoryUID}, {AmountMinor: 2000, CategoryUID: testCategoryUID}}
 	split = f.create(split)
+	foreign := f.tx("expense", "8", "THB", f.pay, nil)
+	fMinor, fAmount, fCur := int64(70), "0.070", "KWD"
+	foreign.ForeignAmountMinor, foreign.ForeignAmount, foreign.ForeignCurrency = &fMinor, &fAmount, &fCur
+	foreign = f.create(foreign)
+	asset := f.balance(balance.Input{Name: "kwd asset", Type: "other_asset", Currency: "KWD", Balance: dec("40")})
+	sale := f.tx("asset_sale", "4", "KWD", kwd, &asset)
+	gain := int64(-500)
+	sale.GainLossMinor = &gain
+	sale = f.create(sale)
 	before, _ := f.amount(kwd)
 	f.rescaleRows()
 
@@ -182,10 +191,16 @@ func TestScanConvertsAllAmounts(t *testing.T) {
 	if e := get(split.ID); e.Splits[0].AmountMinor != 1000 || e.Splits[1].Amount != "2.000" {
 		t.Errorf("splits: %+v", e.Splits)
 	}
+	if e := get(foreign.ID); *e.ForeignAmountMinor != 70 || *e.ForeignAmount != "0.070" || e.AmountMinor != 800 {
+		t.Errorf("foreign amount: %+v", e)
+	}
+	if e := get(sale.ID); *e.GainLossMinor != -500 || *e.GainLoss != "-0.500" || e.AmountMinor != 4000 {
+		t.Errorf("asset sale: %+v", e)
+	}
 	if after, _ := f.amount(kwd); after != before {
 		t.Errorf("balance reads as %s, want %s", after, before)
 	}
-	for _, id := range []int64{repay.ID, cross.ID, split.ID} {
+	for _, id := range []int64{repay.ID, cross.ID, split.ID, sale.ID} {
 		if err := f.st.DeleteWith(ctx, f.userUID, id, WriteOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -231,4 +246,68 @@ func TestCurrencyLosesDecimals(t *testing.T) {
 	}
 	f.create(e)
 	f.want(f.pay, "989.00", 4)
+}
+
+// An amount that cannot be converted is never written at the new scale by an
+// edit that leaves it alone.
+func TestUnconvertibleAmountsNotRewritten(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	e := f.tx("expense", "100", "THB", f.pay, nil)
+	fMinor, fAmount, fCur := int64(1000), "10.00", "USD"
+	e.ForeignAmountMinor, e.ForeignAmount, e.ForeignCurrency = &fMinor, &fAmount, &fCur
+	e = f.create(e)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := f.st.db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note := func(field string) {
+		t.Helper()
+		_, err := f.st.UpdateWith(ctx, f.userUID, e.ID, WriteOptions{}, func(cur transaction.Transaction) (transaction.Transaction, error) {
+			cur.Note = "edited"
+			return cur, nil
+		})
+		var ve *validate.ValidationError
+		if !errors.As(err, &ve) || ve.Fields[field] == "" {
+			t.Errorf("note edit: %v, want a validation error on %s", err, field)
+		}
+	}
+	exec(`UPDATE transactions SET foreign_amount_scale = 3, foreign_amount_minor = 10005 WHERE id = $1`, e.ID)
+	note("foreign_amount")
+	if got, err := f.st.Get(ctx, f.userUID, e.ID); err != nil || *got.ForeignAmount != "10.005" || got.Note != "" {
+		t.Errorf("after the refused edit: %+v, %v", got, err)
+	}
+	exec(`UPDATE transactions SET foreign_amount_scale = 2, foreign_amount_minor = 1000, amount_scale = 3, amount_minor = 100005 WHERE id = $1`, e.ID)
+	note("amount")
+
+	exec(`UPDATE balances SET amount_scale = 3, balance_minor = 900005 WHERE id = $1`, f.pay.ID)
+	exec(`UPDATE balances SET amount_scale = 3, debt_minor = 100000, limit_minor = 1000005 WHERE id = $1`, f.card.ID)
+	for field, b := range map[string]balance.Balance{"balance": f.pay, "debt": f.card} {
+		_, err := f.st.UpdateBalance(ctx, f.userUID, b.ID, func(cur balance.Balance) (balance.Balance, error) {
+			cur.Name = "renamed"
+			return cur, nil
+		})
+		var ve *validate.ValidationError
+		if !errors.As(err, &ve) || ve.Fields[field] == "" {
+			t.Errorf("rename %s: %v, want a validation error on %s", b.Name, err, field)
+		}
+	}
+	f.want(f.pay, "900.005", 2)
+}
+
+// The amounts of a row are converted all together or not at all.
+func TestCurrentScaleAllOrNothing(t *testing.T) {
+	a, b := int64(1000), int64(1005)
+	if got := currentScale("THB", 3, &a, nil, &b); got != 3 || a != 1000 || b != 1005 {
+		t.Errorf("partial fit: scale %d, %d, %d; want 3, 1000, 1005", got, a, b)
+	}
+	b = 1010
+	if got := currentScale("THB", 3, &a, nil, &b); got != 2 || a != 100 || b != 101 {
+		t.Errorf("full fit: scale %d, %d, %d; want 2, 100, 101", got, a, b)
+	}
+	if got := currentScale("XXX", 3, &a); got != 3 || a != 100 {
+		t.Errorf("unknown currency: scale %d, %d; want 3, 100", got, a)
+	}
 }

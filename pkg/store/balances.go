@@ -177,6 +177,9 @@ func (s *Store) UpdateBalanceWith(ctx context.Context, userUID string, id int64,
 		if !ok {
 			return fmt.Errorf("unknown currency %q", next.Currency)
 		}
+		if err := checkBalanceWriteScale(next, scale); err != nil {
+			return err
+		}
 		now := s.nowRFC3339()
 		next.ID, next.UID, next.CreatedAt, next.UpdatedAt = cur.ID, cur.UID, cur.CreatedAt, &now
 		next.Version = cur.Version + 1

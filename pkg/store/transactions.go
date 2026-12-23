@@ -412,6 +412,9 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if err := checkSplits(next); err != nil {
 			return err
 		}
+		if err := checkWriteScales(next); err != nil {
+			return err
+		}
 		scale, ok := money.MinorUnits(next.Currency)
 		if !ok {
 			return fmt.Errorf("unknown currency %q", next.Currency)

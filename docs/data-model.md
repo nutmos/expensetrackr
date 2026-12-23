@@ -456,7 +456,11 @@ a row still reads correctly if the currency table changes later: the store
 converts a row's amounts to the currency's current number of decimals when it
 reads them, and writes them at that scale the next time the row changes. If a
 currency loses decimals that a stored amount uses, that amount stays as it is,
-and a write that would combine it with an amount at another scale is rejected. The API accepts
+and a write that would combine it with an amount at another scale, or store it
+unchanged at the new one, is rejected until the amount is entered again. When
+that is done for a balance, the `balance_adjustment` it records is worked out
+from the old amount cut to the new number of decimals (1000.005 counts as
+1000.00), so it can be off by less than one minor unit. The API accepts
 `amount` as a JSON string (`"120.50"`, recommended) or a JSON number (`120.50`).
 A number is read as its literal text, never as a float. Responses return both
 `amount` (a decimal string) and `amount_minor`.

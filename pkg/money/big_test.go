@@ -71,6 +71,8 @@ func TestRescaleExact(t *testing.T) {
 		{1500, 3, 2, 150, true},
 		{1505, 3, 2, 0, false},
 		{math.MaxInt64, 2, 3, 0, false},
+		{math.MinInt64, 2, 3, 0, false},
+		{math.MinInt64, 2, 2, math.MinInt64, true},
 		{0, 4, 0, 0, true},
 	} {
 		if got, ok := RescaleExact(tc.v, tc.from, tc.to); got != tc.want || ok != tc.ok {
