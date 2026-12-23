@@ -66,6 +66,7 @@ sudo docker stop expensetrackr-app
 sudo docker exec expensetrackr-db createdb -U expense expense_new
 sudo docker exec -i expensetrackr-db pg_restore -U expense -d expense_new --exit-on-error < backups/<file>.dump
 sudo docker exec expensetrackr-db psql -U expense -d postgres \
+  -v ON_ERROR_STOP=1 --single-transaction \
   -c "ALTER DATABASE expense RENAME TO expense_old" \
   -c "ALTER DATABASE expense_new RENAME TO expense"
 ```

@@ -146,7 +146,7 @@ BACKUP=
 backup_db() { # schema version
   local file
   file=backups/expense-$(date -u +%Y%m%dT%H%M%SZ)-v$1.dump
-  mkdir -p backups && chmod 700 backups || return 1
+  install -d -m 700 backups || return 1
   rm -f backups/*.partial
   if ! ( umask 077; docker exec "$DB" pg_dump -U expense -d expense -Fc > "$file.partial" ) || ! mv "$file.partial" "$file"; then
     rm -f "$file.partial"
@@ -157,16 +157,20 @@ backup_db() { # schema version
 
 # Puts $BACKUP back as the database "expense". It is restored next to the
 # current one, which is then renamed and kept: it holds whatever was written
-# after the dump, and if the restore fails nothing has changed.
+# after the dump, and if the restore fails nothing has changed. Connections to
+# the current one are turned off meanwhile: a database in use cannot be renamed.
 restore_db() {
   local stamp
   stamp=$(date -u +%Y%m%d%H%M%S)
   psql_db postgres -c "CREATE DATABASE expense_restore_$stamp" || return 1
   if ! docker exec -i "$DB" pg_restore -U expense -d "expense_restore_$stamp" --exit-on-error < "$BACKUP" ||
+    ! psql_db postgres -c "ALTER DATABASE expense WITH ALLOW_CONNECTIONS false" ||
     ! psql_db postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'expense'" >/dev/null ||
     ! psql_db postgres --single-transaction \
       -c "ALTER DATABASE expense RENAME TO expense_failed_$stamp" \
+      -c "ALTER DATABASE expense_failed_$stamp WITH ALLOW_CONNECTIONS true" \
       -c "ALTER DATABASE expense_restore_$stamp RENAME TO expense"; then
+    psql_db postgres -c "ALTER DATABASE expense WITH ALLOW_CONNECTIONS true" || true
     psql_db postgres -c "DROP DATABASE IF EXISTS expense_restore_$stamp" || true
     return 1
   fi
@@ -200,7 +204,16 @@ if ! run_app "$IMAGE" || ! wait_healthy "$APP" 120; then
   if [[ -n "$PREVIOUS" ]]; then
     # Without a migration the previous image can use the database as it is,
     # with anything written since the dump.
-    NOW_VERSION=$(schema_version) || { echo "Cannot read the schema version; not restoring the backup" >&2; NOW_VERSION=$VERSION; }
+    NOW_VERSION=
+    for _ in 1 2 3 4 5; do # a failed read may be momentary
+      NOW_VERSION=$(schema_version) && break
+      NOW_VERSION=
+      sleep 2
+    done
+    if [[ -n "$VERSION" && -z "$NOW_VERSION" ]]; then
+      echo "Cannot read the schema version, so the backup is not restored. If $PREVIOUS does not start, restore $PWD/$BACKUP by hand (docs/deploy.md)" >&2
+      NOW_VERSION=$VERSION
+    fi
     if [[ -n "$BACKUP" && "$NOW_VERSION" != "$VERSION" ]]; then
       echo "==> The database was migrated from version $VERSION to $NOW_VERSION; restoring $BACKUP" >&2
       if ! restore_db; then
