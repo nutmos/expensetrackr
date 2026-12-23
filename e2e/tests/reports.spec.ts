@@ -1,4 +1,17 @@
+import { inflateSync } from "node:zlib";
 import { test, expect, rowWith } from "./fixtures";
+
+// The drawing commands of a PDF made by the browser, as text.
+function pdfContent(pdf: Buffer): string {
+  let out = "";
+  for (let at = 0; (at = pdf.indexOf("stream\n", at)) >= 0;) {
+    const start = at + "stream\n".length, end = pdf.indexOf("endstream", start);
+    if (end < 0) break;
+    try { out += inflateSync(pdf.subarray(start, end)).toString("latin1"); } catch { /* not a compressed stream */ }
+    at = end + "endstream".length;
+  }
+  return out;
+}
 
 test.describe("reports", () => {
   test("income & expenses shows the totals by category", async ({ page, api }) => {
@@ -55,6 +68,8 @@ test.describe("reports", () => {
     // The bars are printed too (issue #325).
     await page.emulateMedia({ media: "print" });
     await expect(body.locator(".bar-fill").first()).toHaveCSS("print-color-adjust", "exact");
+    // The PDF fills a shape with the bars' green, rgb(22, 163, 74).
+    expect(pdfContent(await page.pdf())).toMatch(/\.086\d* \.639\d* \.29\d* rg/);
   });
 
   test("balance transactions report shows the opening and closing amounts", async ({ page, api }) => {
