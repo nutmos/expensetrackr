@@ -114,6 +114,10 @@ test.describe("reports", () => {
     await page.locator("#r-from").fill("2020-01-15");
     await expect(page).toHaveURL(/from=2020-01-15/);
     await expect(thisMonth).toHaveAttribute("aria-pressed", "false");
+    // Enter applies the date even when the browser has not reported a change yet.
+    await page.locator("#r-from").evaluate((i: HTMLInputElement) => { i.value = "2020-01-16"; });
+    await page.locator("#r-from").press("Enter");
+    await expect(page).toHaveURL(/from=2020-01-16/);
     await form.getByRole("button", { name: "All time" }).click();
     await expect(form.getByRole("button", { name: "All time" })).toHaveAttribute("aria-pressed", "true");
 

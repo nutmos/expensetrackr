@@ -266,7 +266,14 @@ function markPreset(id: string) {
 // Dates apply as soon as they change, like on the transactions list; there
 // is no Show button (issue #328).
 for (const id of ["r-from", "r-to", "rb-from", "rb-to", "rm-from", "rm-to", "rbu-month"]) {
-  $input("#" + id).addEventListener("change", (ev) => (ev.target as HTMLInputElement).form?.requestSubmit());
+  const input = $input("#" + id);
+  input.addEventListener("change", () => input.form?.requestSubmit());
+  // With no submit button, Enter does nothing by itself in most of the forms.
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter") return;
+    ev.preventDefault();
+    input.form?.requestSubmit();
+  });
 }
 
 async function enterIncomeExpense(query: URLSearchParams) {
