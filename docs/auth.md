@@ -12,7 +12,7 @@ in the flow (the `users.email` column stays, optional). SSO (Apple / Google via
 | Password rules | 8–72 **bytes** (72 is bcrypt's input limit; longer passwords are rejected, never silently truncated). |
 | Username rules | 3–32 chars, lowercase letters, digits, `.`, `_`, `-`, starting with a letter or digit. Input is lowercased; unique case-insensitively. |
 | Sessions | Server-side, table `sessions`. A random 32-byte token (base64url) lives only in the cookie; the DB stores its SHA-256. |
-| Cookie | `session`, `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` only when the request came over TLS. |
+| Cookie | `session`, `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` when the browser came over HTTPS: directly, or as a trusted proxy (`-trusted-proxies`) says in `X-Forwarded-Proto`. |
 | Expiry | **30 days, sliding**: every authenticated request (at most once a minute) moves `expires_at` to now + 30 days and re-sends the cookie. An idle session dies after 30 days. Expired rows are deleted when seen and on every new login. |
 | Registration | Open only on **first run** (no user has a password yet). Afterwards only a logged-in user can register more accounts (403 `registration_closed` otherwise). |
 | Brute force | In-memory throttle per *username + client IP*: 5 failures within 15 minutes → 429 with `Retry-After` for 5 minutes. Each attempt is counted before its password is checked, so parallel requests can't exceed the limit. Reset on success and on restart. Memory is bounded: keys are stored hashed, expired entries are pruned, and at most 10,000 keys are kept (the oldest unlocked one is dropped first). The current-password check of `PUT /api/auth/password` uses the same limits, keyed per user, so a stolen session can't brute-force the password. |
