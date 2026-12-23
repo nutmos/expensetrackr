@@ -675,7 +675,6 @@ const shownDate = (v: string | Date) => App.fmtDateTime(v);
 
 $form("#rb-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  const from = $input("#rb-from").value, to = $input("#rb-to").value;
   if (invalidRange("rb")) return;
   rbQuery();
   loadBalanceTransactions();
@@ -1259,7 +1258,6 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
 
 $form("#rm-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  const from = $input("#rm-from").value, to = $input("#rm-to").value;
   if (invalidRange("rm")) return;
   rmQuery();
   loadBalanceMovement();

@@ -57,10 +57,9 @@ test.describe("categories", () => {
   test("the budgets report puts overspent categories first (issue #330)", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "1000.00" });
     for (const [name, spent] of [["Art", "50.00"], ["Books", "90.00"], ["Coffee", "150.00"]]) {
-      const res = await page.request.post("/api/categories", { data: { name, type: "expense", budget: "100", budget_currency: "USD" } });
-      expect(res.status()).toBe(201);
+      const category = await api.createCategory({ name, budget: "100", budget_currency: "USD" });
       await api.createTransaction({
-        type: "expense", balance_uid: wallet.uid, category_uid: (await res.json()).uid, amount: spent, currency: "USD", spent_at: new Date().toISOString(),
+        type: "expense", balance_uid: wallet.uid, category_uid: category.uid, amount: spent, currency: "USD", spent_at: new Date().toISOString(),
       });
     }
 
