@@ -38,10 +38,15 @@ test.describe("phone layout @mobile", () => {
   test("report controls are tall enough to tap (issue #332)", async ({ page, api, hasTouch }) => {
     test.skip(!hasTouch, "touch devices only");
     await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
-    await page.goto("/reports/balance-movement");
-    await expect(page.locator("#report-body .line-chart svg")).toBeVisible();
-    for (const el of await page.locator("#view-reports :is(.report-tab, .report-filters button, .report-filters input, summary):visible").all()) {
-      expect((await el.boundingBox())!.height, await el.innerText()).toBeGreaterThanOrEqual(43.5);
+    for (const report of ["income-expense", "assets-liabilities", "balance-transactions", "balance-movement", "budgets"]) {
+      await page.goto(`/reports/${report}`);
+      await expect(page.locator("#report-status")).not.toHaveText("Loading…");
+      if (report === "balance-movement") await expect(page.locator("#report-body .line-chart svg")).toBeVisible();
+      const controls = page.locator("#view-reports :is(.report-tab, .report-filters :is(button, input, select), summary):visible");
+      const heights = await controls.evaluateAll((list) =>
+        list.map((e) => ({ what: e.id || e.textContent, height: e.getBoundingClientRect().height })));
+      expect(heights.length).toBeGreaterThan(5);
+      expect(heights.filter((h) => h.height < 43.5), report).toEqual([]);
     }
   });
 
