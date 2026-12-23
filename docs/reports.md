@@ -267,7 +267,8 @@ On the web page, pick the balance, the range (same buttons as income &
 expenses) and **Every** (Auto, Day, Week, Month); all are kept in the URL.
 The summary shows the opening and closing amounts, the change, the lowest and
 highest amounts and the transaction count, above the line graph (a debt is
-drawn in amber). Hovering over (or tapping) the graph shows the period, its
+drawn in amber). The area under the line is filled only when the y-axis
+includes zero; otherwise the fill would exaggerate the change. Hovering over (or tapping) the graph shows the period, its
 amount and its money in / out; **Show as a table** lists every point.
 
 ## Budgets

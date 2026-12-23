@@ -1132,8 +1132,9 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
       d += `${pen ? "L" : "M"}${c[0].toFixed(1)},${c[1].toFixed(1)}`;
       pen = true;
     }
-    if (s.area && present.length > 1 && present.length === coords.length) {
-      const base = y(Math.max(yt.min, Math.min(0, yt.max)));
+    // The fill shows the size of the amount, so only from a zero on the axis (issue #320).
+    if (s.area && yt.min <= 0 && yt.max >= 0 && present.length > 1 && present.length === coords.length) {
+      const base = y(0);
       svg.append(svgEl("path", { d: `${d}L${present[present.length - 1][0].toFixed(1)},${base.toFixed(1)}L${present[0][0].toFixed(1)},${base.toFixed(1)}Z`, class: "lc-area " + s.cls }));
     }
     svg.append(svgEl("path", { d, class: "lc-line " + s.cls }));
