@@ -62,6 +62,21 @@ test.describe("reports", () => {
     await expect(eur.getByText("Expenses by category")).toBeHidden();
     await eur.locator("summary").click();
     await expect(eur.getByText("Expenses by category")).toBeVisible();
+
+    // Assets & liabilities does the same.
+    await page.route("**/api/reports/assets-liabilities", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.combined = json.currencies.find((c: { currency: string }) => c.currency === "USD");
+      json.conversion.error = null;
+      await route.fulfill({ response, json });
+    });
+    await page.goto("/reports/assets-liabilities");
+    await expect(body.locator("details")).toHaveCount(2);
+    await expect(eur.locator("summary")).toContainText("Net worth +80.00");
+    await expect(eur.getByText("By account")).toBeHidden();
+    await eur.locator("summary").click();
+    await expect(eur.getByText("By account")).toBeVisible();
   });
 
   test("report rules sit behind a “What’s counted” disclosure (issue #279)", async ({ page, api }) => {
