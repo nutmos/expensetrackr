@@ -186,6 +186,11 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
+      # Syntax and errors only; what the script does needs an instance.
+      - name: Check the deploy script
+        run: |
+          bash -n deploy/lightsail/deploy.sh
+          shellcheck --severity=error deploy/lightsail/deploy.sh
 
   # The one check the `main` ruleset requires (.github/rulesets/main.json,
   # issue #210): it fails when any job above failed or was cancelled, so a

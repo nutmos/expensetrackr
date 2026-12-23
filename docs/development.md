@@ -252,6 +252,7 @@ pkg/store/                         persistence (Postgres via pgx, database/sql)
   store.go                         Store, Open, Close; errors shared by every table (ErrNotFound, ErrVersionConflict, ...), WriteOptions
   transactions.go                  table "transactions": Create, List, Get(ByUID), UpdateWith, DeleteWith
   effects.go                       applyBalanceEffects: move balances for a transaction write (same DB transaction)
+  scale.go                         currentScale: stored amounts -> the decimals their currency has in this build, on read
   reports.go                       SumFlows: aggregate income / expense rows for the income & expense report
   balances.go                      table "balances": CreateBalance, ListBalances, GetBalance, UpdateBalance(With), DeleteBalance(With)
   adjustments.go                   balance_adjustment transactions recorded by manual balance edits

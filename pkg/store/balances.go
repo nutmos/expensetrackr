@@ -177,6 +177,9 @@ func (s *Store) UpdateBalanceWith(ctx context.Context, userUID string, id int64,
 		if !ok {
 			return fmt.Errorf("unknown currency %q", next.Currency)
 		}
+		if err := checkBalanceWriteScale(next, scale); err != nil {
+			return err
+		}
 		now := s.nowRFC3339()
 		next.ID, next.UID, next.CreatedAt, next.UpdatedAt = cur.ID, cur.UID, cur.CreatedAt, &now
 		next.Version = cur.Version + 1
@@ -411,7 +414,9 @@ func scanBalance(r scanner) (balance.Balance, error) {
 		return b, fmt.Errorf("scan balance: %w", err)
 	}
 	b.Type = balance.Type(typ)
-	b.SetAmounts(scale, int64Ptr(bal), int64Ptr(debt), int64Ptr(limit))
+	balP, debtP, limitP := int64Ptr(bal), int64Ptr(debt), int64Ptr(limit)
+	scale = currentScale(b.Currency, scale, balP, debtP, limitP)
+	b.SetAmounts(scale, balP, debtP, limitP)
 	b.CreatedAt, b.UpdatedAt = ts(created), nullTS(updated)
 	return b, nil
 }

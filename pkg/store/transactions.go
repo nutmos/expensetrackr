@@ -74,6 +74,7 @@ func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Tra
 	}
 	next := e
 	next.UID, next.CreatedAt, next.UpdatedAt, next.Version, next.AdjustsBalances = uid, now, nil, 1, true
+	next.Scale, next.ToScale = scale, toScale(next)
 	var id int64
 	err = writeChecked(ctx, tx, next, "insert transaction", func() error {
 		return tx.QueryRowContext(ctx,
@@ -411,6 +412,9 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if err := checkSplits(next); err != nil {
 			return err
 		}
+		if err := checkWriteScales(next); err != nil {
+			return err
+		}
 		scale, ok := money.MinorUnits(next.Currency)
 		if !ok {
 			return fmt.Errorf("unknown currency %q", next.Currency)
@@ -418,6 +422,7 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		now := s.nowRFC3339()
 		next.ID, next.UID, next.CreatedAt, next.UpdatedAt = cur.ID, cur.UID, cur.CreatedAt, &now
 		next.Version, next.AdjustsBalances = cur.Version+1, cur.AdjustsBalances
+		next.Scale, next.ToScale = scale, toScale(next)
 
 		var n int64
 		err = writeChecked(ctx, tx, next, "update transaction", func() error {
@@ -543,13 +548,22 @@ func checkFX(e transaction.Transaction) error {
 	return nil
 }
 
+// toScale is the scale to_amount_minor is written with: that of to_currency,
+// or 0 when there is none.
+func toScale(e transaction.Transaction) int {
+	if e.ToCurrency == nil {
+		return 0
+	}
+	scale, _ := money.MinorUnits(*e.ToCurrency)
+	return scale
+}
+
 // fxArgs are the values of the to_amount_minor ... rate_date columns.
 func fxArgs(e transaction.Transaction) []any {
 	if e.ToCurrency == nil {
 		return []any{nil, nil, nil, nil, nil, nil}
 	}
-	scale, _ := money.MinorUnits(*e.ToCurrency)
-	return []any{*e.ToAmountMinor, scale, *e.ToCurrency, *e.ExchangeRate, *e.RateSource, e.RateDate}
+	return []any{*e.ToAmountMinor, toScale(e), *e.ToCurrency, *e.ExchangeRate, *e.RateSource, e.RateDate}
 }
 
 // checkForeign enforces the foreign-amount invariants: the fields are set
@@ -665,6 +679,20 @@ func scan(r scanner) (transaction.Transaction, error) {
 		}
 		return e, fmt.Errorf("scan transaction: %w", err)
 	}
+	// Every amount in the transaction currency is at amount_scale: convert
+	// them together.
+	var stored []storedSplit
+	if splits != nil {
+		if err := json.Unmarshal(splits, &stored); err != nil {
+			return e, fmt.Errorf("scan transaction splits: %w", err)
+		}
+	}
+	amounts := []*int64{&e.AmountMinor, &interest.Int64, &fee.Int64, &gainLoss.Int64} // NULL is 0
+	for i := range stored {
+		amounts = append(amounts, &stored[i].AmountMinor)
+	}
+	scale = currentScale(e.Currency, scale, amounts...)
+	e.Scale = scale
 	e.Amount = money.FormatAmount(e.AmountMinor, scale)
 	e.CreatedAt, e.UpdatedAt = ts(created), nullTS(updated)
 	e.Type = transaction.Type(typ)
@@ -684,7 +712,9 @@ func scan(r scanner) (transaction.Transaction, error) {
 		e.AdjustmentDirection = &d
 	}
 	if toMinor.Valid && toCur.Valid {
-		m, a, c := toMinor.Int64, money.FormatAmount(toMinor.Int64, int(toScale.Int64)), toCur.String
+		m, c := toMinor.Int64, toCur.String
+		e.ToScale = currentScale(c, int(toScale.Int64), &m)
+		a := money.FormatAmount(m, e.ToScale)
 		e.ToAmountMinor, e.ToAmount, e.ToCurrency = &m, &a, &c
 		if rate.Valid {
 			e.ExchangeRate = &rate.String
@@ -701,7 +731,8 @@ func scan(r scanner) (transaction.Transaction, error) {
 		e.ImportRef = &importRef.String
 	}
 	if fMinor.Valid && fCur.Valid {
-		m, a, c := fMinor.Int64, money.FormatAmount(fMinor.Int64, int(fScale.Int64)), fCur.String
+		m, c := fMinor.Int64, fCur.String
+		a := money.FormatAmount(m, currentScale(c, int(fScale.Int64), &m))
 		e.ForeignAmountMinor, e.ForeignAmount, e.ForeignCurrency = &m, &a, &c
 	}
 	// Interest and fees are in the transaction currency, at amount_scale.
@@ -718,10 +749,6 @@ func scan(r scanner) (transaction.Transaction, error) {
 		e.GainLossMinor, e.GainLoss = &m, &a
 	}
 	if splits != nil {
-		var stored []storedSplit
-		if err := json.Unmarshal(splits, &stored); err != nil {
-			return e, fmt.Errorf("scan transaction splits: %w", err)
-		}
 		e.Splits = make([]transaction.Split, len(stored))
 		for i, sp := range stored {
 			e.Splits[i] = transaction.Split{
