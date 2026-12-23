@@ -162,7 +162,8 @@ tr.menu-open, tr.menu-open > td { background: var(--accent-tint); }
   .row-menu-item { padding: 11px 12px; font-size: 1rem; }
   /* Reports: controls a finger can hit (issue #332). */
   #view-reports .report-tab { display: inline-flex; align-items: center; min-height: 44px; }
-  #view-reports .report-filters :is(input, select, button) { min-height: 44px; }
+  #view-reports .report-filters :is(input:not([type="checkbox"]), select, button) { min-height: 44px; }
+  #view-reports .msel-option label { min-height: 44px; } /* the row is the target, not its checkbox */
   #view-reports :is(.report-help, .movement-table) summary { padding: 12px 0; }
 }
 /* Day groups (issue #282): a heading row with the date over Time and Type

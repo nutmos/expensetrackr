@@ -48,6 +48,13 @@ test.describe("phone layout @mobile", () => {
       expect(heights.length).toBeGreaterThan(5);
       expect(heights.filter((h) => h.height < 43.5), report).toEqual([]);
     }
+
+    // In the Balances dropdown the whole row is the target; its checkbox keeps its size.
+    await page.goto("/reports/balance-transactions");
+    await page.locator("#rb-filter-form .msel-button").tap();
+    const option = page.locator("#rb-filter-form .msel-option").first();
+    expect((await option.locator("label").boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    expect((await option.locator("input").boundingBox())!.height).toBeLessThan(20);
   });
 
   test("add an expense on a phone", async ({ page, api }) => {
