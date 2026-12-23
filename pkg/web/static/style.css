@@ -13,9 +13,11 @@
   --shadow: rgba(29, 35, 48, 0.12); --backdrop: rgba(15, 23, 42, 0.35); --hatch: rgba(255, 255, 255, 0.55);
   /* Report bars: brighter than the text colours so thin bars still read. */
   --bar-ok: #16a34a; --bar-err: #dc2626;
-  /* Categorical series for the balance line chart (.lc-s1 … .lc-s8). */
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
-  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+  /* Categorical series for the balance line chart (.lc-s1 … .lc-s8): each at
+     least 3:1 on white, and every pair apart for red-green colour-blind
+     readers too, not only neighbours. */
+  --series-1: #2993e0; --series-2: #dd2d0c; --series-3: #006d8f; --series-4: #c78501;
+  --series-5: #c32cb8; --series-6: #107e00; --series-7: #6a4ce2; --series-8: #ff5969;
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); background: var(--bg); }
@@ -168,6 +170,11 @@ tr.menu-open, tr.menu-open > td { background: var(--accent-tint); }
 @media (pointer: coarse) {
   button.row-menu-btn { width: 40px; height: 36px; }
   .row-menu-item { padding: 11px 12px; font-size: 1rem; }
+  /* Reports: controls a finger can hit (issue #332). */
+  #view-reports .report-tab { display: inline-flex; align-items: center; min-height: 44px; }
+  #view-reports .report-filters :is(input:not([type="checkbox"]), select, button) { min-height: 44px; }
+  #view-reports .msel-option label { min-height: 44px; } /* the row is the target, not its checkbox */
+  #view-reports :is(.report-help, .movement-table) summary { padding: 13px 0; }
 }
 /* Day groups (issue #282): a heading row with the date over Time and Type
    and the day's spent total over Amount and Currency. */

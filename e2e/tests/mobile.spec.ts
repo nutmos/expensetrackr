@@ -45,6 +45,28 @@ test.describe("phone layout @mobile", () => {
     expect(await page.evaluate(() => (window as unknown as { picked: string[] }).picked)).toEqual(["spent_date", "spent_time"]);
   });
 
+  test("report controls are tall enough to tap (issue #332)", async ({ page, api, hasTouch }) => {
+    test.skip(!hasTouch, "touch devices only");
+    await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
+    for (const report of ["income-expense", "assets-liabilities", "balance-transactions", "balance-movement", "budgets"]) {
+      await page.goto(`/reports/${report}`);
+      await expect(page.locator("#report-status")).not.toHaveText("Loading…");
+      if (report === "balance-movement") await expect(page.locator("#report-body .line-chart svg")).toBeVisible();
+      const controls = page.locator("#view-reports :is(.report-tab, .report-filters :is(button, input, select), summary):visible");
+      const heights = await controls.evaluateAll((list) =>
+        list.map((e) => ({ what: e.id || e.textContent, height: e.getBoundingClientRect().height })));
+      expect(heights.length).toBeGreaterThan(5);
+      expect(heights.filter((h) => h.height < 44), report).toEqual([]);
+    }
+
+    // In the Balances dropdown the whole row is the target; its checkbox keeps its size.
+    await page.goto("/reports/balance-transactions");
+    await page.locator("#rb-filter-form .msel-button").tap();
+    const option = page.locator("#rb-filter-form .msel-option").first();
+    expect((await option.locator("label").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await option.locator("input").boundingBox())!.height).toBeLessThan(20);
+  });
+
   test("add an expense on a phone", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
     await api.createCategory({ name: "Snacks" });
