@@ -19,6 +19,8 @@ test.describe("reports", () => {
     const body = page.locator("#report-body");
     await expect(body).toContainText("USD");
     await expect(body).toContainText("Food");
+    // Ordinary spending is grey, not a warning (issue #329).
+    await expect(body.locator(".bar-fill.bar-expense").first()).toHaveCSS("background-color", "rgb(100, 116, 139)");
     await expect(body).toContainText("25.00");
     await expect(body).toContainText("Fun");
     await expect(body).toContainText("15.00");
