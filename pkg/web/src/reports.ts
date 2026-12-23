@@ -251,7 +251,7 @@ function showRangeError(toInput: HTMLInputElement) {
 }
 
 // Whether the range of form "r", "rb" or "rm" is invalid; says so if it is.
-function invalidRange(id: string) {
+function invalidRange(id: "r" | "rb" | "rm") {
   const from = $input(`#${id}-from`).value, to = $input(`#${id}-to`).value;
   if (!from || !to || from <= to) return false;
   showRangeError($input(`#${id}-to`));
@@ -679,7 +679,7 @@ $form("#rb-filter-form").addEventListener("submit", (ev) => {
   rbQuery();
   loadBalanceTransactions();
 });
-rbSel.addEventListener("change", () => { rbQuery(); loadBalanceTransactions(); });
+rbSel.addEventListener("change", () => rbSel.form?.requestSubmit());
 
 document.querySelectorAll<HTMLElement>("#rb-filter-form [data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -1262,8 +1262,8 @@ $form("#rm-filter-form").addEventListener("submit", (ev) => {
   rmQuery();
   loadBalanceMovement();
 });
-rmSel.addEventListener("change", () => { rmQuery(); loadBalanceMovement(); });
-rmInterval.addEventListener("change", () => { rmQuery(); loadBalanceMovement(); });
+rmSel.addEventListener("change", () => rmSel.form?.requestSubmit());
+rmInterval.addEventListener("change", () => rmInterval.form?.requestSubmit());
 
 document.querySelectorAll<HTMLElement>("#rm-filter-form [data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
