@@ -12,6 +12,12 @@ test.describe("reports", () => {
     const fill = (name: string) => page.locator("#report-body").getByRole("listitem").filter({ hasText: name }).locator(".bar-fill");
     await expect(fill("Bills")).toHaveCSS("background-color", "rgb(220, 38, 38)");
     await expect(fill("Checking")).toHaveCSS("background-color", "rgb(22, 163, 74)");
+
+    // A statement's Total row is as large as the rows it adds up.
+    await page.goto(`/reports/balance-transactions?balance=${bills.uid}`);
+    const size = (cell: string) => page.locator(`table.statement ${cell}`).first().evaluate((e) => getComputedStyle(e).fontSize);
+    await expect(page.locator("table.statement tfoot")).toBeVisible();
+    expect(await size("tfoot th.num")).toBe(await size("tbody td.num"));
   });
 
   test("income & expenses shows the totals by category", async ({ page, api }) => {
