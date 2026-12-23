@@ -655,10 +655,11 @@ function fmtDate(v: DateValue) {
   return `${p2(d.getDate())} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-// "06 Oct 2026" from a calendar day "2026-10-06" (no time zone shift).
-function fmtDay(day: string) {
+// "06 Oct 2026", or "06 Oct", from a calendar day "2026-10-06" (no time zone
+// shift).
+function fmtDay(day: string, withYear = true) {
   const [y, m, d] = day.split("-").map(Number);
-  return `${p2(d)} ${MONTHS[m - 1]} ${y}`;
+  return `${p2(d)} ${MONTHS[m - 1]}${withYear ? ` ${y}` : ""}`;
 }
 
 // The time of day: "21:06" on a 24-hour device, "9:06 PM" on a 12-hour one.

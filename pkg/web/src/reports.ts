@@ -728,19 +728,17 @@ function rmQuery() {
   setRangeQuery($input("#rm-from").value, $input("#rm-to").value, extra);
 }
 
-// "05 Nov 2026", or "05 Nov", from "2026-11-05".
-const dayText = (s: string, withYear = true) => (withYear ? fmtDay(s) : fmtDay(s).slice(0, 6));
 
 // The label of one point: its day, week or month.
 function periodText(p: Period, interval: Interval) {
-  if (interval === "day" || p.date === p.end_date) return dayText(p.date);
+  if (interval === "day" || p.date === p.end_date) return fmtDay(p.date);
   if (interval === "month" && p.date.endsWith("-01")) {
     const [y, m] = p.date.split("-").map(Number);
     const last = new Date(y, m, 0).getDate();
     if (Number(p.end_date.slice(8)) === last) return `${MONTHS[m - 1]} ${y}`;
   }
   const sameYear = p.date.slice(0, 4) === p.end_date.slice(0, 4);
-  return `${dayText(p.date, !sameYear)} – ${dayText(p.end_date)}`;
+  return `${fmtDay(p.date, !sameYear)} – ${fmtDay(p.end_date)}`;
 }
 
 function movementURL(uid: string, from: string, to: string, interval: string) {
@@ -837,7 +835,7 @@ function summaryList() {
 const changeText = (body: BalanceMovementReport) => (body.balance.kind === "liability" ? signed(negate(body.net)) : signed(body.net));
 const changeCls = (body: BalanceMovementReport) => (isZero(body.net) ? "" : isNeg(body.net) ? "neg-text" : "pos-text");
 const intervalCount = (n: number, interval: Interval) => `${n} ${interval}${n === 1 ? "" : "s"}`;
-const spanText = (points: Period[], from: string, to: string) => (points.length ? `${dayText(points[0].date)} to ${dayText(points[points.length - 1].end_date)}` : rangeText(from, to));
+const spanText = (points: Period[], from: string, to: string) => (points.length ? `${fmtDay(points[0].date)} to ${fmtDay(points[points.length - 1].end_date)}` : rangeText(from, to));
 
 function showOneMovement(body: BalanceMovementReport, from: string, to: string) {
   const b = body.balance;
@@ -855,8 +853,8 @@ function showOneMovement(body: BalanceMovementReport, from: string, to: string) 
   item(`Opening ${what.toLowerCase()}`, fmtNeg(body.opening_amount));
   item(`Closing ${what.toLowerCase()}`, fmtNeg(body.closing_amount));
   item("Change", changeText(body), changeCls(body));
-  item("Lowest", `${fmtNeg(body.low.amount)} (${dayText(body.low.date)})`);
-  item("Highest", `${fmtNeg(body.high.amount)} (${dayText(body.high.date)})`);
+  item("Lowest", `${fmtNeg(body.low.amount)} (${fmtDay(body.low.date)})`);
+  item("Highest", `${fmtNeg(body.high.amount)} (${fmtDay(body.high.date)})`);
   item("Transactions", String(body.count));
   bodyEl.append(summary);
 
@@ -866,7 +864,7 @@ function showOneMovement(body: BalanceMovementReport, from: string, to: string) 
     interval: body.interval,
     periods: points,
     series: [{ name: b.name, currency: b.currency, liability, points, cls: liability ? "lc-debt" : "", area: true }],
-    label: `${what} of ${b.name} from ${points.length ? dayText(points[0].date) : ""} to ${points.length ? dayText(points[points.length - 1].end_date) : ""}: ` +
+    label: `${what} of ${b.name} from ${points.length ? fmtDay(points[0].date) : ""} to ${points.length ? fmtDay(points[points.length - 1].end_date) : ""}: ` +
       `${body.opening_amount} to ${body.closing_amount} ${b.currency}`,
   });
 
@@ -974,8 +972,8 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
       tr.append(el("td", "num", fmtNeg(body.opening_amount)));
       tr.append(el("td", "num", fmtNeg(body.closing_amount)));
       tr.append(el("td", "num " + changeCls(body), changeText(body)));
-      tr.append(el("td", "num", `${fmtNeg(body.low.amount)} (${dayText(body.low.date, false)})`));
-      tr.append(el("td", "num", `${fmtNeg(body.high.amount)} (${dayText(body.high.date, false)})`));
+      tr.append(el("td", "num", `${fmtNeg(body.low.amount)} (${fmtDay(body.low.date, false)})`));
+      tr.append(el("td", "num", `${fmtNeg(body.high.amount)} (${fmtDay(body.high.date, false)})`));
       tr.append(el("td", "num", String(body.count)));
       sbody.append(tr);
     }
@@ -1000,7 +998,7 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
     addChart(box, {
       interval, periods, series,
       label: `${series.map((s) => s.name).join(", ")} in ${cur}` + (periods.length
-        ? ` from ${dayText(periods[0].date)} to ${dayText(periods[periods.length - 1].end_date)}` : ""),
+        ? ` from ${fmtDay(periods[0].date)} to ${fmtDay(periods[periods.length - 1].end_date)}` : ""),
     });
 
     // Table view: the amount of every balance at the end of each period.
@@ -1110,7 +1108,7 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
   // X labels: up to ~W/90 of them, evenly spread, never overlapping.
   const maxLabels = Math.max(2, Math.floor(iw / 72));
   const every = Math.max(1, Math.ceil(n / maxLabels));
-  const label = (p: Period) => interval === "month" ? `${MONTHS[Number(p.date.slice(5, 7)) - 1]} ${p.date.slice(2, 4)}` : dayText(p.date, false);
+  const label = (p: Period) => interval === "month" ? `${MONTHS[Number(p.date.slice(5, 7)) - 1]} ${p.date.slice(2, 4)}` : fmtDay(p.date, false);
   for (let i = 0; i < n; i += every) {
     const anchor = n === 1 ? "middle" : x(i) < M.left + 24 ? "start" : x(i) > W - M.right - 24 ? "end" : "middle";
     svg.append(svgEl("text", { x: x(i), y: H - 8, class: "lc-axis", "text-anchor": anchor }, label(periods[i])));

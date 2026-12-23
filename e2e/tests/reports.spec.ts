@@ -79,6 +79,9 @@ test.describe("reports", () => {
     await expect(label("#rb-from")).toHaveText("");
     await page.goto("/transactions?from=2026-02-01&to=2026-02-28");
     await expect(label("#filter-from")).toHaveText("01 Feb 2026");
+    await page.goto(`/balances/${wallet.uid}?from=2026-02-01&to=2026-02-28`);
+    await expect(label("#bd-from")).toHaveText("01 Feb 2026");
+    await expect(label("#bd-to")).toHaveText("28 Feb 2026");
   });
 
   test("balance transactions: several balances, select all, no hidden ones", async ({ page, api }) => {

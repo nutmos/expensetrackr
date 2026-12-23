@@ -470,7 +470,7 @@ function localRFC3339(ymd: string, h: number, m: number, sec: number) {
 const negText = App.fmtBalance;
 function rangeText(from: string, to: string) {
   // "06 Oct 2026": the date part of the app's DD MMM YYYY HH:mm format.
-  const day = App.fmtDay;
+  const day = (v: string) => App.fmtDay(v);
   if (from && to) return `${day(from)} – ${day(to)}`;
   if (from) return `from ${day(from)}`;
   if (to) return `until ${day(to)}`;
