@@ -323,6 +323,38 @@ func TestPasswordChangeInvalidatesOtherSessions(t *testing.T) {
 	}
 }
 
+// Of several changes made at once with the same current password, only one
+// succeeds (issue #353).
+func TestPasswordChangesInParallel(t *testing.T) {
+	srv, _ := newAuthServer(t, &Server{})
+	h := srv.Router()
+	first := &authClient{t: t, h: h}
+	first.req("POST", "/api/auth/register", `{"username":"nat","password":"pw-12345"}`, nil)
+	clients := make([]*authClient, 4) // under the throttle's 5 attempts
+	for i := range clients {
+		clients[i] = &authClient{t: t, h: h}
+		clients[i].login("nat", "pw-12345")
+	}
+	var changed atomic.Int32
+	var wg sync.WaitGroup
+	for i, c := range clients {
+		wg.Go(func() {
+			body := fmt.Sprintf(`{"current_password":"pw-12345","new_password":"new-pass-%d"}`, i)
+			switch rec := c.req("PUT", "/api/auth/password", body, nil); rec.Code {
+			case 204:
+				changed.Add(1)
+			case 401, 403: // logged out by, or too late for, the one that won
+			default:
+				t.Errorf("status %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+	wg.Wait()
+	if n := changed.Load(); n != 1 {
+		t.Errorf("%d changes succeeded, want 1", n)
+	}
+}
+
 func TestProtectedRoutes401(t *testing.T) {
 	srv, _ := newAuthServer(t, &Server{})
 	h := srv.Router()

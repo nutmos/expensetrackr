@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,7 +38,7 @@ func TestRegisterAndSessions(t *testing.T) {
 
 	now := time.Now()
 	mk := func(h string) {
-		if err := st.CreateSession(ctx, &Session{TokenHash: h, UserUID: u.UID.String(), CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}); err != nil {
+		if err := st.CreateSession(ctx, &Session{TokenHash: h, UserUID: u.UID.String(), CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}, "$2a$04$hash"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -46,7 +48,7 @@ func TestRegisterAndSessions(t *testing.T) {
 	if se, err := st.GetSession(ctx, a); err != nil || se.UserUID != u.UID.String() {
 		t.Fatalf("get session: %+v %v", se, err)
 	}
-	if err := st.ChangePassword(ctx, u.UID.String(), "$2a$04$new", a); err != nil {
+	if err := st.ChangePassword(ctx, u.UID.String(), "$2a$04$hash", "$2a$04$new", a); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.GetSession(ctx, b); !errors.Is(err, ErrNotFound) {
@@ -78,8 +80,8 @@ func TestResetPassword(t *testing.T) {
 	}
 	now := time.Now()
 	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
-	for h, uid := range map[string]string{a: u.UID.String(), b: u.UID.String(), c: other.UID.String()} {
-		if err := st.CreateSession(ctx, &Session{TokenHash: h, UserUID: uid, CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}); err != nil {
+	for h, owner := range map[string]user.User{a: u, b: u, c: other} {
+		if err := st.CreateSession(ctx, &Session{TokenHash: h, UserUID: owner.UID.String(), CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}, *owner.PasswordHash); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -106,5 +108,81 @@ func TestResetPassword(t *testing.T) {
 	}
 	if err := st.ResetPassword(ctx, u.UID.String(), ""); err == nil {
 		t.Error("empty hash accepted")
+	}
+}
+
+// TestStalePasswordHash: a password that was replaced after it was checked
+// neither logs in nor changes the password (issue #353).
+func TestStalePasswordHash(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	u := user.User{Username: strp("alice"), DisplayName: "Alice"}
+	if err := st.RegisterUser(ctx, &u, "$2a$04$old", true); err != nil {
+		t.Fatal(err)
+	}
+	uid := u.UID.String()
+	if err := st.ResetPassword(ctx, uid, "$2a$04$new"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	se := Session{TokenHash: strings.Repeat("a", 64), UserUID: uid, CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}
+	if err := st.CreateSession(ctx, &se, "$2a$04$old"); !errors.Is(err, ErrPasswordChanged) {
+		t.Errorf("session with the old password: %v", err)
+	}
+	if _, err := st.GetSession(ctx, se.TokenHash); !errors.Is(err, ErrNotFound) {
+		t.Errorf("session stored: %v", err)
+	}
+	if err := st.ChangePassword(ctx, uid, "$2a$04$old", "$2a$04$evil", ""); !errors.Is(err, ErrPasswordChanged) {
+		t.Errorf("change with the old password: %v", err)
+	}
+	if got, err := st.GetUserByUID(ctx, uid); err != nil || *got.PasswordHash != "$2a$04$new" {
+		t.Errorf("hash replaced: %+v %v", got, err)
+	}
+	if err := st.ChangePassword(ctx, "00000000-0000-4000-8000-000000000000", "$2a$04$x", "$2a$04$y", ""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown uid: %v", err)
+	}
+}
+
+// TestLoginDuringPasswordChange: whichever comes first, no session made with
+// the old password is left after the change.
+func TestLoginDuringPasswordChange(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	u := user.User{Username: strp("alice"), DisplayName: "Alice"}
+	hash := "$2a$04$0"
+	if err := st.RegisterUser(ctx, &u, hash, true); err != nil {
+		t.Fatal(err)
+	}
+	uid := u.UID.String()
+	now := time.Now()
+	for i := 1; i <= 40; i++ {
+		next := fmt.Sprintf("$2a$04$%d", i)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for j := range 4 {
+			se := Session{TokenHash: fmt.Sprintf("%064d", i*10+j), UserUID: uid, CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}
+			wg.Go(func() {
+				<-start
+				if err := st.CreateSession(ctx, &se, hash); err != nil && !errors.Is(err, ErrPasswordChanged) {
+					t.Errorf("create session: %v", err)
+				}
+			})
+		}
+		wg.Go(func() {
+			<-start
+			if err := st.ChangePassword(ctx, uid, hash, next, ""); err != nil {
+				t.Errorf("change password: %v", err)
+			}
+		})
+		close(start)
+		wg.Wait()
+		var left int
+		if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM sessions`).Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if left != 0 {
+			t.Fatalf("round %d: %d sessions with the old password survived the change", i, left)
+		}
+		hash = next
 	}
 }

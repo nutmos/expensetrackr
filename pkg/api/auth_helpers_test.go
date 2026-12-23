@@ -30,7 +30,7 @@ func loggedIn(t *testing.T, h http.Handler, st *store.Store) http.Handler {
 	}
 	tok, _ := auth.NewToken()
 	now := time.Now()
-	if err := st.CreateSession(ctx, &store.Session{TokenHash: auth.HashToken(tok), UserUID: u.UID.String(), CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}); err != nil {
+	if err := st.CreateSession(ctx, &store.Session{TokenHash: auth.HashToken(tok), UserUID: u.UID.String(), CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}, hash); err != nil {
 		t.Fatal(err)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

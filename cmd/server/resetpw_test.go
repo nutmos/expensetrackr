@@ -35,7 +35,7 @@ func resetFixture(t *testing.T) (url string, st *store.Store, alice user.User) {
 	}
 	now := time.Now()
 	if err := st.CreateSession(ctx, &store.Session{TokenHash: strings.Repeat("a", 64), UserUID: alice.UID.String(),
-		CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}); err != nil {
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastSeenAt: now}, hash); err != nil {
 		t.Fatal(err)
 	}
 	return url, st, alice

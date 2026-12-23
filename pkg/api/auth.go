@@ -207,7 +207,8 @@ func (s *Server) clearSessionCookie(c *gin.Context) {
 	})
 }
 
-// startSession creates a session for u and sets the cookie.
+// startSession creates a session for u, whose PasswordHash was just checked,
+// and sets the cookie.
 func (s *Server) startSession(c *gin.Context, u user.User) error {
 	tok, err := auth.NewToken()
 	if err != nil {
@@ -221,7 +222,7 @@ func (s *Server) startSession(c *gin.Context, u user.User) error {
 	se := store.Session{TokenHash: auth.HashToken(tok), UserUID: u.UID.String(), CreatedAt: now, ExpiresAt: now.Add(auth.SessionTTL), LastSeenAt: now, UserAgent: ua}
 	ctx := c.Request.Context()
 	_ = s.Store.DeleteExpiredSessions(ctx, now) // opportunistic cleanup
-	if err := s.Store.CreateSession(ctx, &se); err != nil {
+	if err := s.Store.CreateSession(ctx, &se, *u.PasswordHash); err != nil {
 		return err
 	}
 	s.setSessionCookie(c, tok, se.ExpiresAt, now)
@@ -354,7 +355,12 @@ func (s *Server) login(c *gin.Context) {
 	if ck, err := c.Request.Cookie(sessionCookie); err == nil && ck.Value != "" {
 		_ = s.Store.DeleteSession(ctx, auth.HashToken(ck.Value))
 	}
-	if err := s.startSession(c, u); err != nil {
+	err = s.startSession(c, u)
+	if errors.Is(err, store.ErrPasswordChanged) { // changed since it was checked above
+		c.JSON(http.StatusUnauthorized, errorBody{Error: badLogin, Code: "invalid_credentials"})
+		return
+	}
+	if err != nil {
 		internalError(c, err)
 		return
 	}
@@ -393,6 +399,11 @@ type passwordChange struct {
 	NewPassword     string `json:"new_password"`
 }
 
+func writeWrongCurrentPassword(c *gin.Context) {
+	c.JSON(http.StatusForbidden, errorBody{Error: "current password is incorrect",
+		Fields: map[string]string{"current_password": "is incorrect"}})
+}
+
 // changePassword verifies the current password, stores the new hash and
 // deletes every other session of the user (this one stays logged in).
 func (s *Server) changePassword(c *gin.Context) {
@@ -419,8 +430,7 @@ func (s *Server) changePassword(c *gin.Context) {
 		hash = *u.PasswordHash
 	}
 	if !auth.CheckPassword(hash, in.CurrentPassword) {
-		c.JSON(http.StatusForbidden, errorBody{Error: "current password is incorrect",
-			Fields: map[string]string{"current_password": "is incorrect"}})
+		writeWrongCurrentPassword(c)
 		return
 	}
 	s.auth.throttle.Reset(key)
@@ -429,7 +439,12 @@ func (s *Server) changePassword(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	if err := s.Store.ChangePassword(c.Request.Context(), u.UID.String(), newHash, se.TokenHash); err != nil {
+	err = s.Store.ChangePassword(c.Request.Context(), u.UID.String(), hash, newHash, se.TokenHash)
+	if errors.Is(err, store.ErrPasswordChanged) { // changed since it was checked above
+		writeWrongCurrentPassword(c)
+		return
+	}
+	if err != nil {
 		writeUserError(c, err)
 		return
 	}
