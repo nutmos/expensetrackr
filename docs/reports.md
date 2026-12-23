@@ -166,7 +166,9 @@ On the web page the combined section, **All currencies · in <base
 currency>**, comes first, with the rates used under it (a currency converted
 at several daily rates is summarized as its range, the number of rates and
 the dates they span); it is left out when the report has only one currency
-and it is the base currency.
+and it is the base currency. Under it, each currency is one line with its
+totals that opens to its own section; when the currencies can't be combined,
+those sections are open.
 
 ## Balance transactions
 

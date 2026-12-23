@@ -52,6 +52,56 @@ test.describe("reports", () => {
     await expect(body.locator(".report-currency > :nth-child(2)")).toHaveText("Net (income − expenses) +260.00 USD");
   });
 
+  test("each currency is one line under the combined report (issue #327)", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "100.00" });
+    const euro = await api.createBalance({ name: "Euro cash", currency: "EUR", balance: "100.00" });
+    const food = await api.createCategory({ name: "Food" });
+    for (const b of [wallet, euro]) {
+      await api.createTransaction({
+        type: "expense", balance_uid: b.uid, category_uid: food.uid, amount: "20.00", currency: b.currency, spent_at: new Date().toISOString(),
+      });
+    }
+    const body = page.locator("#report-body");
+
+    // No exchange rate: nothing combined, so every currency is open.
+    await page.goto("/reports/income-expense");
+    await expect(body.locator(".report-currency")).toHaveCount(3);
+    await expect(body.locator("details")).toHaveCount(0);
+    await expect(body.getByText("Expenses by category")).toHaveCount(2);
+    await expect(body.getByText("Income by category")).toHaveCount(0); // nothing to list
+
+    // With rates (the tests' server has none, so the reply is filled in).
+    await page.route("**/api/reports/income-expense?*", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.combined = json.currencies.find((c: { currency: string }) => c.currency === "USD");
+      json.conversion.error = null;
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    const eur = body.locator("details").filter({ hasText: "EUR" });
+    await expect(body.locator("details")).toHaveCount(2);
+    await expect(eur.locator("summary")).toContainText("Net −20.00");
+    await expect(eur.getByText("Expenses by category")).toBeHidden();
+    await eur.locator("summary").click();
+    await expect(eur.getByText("Expenses by category")).toBeVisible();
+
+    // Assets & liabilities does the same.
+    await page.route("**/api/reports/assets-liabilities", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.combined = json.currencies.find((c: { currency: string }) => c.currency === "USD");
+      json.conversion.error = null;
+      await route.fulfill({ response, json });
+    });
+    await page.goto("/reports/assets-liabilities");
+    await expect(body.locator("details")).toHaveCount(2);
+    await expect(eur.locator("summary")).toContainText("Net worth +80.00");
+    await expect(eur.getByText("By account")).toBeHidden();
+    await eur.locator("summary").click();
+    await expect(eur.getByText("By account")).toBeVisible();
+  });
+
   test("report rules sit behind a “What’s counted” disclosure (issue #279)", async ({ page, api }) => {
     void api; // logs the page in
     await page.goto("/reports/income-expense");
