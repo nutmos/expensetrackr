@@ -63,6 +63,11 @@ test.describe("reports", () => {
       await expect(form.getByRole("alert")).toHaveCount(0);
       await expect(to).not.toHaveAttribute("aria-invalid", "true");
       await expect(body).not.toBeEmpty();
+
+      // The same for a range in the URL.
+      await page.goto(`/reports/${path}?from=2026-03-02&to=2026-03-01`);
+      await expect(form.getByRole("alert")).toHaveText("“To” must not be earlier than “From”.");
+      await expect(body).toBeEmpty();
     }
   });
 

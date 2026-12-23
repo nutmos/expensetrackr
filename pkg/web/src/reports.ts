@@ -250,6 +250,14 @@ function showRangeError(toInput: HTMLInputElement) {
   toInput.form?.append(msg);
 }
 
+// Whether the range of form "r", "rb" or "rm" is invalid; says so if it is.
+function invalidRange(id: string) {
+  const from = $input(`#${id}-from`).value, to = $input(`#${id}-to`).value;
+  if (!from || !to || from <= to) return false;
+  showRangeError($input(`#${id}-to`));
+  return true;
+}
+
 function clearRangeError() {
   document.querySelectorAll("#view-reports .range-error").forEach((e) => e.remove());
   document.querySelectorAll("#view-reports input.invalid").forEach((e) => {
@@ -291,6 +299,7 @@ async function enterIncomeExpense(query: URLSearchParams) {
   }
   $input("#r-from").value = from;
   $input("#r-to").value = to;
+  if (invalidRange("r")) return; // from the URL
   await loadIncomeExpense();
 }
 
@@ -366,10 +375,7 @@ function fillFlow(sec: HTMLElement, c: ReportCurrencyFlow) {
 $form("#r-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const from = $input("#r-from").value, to = $input("#r-to").value;
-  if (from && to && from > to) {
-    showRangeError($input("#r-to"));
-    return;
-  }
+  if (invalidRange("r")) return;
   setRangeQuery(from, to);
   loadIncomeExpense();
 });
@@ -492,6 +498,7 @@ async function enterBalanceTransactions(query: URLSearchParams) {
   const keep = (query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean);
   await fillBalanceSelect(rbSel, keep);
   rbQuery();
+  if (invalidRange("rb")) return; // from the URL
   await loadBalanceTransactions();
   noteDropped(rbSel);
 }
@@ -669,10 +676,7 @@ const shownDate = (v: string | Date) => App.fmtDateTime(v);
 $form("#rb-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const from = $input("#rb-from").value, to = $input("#rb-to").value;
-  if (from && to && from > to) {
-    showRangeError($input("#rb-to"));
-    return;
-  }
+  if (invalidRange("rb")) return;
   rbQuery();
   loadBalanceTransactions();
 });
@@ -741,6 +745,7 @@ async function enterBalanceMovement(query: URLSearchParams) {
   const keep = (query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean);
   await fillBalanceSelect(rmSel, keep);
   rmQuery();
+  if (invalidRange("rm")) return; // from the URL
   await loadBalanceMovement();
   noteDropped(rmSel);
 }
@@ -1255,10 +1260,7 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
 $form("#rm-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const from = $input("#rm-from").value, to = $input("#rm-to").value;
-  if (from && to && from > to) {
-    showRangeError($input("#rm-to"));
-    return;
-  }
+  if (invalidRange("rm")) return;
   rmQuery();
   loadBalanceMovement();
 });
