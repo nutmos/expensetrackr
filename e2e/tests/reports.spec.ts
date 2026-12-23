@@ -241,6 +241,50 @@ test.describe("reports", () => {
     await expect(body).toContainText("A balance in the link is hidden or no longer exists");
   });
 
+  test("report filters apply at once and mark the preset in use (issue #328)", async ({ page, api }) => {
+    await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const exportPDF = page.getByRole("button", { name: "Export PDF" });
+    await page.goto("/reports/income-expense");
+    const form = page.locator("#r-filter-form");
+    const thisMonth = form.getByRole("button", { name: "This month" });
+    await expect(thisMonth).toHaveAttribute("aria-pressed", "true");
+    await expect(exportPDF).toBeHidden();
+
+    await page.locator("#r-from").fill("2020-01-15");
+    await expect(page).toHaveURL(/from=2020-01-15/);
+    await expect(thisMonth).toHaveAttribute("aria-pressed", "false");
+    // Enter applies the date even when the browser has not reported a change yet.
+    await page.locator("#r-from").evaluate((i: HTMLInputElement) => { i.value = "2020-01-16"; });
+    await page.locator("#r-from").press("Enter");
+    await expect(page).toHaveURL(/from=2020-01-16/);
+    await form.getByRole("button", { name: "All time" }).click();
+    await expect(form.getByRole("button", { name: "All time" })).toHaveAttribute("aria-pressed", "true");
+
+    await page.goto("/reports/balance-transactions");
+    await expect(exportPDF).toBeEnabled();
+    // The filter shows the period; the statement repeats it only in print.
+    const period = page.locator("#report-body").getByText(/Period:/).last();
+    await expect(period).toBeHidden();
+    await page.emulateMedia({ media: "print" });
+    await expect(period).toBeVisible();
+    await page.emulateMedia({ media: "screen" });
+
+    // The height shared by the filter controls stays out of the open dropdown.
+    const height = (el: string) => page.locator(`#rb-filter-form ${el}`).first().evaluate((e) => e.getBoundingClientRect().height);
+    await page.locator("#rb-filter-form .msel-button").click();
+    await expect(page.locator("#rb-filter-form .msel-panel")).toBeVisible();
+    expect(await height(".msel-button")).toBe(await height("[data-preset]"));
+    expect(await height(".msel-option input")).toBeLessThan(20);
+    expect(await height(".msel-tools button")).toBeLessThan(32);
+
+    await page.goto("/reports/budgets");
+    const currentMonth = page.locator("#rbu-filter-form").getByRole("button", { name: "This month" });
+    await expect(currentMonth).toHaveAttribute("aria-pressed", "true");
+    await page.locator("#rbu-month").fill("2020-02");
+    await expect(page).toHaveURL(/month=2020-02/);
+    await expect(currentMonth).toHaveAttribute("aria-pressed", "false");
+  });
+
   test("balance movement draws a line of the balance over time", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
     const food = await api.createCategory({ name: "Food" });
