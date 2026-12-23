@@ -413,8 +413,9 @@ td.acct, td.cat { min-width: 7em; }
 .report-filters { margin-bottom: 6px; }
 .report-presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .report-presets button[aria-pressed="true"] { background: var(--accent-tint); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }
-/* One height for every control, so their labels line up. */
-.report-filters :is(input, select, button) { height: 2.25rem; padding-top: 0; padding-bottom: 0; }
+/* One height for every control, so their labels line up; not for what is
+   inside an open Balances dropdown. */
+.report-filters :is(input, select, button):not(.msel-panel *) { height: 2.25rem; padding-top: 0; padding-bottom: 0; }
 /* Export PDF is beside the title, on the balance transactions report only. */
 #rb-export { padding: 5px 10px; }
 #view-reports:has(#report-balance-transactions[hidden]) #rb-export { display: none; }

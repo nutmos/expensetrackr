@@ -1309,6 +1309,7 @@ async function enterBudgets(query: URLSearchParams) {
 async function loadBudgets() {
   const myGen = ++gen;
   const month = $input("#rbu-month").value;
+  document.querySelector('#rbu-filter-form [data-month="0"]')!.setAttribute("aria-pressed", String(month === ym(new Date())));
   await App.loadCurrencies(); // currency flags
   const params = new URLSearchParams({ month, tz: deviceTZ() });
   const body = await fetchReport<BudgetsReport>("/api/reports/budgets?" + params, myGen);

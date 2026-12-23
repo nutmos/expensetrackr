@@ -130,9 +130,20 @@ test.describe("reports", () => {
     await expect(period).toBeVisible();
     await page.emulateMedia({ media: "screen" });
 
+    // The height shared by the filter controls stays out of the open dropdown.
+    const height = (el: string) => page.locator(`#rb-filter-form ${el}`).first().evaluate((e) => e.getBoundingClientRect().height);
+    await page.locator("#rb-filter-form .msel-button").click();
+    await expect(page.locator("#rb-filter-form .msel-panel")).toBeVisible();
+    expect(await height(".msel-button")).toBe(await height("[data-preset]"));
+    expect(await height(".msel-option input")).toBeLessThan(20);
+    expect(await height(".msel-tools button")).toBeLessThan(32);
+
     await page.goto("/reports/budgets");
+    const currentMonth = page.locator("#rbu-filter-form").getByRole("button", { name: "This month" });
+    await expect(currentMonth).toHaveAttribute("aria-pressed", "true");
     await page.locator("#rbu-month").fill("2020-02");
     await expect(page).toHaveURL(/month=2020-02/);
+    await expect(currentMonth).toHaveAttribute("aria-pressed", "false");
   });
 
   test("balance movement draws a line of the balance over time", async ({ page, api }) => {
