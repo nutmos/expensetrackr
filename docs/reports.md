@@ -96,7 +96,7 @@ currency:
 - `accounts`: every balance that is not hidden, with its `amount` (balance of an asset, debt of
   a liability), assets first then liabilities, each largest first.
 
-Amounts may be negative: an overdrawn account, or a card in credit. `as_of`
+Amounts may be negative: an overdrawn account (drawn in red), or a card in credit. `as_of`
 is the server time of the report.
 
 The web page draws an Assets vs Liabilities bar chart with the net worth,

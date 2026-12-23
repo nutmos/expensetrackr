@@ -442,7 +442,7 @@ table.statement td.details { min-width: 12em; }
 table.statement td.details span { display: block; }
 table.statement td.type { white-space: nowrap; }
 table.statement .note-line { font-size: 0.9em; overflow-wrap: anywhere; }
-table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--border); color: var(--fg); }
+table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--border); color: var(--fg); font-size: 1em; }
 .report-printed { margin-top: 10px; }
 /* Balance movement line chart (issue #246). */
 .line-chart { position: relative; margin: 12px 0 6px; }
@@ -499,6 +499,8 @@ table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--bord
 /* One notice for every missing exchange rate of a report (issue #277). */
 .report-notice { border-left: 3px solid var(--warn); background: var(--warn-tint); color: var(--warn-fg); border-radius: 0 6px 6px 0; padding: 8px 12px; margin: 10px 0; font-size: 0.9rem; max-width: 70ch; }
 .bar-fill.bar-neg { background-image: repeating-linear-gradient(45deg, var(--hatch) 0 4px, transparent 4px 8px); opacity: 0.75; }
+/* Overdrawn: money owed, not a small amount owned (issue #333). */
+.bar-fill.bar-asset.bar-neg { background-color: var(--bar-err); }
 .bar-value { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.25; }
 .bar-amount { font-weight: 600; }
 .bar-note { font-size: 0.75rem; }
