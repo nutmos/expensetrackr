@@ -80,7 +80,8 @@ year** and **All time** buttons; it is kept in the URL (`?all=1` for all
 time) so it can be bookmarked. With no range in the URL the page shows the
 current month. Each currency gets an Income vs Expenses bar chart, the net,
 and an "Expenses by category" and "Income by category" chart with each
-category's share.
+category's share. Income is green and expenses are grey: red is kept for what
+needs attention, such as an overspent budget.
 
 ## Assets & liabilities
 
@@ -99,7 +100,7 @@ Amounts may be negative: an overdrawn account, or a card in credit. `as_of`
 is the server time of the report.
 
 The web page draws an Assets vs Liabilities bar chart with the net worth,
-then a "By account" chart (assets green, liabilities red). Negative amounts
+then a "By account" chart (assets green, liabilities grey). Negative amounts
 are drawn hatched and labelled "overdrawn" or "in credit".
 
 ## All currencies combined

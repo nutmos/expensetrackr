@@ -8,6 +8,8 @@
   --warn: #d97706; --warn-fg: #92400e; --warn-tint: #fffbeb; --warn-line: #fcd34d;
   --debt: #b45309;
   --adjust: #6d28d9;
+  /* Spending and debts in the reports: ordinary, so not a warning colour. */
+  --bar-out: #64748b;
   --shadow: rgba(29, 35, 48, 0.12); --backdrop: rgba(15, 23, 42, 0.35); --hatch: rgba(255, 255, 255, 0.55);
   /* Report bars: brighter than the text colours so thin bars still read. */
   --bar-ok: #16a34a; --bar-err: #dc2626;
@@ -485,7 +487,9 @@ table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--bord
 .bar-track { height: 18px; background: var(--bg); border-radius: 4px; overflow: hidden; }
 .bar-fill { height: 100%; border-radius: 4px; background: var(--accent); }
 .bar-fill.bar-income, .bar-fill.bar-asset { background: var(--bar-ok); }
-.bar-fill.bar-expense, .bar-fill.bar-liability { background: var(--bar-err); }
+.bar-fill.bar-expense, .bar-fill.bar-liability { background: var(--bar-out); }
+/* Red is for what needs attention: a budget that is overspent (issue #329). */
+.budget-chart .bar-fill.bar-expense { background: var(--bar-err); }
 .bar-fill.bar-warn { background: var(--warn); }
 /* Where the budget ends, on the bars of the Budgets report (issue #330). */
 .budget-chart .bar-track { position: relative; }

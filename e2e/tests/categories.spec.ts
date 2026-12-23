@@ -50,6 +50,8 @@ test.describe("categories", () => {
     await expect(page).toHaveURL(/month=\d{4}-\d{2}/);
     const body = page.locator("#report-body");
     await expect(body).toContainText("Dining");
+    // Red is kept for an overspent budget (issue #329).
+    await expect(body.locator(".bar-fill")).toHaveCSS("background-color", "rgb(220, 38, 38)");
     await expect(body).toContainText("120.00 · 120%");
     await expect(body).toContainText("20.00 over");
   });
