@@ -69,6 +69,18 @@ test.describe("reports", () => {
     await expect(page.locator("#rb-export")).toBeEnabled();
   });
 
+  test("balance transactions names asset sales (issue #321)", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const gold = await api.createBalance({ name: "Gold", type: "other_asset", currency: "USD", balance: "500.00" });
+    await api.createTransaction({
+      type: "asset_sale", balance_uid: wallet.uid, to_balance_uid: gold.uid, amount: "200.00", currency: "USD",
+      spent_at: new Date().toISOString(),
+    });
+
+    await page.goto(`/reports/balance-transactions?balance=${wallet.uid}`);
+    await expect(rowWith(page.locator("#report-body"), "Gold").locator("td.type")).toHaveText("Asset sale");
+  });
+
   test("balance transactions: several balances, select all, no hidden ones", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
     const bank = await api.createBalance({ name: "Bank", currency: "USD", balance: "200.00" });
