@@ -200,7 +200,7 @@ func (s *Store) setPassword(ctx context.Context, uid string, oldHash *string, ha
 			if err != nil {
 				return fmt.Errorf("change password: %w", err)
 			}
-			if current.String != *oldHash {
+			if !current.Valid || current.String != *oldHash {
 				return ErrPasswordChanged
 			}
 		}

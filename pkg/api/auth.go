@@ -350,19 +350,19 @@ func (s *Server) login(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, errorBody{Error: badLogin, Code: "invalid_credentials"})
 		return
 	}
-	s.auth.throttle.Reset(key)
-	// Replace any session this browser already had.
-	if ck, err := c.Request.Cookie(sessionCookie); err == nil && ck.Value != "" {
-		_ = s.Store.DeleteSession(ctx, auth.HashToken(ck.Value))
-	}
 	err = s.startSession(c, u)
 	if errors.Is(err, store.ErrPasswordChanged) { // changed since it was checked above
 		c.JSON(http.StatusUnauthorized, errorBody{Error: badLogin, Code: "invalid_credentials"})
 		return
 	}
+	s.auth.throttle.Reset(key)
 	if err != nil {
 		internalError(c, err)
 		return
+	}
+	// Replace any session this browser already had.
+	if ck, err := c.Request.Cookie(sessionCookie); err == nil && ck.Value != "" {
+		_ = s.Store.DeleteSession(ctx, auth.HashToken(ck.Value))
 	}
 	_ = s.Store.RecordLogin(ctx, u.UID.String(), s.Clock.Now())
 	u, _ = s.Store.GetUserByUID(ctx, u.UID.String())
@@ -433,7 +433,6 @@ func (s *Server) changePassword(c *gin.Context) {
 		writeWrongCurrentPassword(c)
 		return
 	}
-	s.auth.throttle.Reset(key)
 	newHash, err := auth.HashPassword(in.NewPassword)
 	if err != nil {
 		internalError(c, err)
@@ -444,6 +443,7 @@ func (s *Server) changePassword(c *gin.Context) {
 		writeWrongCurrentPassword(c)
 		return
 	}
+	s.auth.throttle.Reset(key)
 	if err != nil {
 		writeUserError(c, err)
 		return

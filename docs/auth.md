@@ -28,7 +28,7 @@ in the flow (the `users.email` column stays, optional). SSO (Apple / Google via
 | POST | `/api/auth/login` | none | `{"username","password"}` → 200 user + `Set-Cookie`. Updates `last_login_at`. Unknown user, wrong password and `status != active` all give the same **401 `invalid username or password`**; an unknown user still costs one bcrypt comparison (dummy hash) so timing does not reveal which usernames exist. If the password changes while a login is being checked, that login gets the same 401 (issue #353). 429 when throttled. |
 | POST | `/api/auth/logout` | none | Deletes the session (if any), clears the cookie. Always 204. |
 | GET | `/api/auth/me` | session | 200 current user; 401 otherwise, with `code: "setup_required"` while no account exists (the web page then offers the Create account button on its Log in page). |
-| PUT | `/api/auth/password` | session | `{"current_password","new_password"}` → 204. 403 wrong current password, 422 rules, 429 (`Retry-After`) after 5 wrong current passwords in 15 minutes for 5 minutes (throttled per user, across sessions and IPs). **Every other session of the user is deleted**; the current one stays. |
+| PUT | `/api/auth/password` | session | `{"current_password","new_password"}` → 204. 403 wrong current password, 422 rules, 429 (`Retry-After`) after 5 wrong current passwords in 15 minutes for 5 minutes (throttled per user, across sessions and IPs). **Every other session of the user is deleted**; the current one stays. Of several changes made at once with the same current password only the first succeeds; the others get 403, or 401 once they are logged out. |
 
 ## What is public
 

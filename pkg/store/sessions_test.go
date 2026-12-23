@@ -138,6 +138,14 @@ func TestStalePasswordHash(t *testing.T) {
 	if got, err := st.GetUserByUID(ctx, uid); err != nil || *got.PasswordHash != "$2a$04$new" {
 		t.Errorf("hash replaced: %+v %v", got, err)
 	}
+	// A user without a password has no current one to match, not even "".
+	profile := user.User{Username: strp("bob"), DisplayName: "Bob"}
+	if err := st.CreateUser(ctx, &profile); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ChangePassword(ctx, profile.UID.String(), "", "$2a$04$evil", ""); !errors.Is(err, ErrPasswordChanged) {
+		t.Errorf("change without a password: %v", err)
+	}
 	if err := st.ChangePassword(ctx, "00000000-0000-4000-8000-000000000000", "$2a$04$x", "$2a$04$y", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown uid: %v", err)
 	}
