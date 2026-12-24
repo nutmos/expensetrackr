@@ -476,6 +476,8 @@ table.statement td.type { white-space: nowrap; }
 table.statement .note-line { font-size: 0.9em; overflow-wrap: anywhere; }
 table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--border); color: var(--fg); font-size: 1em; }
 .report-printed { margin-top: 10px; }
+/* The amount in the balance's own currency, under the converted one (issue #381). */
+.own-amount { display: block; font-size: 0.8rem; font-weight: 400; }
 /* Balance movement line chart (issue #246). */
 .line-chart { position: relative; margin: 12px 0 6px; }
 .line-chart svg { display: block; max-width: 100%; height: auto; touch-action: pan-y; }

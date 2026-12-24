@@ -185,6 +185,7 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 	check("ReportConversion", report.Conversion{})
 	check("BalanceTransactionsReport", report.BalanceTransactions{})
 	check("BalanceMovementReport", report.BalanceMovement{})
+	check("ReportMovementAmounts", report.MovementAmounts{})
 	check("ReportMovementPoint", report.MovementPoint{})
 	check("ReportMovementExtreme", report.MovementExtreme{})
 	check("BudgetsReport", report.Budgets{})

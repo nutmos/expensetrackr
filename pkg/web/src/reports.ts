@@ -2,7 +2,8 @@
 // horizontal bar charts (plain DOM; bar widths set through el.style, which
 // the Content Security Policy allows). Each currency is its own section;
 // income & expenses and assets & liabilities also start with an "All
-// currencies" section converted into the base currency (issue #245).
+// currencies" section converted into the base currency (issue #245), and
+// balance movement is one section in the base currency (issue #381).
 //
 // To add a report: add it to REPORTS (id = the API's report id, the URL is
 // /reports/<id>), add its #report-<id> block to index.html and its id to
@@ -42,6 +43,11 @@ interface BarRow {
 
 type Interval = BalanceMovementReport["interval"];
 type Period = Pick<ReportMovementPoint, "date" | "end_date">;
+
+/** A movement as shown: in the base currency, with the balance's own amounts in original when they differ. */
+interface MovementView extends BalanceMovementReport {
+  original?: BalanceMovementReport;
+}
 
 /** One line of a chart; points match the chart's periods (null = a gap). */
 interface ChartSeries {
@@ -144,9 +150,9 @@ function barChart(rows: BarRow[], opts: { label?: string; max?: number } = {}) {
   return chart;
 }
 
-function currencySection(code: string) {
+function currencySection(code: string, before = "") {
   const sec = el("section", "report-currency");
-  sec.append(el("h3", "report-cur", App.currencyText(code)));
+  sec.append(el("h3", "report-cur", before + App.currencyText(code)));
   return sec;
 }
 
@@ -765,9 +771,10 @@ rbExport.addEventListener("click", () => {
 // ?balance=<uid>[,<uid>…]&from=YYYY-MM-DD&to=YYYY-MM-DD (or &all=1)&interval=day|week|month,
 // like balance transactions; no range = this month, no interval = auto.
 // One balance: its summary, a line chart and a table of the points. Several
-// (picked with multiselect.ts): a section per currency, since amounts in
-// different currencies never share an axis, each with a summary row, a line
-// and a table column per balance. Charts are SVG built with the DOM (so the
+// (picked with multiselect.ts): one section with a summary row, a line and a
+// table column per balance. Amounts are in the base currency (issue #381);
+// without an exchange rate they stay in their own, with a section per
+// currency, since those can't share an axis. Charts are SVG built with the DOM (so the
 // CSP needs no inline styles) with a crosshair and tooltip.
 
 const rmSel = $select("#rm-balance");
@@ -869,7 +876,7 @@ async function loadBalanceMovement() {
   await App.loadCurrencies();
   if (uids.length === 1) {
     const body = await fetchReport<BalanceMovementReport>(movementURL(uids[0], from, to, rmInterval.value), myGen);
-    if (body) showOneMovement(body, from, to);
+    if (body) showOneMovement(...inBase([body]), from, to);
     return;
   }
 
@@ -904,11 +911,39 @@ async function loadBalanceMovement() {
   showManyMovements(bodies, from, to);
 }
 
+// The movements in the base currency and the note on the rates used; or, when
+// a rate is missing, unchanged and the note says why.
+function inBase(bodies: BalanceMovementReport[]): [MovementView[], HTMLElement | null] {
+  const target = bodies[0].conversion.currency;
+  if (bodies.every((b) => b.balance.currency === target)) return [bodies, null];
+  const missing = [...new Set(bodies.filter((b) => !b.converted).map((b) => b.balance.currency))].sort();
+  if (missing.length) {
+    return [bodies, el("p", "muted report-rates", `Can't show amounts in ${target}: no exchange rate for ${missing.join(", ")}. ` +
+      "Amounts are in each balance's own currency; the base currency can be changed in Settings.")];
+  }
+  const views = bodies.map((b): MovementView => {
+    if (!b.converted || b.balance.currency === target) return b;
+    const { currency, ...amounts } = b.converted;
+    return { ...b, ...amounts, balance: { ...b.balance, currency }, original: b };
+  });
+  const rates = new Map(bodies.flatMap((b) => b.conversion.rates).map((r) => [`${r.from} ${r.rate} ${r.date}`, r]));
+  return [views, el("p", "muted small report-rates",
+    `Every amount is converted at the latest exchange rate, whatever its date: ${ratesText([...rates.values()])} ` +
+    "The base currency can be changed in Settings.")];
+}
+
+// A converted amount's own, under it: "30.00 EUR".
+function ownAmount(view: MovementView, amount: (b: BalanceMovementReport) => string) {
+  return view.original ? [el("span", "muted note-line own-amount", `${fmtNeg(amount(view.original))} ${view.original.balance.currency}`)] : [];
+}
+
 function summaryList() {
   const summary = el("dl", "report-summary");
-  const item = (label: string, value: string, cls?: string) => {
+  const item = (label: string, value: string, cls?: string, more: HTMLElement[] = []) => {
     const d = el("div", "");
-    d.append(el("dt", "muted", label), el("dd", cls || "", value));
+    const dd = el("dd", cls || "", value);
+    dd.append(...more);
+    d.append(el("dt", "muted", label), dd);
     summary.append(d);
   };
   return { summary, item };
@@ -919,7 +954,7 @@ const changeCls = (body: BalanceMovementReport) => (isZero(body.net) ? "" : isNe
 const intervalCount = (n: number, interval: Interval) => `${n} ${interval}${n === 1 ? "" : "s"}`;
 const spanText = (points: Period[], from: string, to: string) => (points.length ? `${fmtDay(points[0].date)} to ${fmtDay(points[points.length - 1].end_date)}` : rangeText(from, to));
 
-function showOneMovement(body: BalanceMovementReport, from: string, to: string) {
+function showOneMovement([body]: MovementView[], note: HTMLElement | null, from: string, to: string) {
   const b = body.balance;
   const liability = b.kind === "liability";
   const what = liability ? "Debt" : "Balance";
@@ -928,13 +963,13 @@ function showOneMovement(body: BalanceMovementReport, from: string, to: string) 
   const head = el("div", "report-statement-head");
   head.append(el("h3", "report-cur", `${b.name} · ${App.currencyText(b.currency)}`));
   head.append(el("p", "report-range muted",
-    `${TYPE_LABEL[b.type] || b.type} · Period: ${spanText(periods, from, to)} · ` +
+    `${TYPE_LABEL[b.type] || b.type}${body.original ? ` in ${body.original.balance.currency}` : ""} · Period: ${spanText(periods, from, to)} · ` +
     intervalCount(periods.length, body.interval)));
   bodyEl.append(head);
 
   const { summary, item } = summaryList();
-  item(`Opening ${what.toLowerCase()}`, fmtNeg(body.opening_amount));
-  item(`Closing ${what.toLowerCase()}`, fmtNeg(body.closing_amount));
+  item(`Opening ${what.toLowerCase()}`, fmtNeg(body.opening_amount), "", ownAmount(body, (o) => o.opening_amount));
+  item(`Closing ${what.toLowerCase()}`, fmtNeg(body.closing_amount), "", ownAmount(body, (o) => o.closing_amount));
   item("Change", changeText(body), changeCls(body));
   item("Lowest", `${fmtNeg(body.low.amount)} (${fmtDay(body.low.date)})`);
   item("Highest", `${fmtNeg(body.high.amount)} (${fmtDay(body.high.date)})`);
@@ -943,6 +978,7 @@ function showOneMovement(body: BalanceMovementReport, from: string, to: string) 
 
   if (!points.length) {
     bodyEl.append(el("p", "group-empty", NOTHING_KNOWN));
+    if (note) bodyEl.append(note);
     return;
   }
   const box = el("div", "line-chart");
@@ -977,6 +1013,7 @@ function showOneMovement(body: BalanceMovementReport, from: string, to: string) 
   table.append(thead, tbody);
   App.labelCells(table);
   bodyEl.append(det);
+  if (note) bodyEl.append(note);
 }
 
 const intervalTitle = (interval: Interval) => (interval === "day" ? "Day" : interval === "week" ? "Week" : "Month");
@@ -992,12 +1029,11 @@ function tableView() {
   return { det, table };
 }
 
-// A balance's color class: from its place among all the balances in its
-// currency (not among the chosen ones), so a balance keeps its color when
-// others are added or removed. Past the eight colors, lines are dashed.
+// A balance's color class: from its place among all the balances (not among
+// the chosen ones), so a balance keeps its color when others are added or
+// removed, and no two share one whatever their currencies. Past the eight colors, lines are dashed.
 function seriesClass(b: ReportBalanceRef) {
-  const same = (rmSel._balances || []).filter((x) => x.currency === b.currency);
-  const i = Math.max(0, same.findIndex((x) => x.uid === b.uid));
+  const i = Math.max(0, (rmSel._balances || []).findIndex((x) => x.uid === b.uid));
   const dash = Math.floor(i / SERIES_SLOTS) % 3;
   return `lc-s${(i % SERIES_SLOTS) + 1}${dash ? ` lc-dash${dash}` : ""}`;
 }
@@ -1018,15 +1054,18 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
     `${bodies.length} balances · Period: ${spanText(periods, from, to)} · ${intervalCount(periods.length, interval)}`));
   bodyEl.append(head);
 
-  const groups = new Map<string, BalanceMovementReport[]>();
-  for (const body of bodies) {
+  const [views, note] = inBase(bodies);
+  const converted = views.some((v) => v.original);
+  if (note && !converted) bodyEl.append(note); // says why there are several sections
+  const groups = new Map<string, MovementView[]>();
+  for (const body of views) {
     const c = body.balance.currency;
     const list = groups.get(c);
     if (list) list.push(body);
     else groups.set(c, [body]);
   }
   for (const [cur, list] of [...groups].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const sec = currencySection(cur);
+    const sec = currencySection(cur, converted ? "All currencies · in " : "");
     const series = list.map((body) => {
       const byDate = new Map((body.points || []).map((p) => [p.date, p]));
       return {
@@ -1051,13 +1090,17 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
       const line = el("span", "lc-name");
       line.append(swatch(s.cls), el("span", "", b.name));
       name.append(line);
-      const sub = [TYPE_LABEL[b.type] || b.type];
+      const sub = [(TYPE_LABEL[b.type] || b.type) + (body.original ? ` in ${body.original.balance.currency}` : "")];
       if (s.liability) sub.push("amounts are the debt");
       if (b.hidden) sub.push("hidden");
       name.append(el("span", "muted note-line", sub.join(" · ")));
       tr.append(name);
-      tr.append(el("td", "num", fmtNeg(body.opening_amount)));
-      tr.append(el("td", "num", fmtNeg(body.closing_amount)));
+      for (const amount of [(m: BalanceMovementReport) => m.opening_amount, (m: BalanceMovementReport) => m.closing_amount]) {
+        const td = el("td", "num"), both = el("div", "", fmtNeg(amount(body)));
+        both.append(...ownAmount(body, amount));
+        td.append(both);
+        tr.append(td);
+      }
       tr.append(el("td", "num " + changeCls(body), changeText(body)));
       tr.append(el("td", "num", `${fmtNeg(body.low.amount)} (${fmtDay(body.low.date, false)})`));
       tr.append(el("td", "num", `${fmtNeg(body.high.amount)} (${fmtDay(body.high.date, false)})`));
@@ -1114,6 +1157,7 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
     sec.append(det);
     bodyEl.append(sec);
   }
+  if (note && converted) bodyEl.append(note);
 }
 
 // The points up to today: nobody knows the balances of the days after it, so

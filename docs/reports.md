@@ -8,7 +8,8 @@ is exact (integer minor units summed with arbitrary precision) and reported
 **per currency**, so a user with THB and SGD accounts sees one section for
 each. The income & expense and assets & liabilities reports also have a
 **combined** section with every currency converted into one (see
-[All currencies combined](#all-currencies-combined)). On the web page each of
+[All currencies combined](#all-currencies-combined)), and balance movement is
+also [converted](#balance-movement) into the base currency. On the web page each of
 their sections opens with its answer in large type: the net, or the net worth.
 
 | Report | Web page | API |
@@ -223,7 +224,8 @@ browser's locale; only the file name keeps YYYY-MM-DD, which sorts. The PDF is m
 
 Issue #246. How one balance moved over time, drawn as a **line graph**: the
 balance (asset) or debt (liability) at the **end** of every day, week or month
-of the range, in the balance's currency. The API reports on hidden balances
+of the range, in the balance's currency and converted into your base currency
+(issue #381). The API reports on hidden balances
 too, but the web page only offers visible ones.
 
 - `balance_uid` (required): as for balance transactions (400 when missing or
@@ -239,6 +241,9 @@ too, but the web page only offers visible ones.
   The first and last periods are cut to the range (a range from a Wednesday
   starts with a five-day week). A range of more than 1000 periods is **400**
   (`fields.interval`).
+- `currency` (optional): the currency of `converted`, as for
+  [All currencies combined](#all-currencies-combined) (default: your base
+  currency).
 
 Each point has `date` and `end_date` (the period's first and last day),
 `amount` (the balance or debt at the end of it), `money_in`, `money_out` and
@@ -248,6 +253,15 @@ Each point has `date` and `end_date` (the period's first and last day),
 `low` and `high` end-of-period amounts with their `date`, and the `balance`
 (as in balance transactions). Amounts are worked back from the current
 amount like the statement, so later transactions don't skew them.
+
+`converted` holds the same amounts and `points` in `conversion.currency`, so
+balances in different currencies can share one axis. Everything is converted
+at the **latest** rate (`conversion.method`: `latest`), whatever its date: the
+line moves only when money does, not when the exchange rate does, and today's
+amount agrees with assets & liabilities. Each amount is rounded on its own;
+`net` is the change between the converted opening and closing amounts, so it
+may differ from `money_in` − `money_out` by a rounding. When the rate is
+unavailable `converted` is `null` and `conversion.error` says why.
 
 ```bash
 curl -s -b jar 'http://127.0.0.1:8080/api/reports/balance-movement?balance_uid=<uid>&from=2026-11-01&to=2026-11-08&tz=Asia/Bangkok&interval=week'
@@ -265,7 +279,9 @@ curl -s -b jar 'http://127.0.0.1:8080/api/reports/balance-movement?balance_uid=<
     { "date": "2026-11-01", "end_date": "2026-11-01", "amount": "9950.00", "money_in": "0.00", "money_out": "0.00", "count": 0 },
     { "date": "2026-11-02", "end_date": "2026-11-08", "amount": "10250.00", "money_in": "1000.00", "money_out": "700.00", "count": 3 }
   ],
-  "balance": { "uid": "…", "name": "Cash", "type": "payment_account", "kind": "asset", "currency": "THB", "hidden": false, "amount": "10140.00" }
+  "balance": { "uid": "…", "name": "Cash", "type": "payment_account", "kind": "asset", "currency": "THB", "hidden": false, "amount": "10140.00" },
+  "converted": { "currency": "USD", "opening_amount": "296.01", "closing_amount": "304.94", "net": "8.93", "…": "…" },
+  "conversion": { "currency": "USD", "method": "latest", "rates": [ { "from": "THB", "to": "USD", "rate": "0.02975", "…": "…" } ], "error": null }
 }
 ```
 
@@ -273,7 +289,11 @@ On the web page, pick the balance, the range (same buttons as income &
 expenses) and **Every** (Auto, Day, Week, Month); all are kept in the URL.
 The summary shows the opening and closing amounts, the change, the lowest and
 highest amounts and the transaction count, above the line graph (a debt is
-drawn in amber). The area under the line is filled only when the y-axis
+drawn in amber). Amounts are in the base currency; a balance in another
+currency also shows its own opening and closing amounts, and the rate is under
+the table. Several balances share one summary, graph and table, a line each,
+whatever their currencies. If a rate is missing, a note says so and amounts
+stay in their own currencies, with a section per currency. The area under the line is filled only when the y-axis
 includes zero; otherwise the fill would exaggerate the change. Hovering over (or tapping) the graph shows the period, its
 amount and its money in / out; **Show as a table** lists every point.
 
