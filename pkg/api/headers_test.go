@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -93,6 +94,56 @@ func TestStrictTransportSecurity(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if got := rec.Header().Get("Strict-Transport-Security"); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The session cookie is Secure whenever the browser came over HTTPS, also
+// through a TLS-terminating proxy (issues #78 and #153), both when it is set
+// and when it is cleared.
+func TestSecureCookie(t *testing.T) {
+	trusted, err := ParseTrustedProxies("172.18.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := newAuthServer(t, &Server{TrustedProxies: trusted})
+	h := srv.Router()
+	c := &authClient{t: t, h: h}
+	if rec := c.req("POST", "/api/auth/register", `{"username":"nat","password":"pw-12345"}`, nil); rec.Code != 201 {
+		t.Fatalf("register: %d %s", rec.Code, rec.Body)
+	}
+	for _, tc := range []struct {
+		name, remote, proto string
+		tls, want           bool
+	}{
+		{"plain http", "192.0.2.9:4000", "", false, false},
+		{"direct TLS", "192.0.2.9:4000", "", true, true},
+		{"trusted proxy, https", "172.18.0.3:4000", "https", false, true},
+		{"trusted proxy, http", "172.18.0.3:4000", "http", false, false},
+		{"untrusted client claims https", "192.0.2.9:4000", "https", false, false},
+	} {
+		for path, body := range map[string]string{"/api/auth/login": `{"username":"nat","password":"pw-12345"}`, "/api/auth/logout": ""} {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+			req.RemoteAddr = tc.remote
+			if body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			if tc.proto != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.proto)
+			}
+			if tc.tls {
+				req.TLS = &tls.ConnectionState{}
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			cookies := rec.Result().Cookies()
+			if len(cookies) != 1 || cookies[0].Name != sessionCookie {
+				t.Errorf("%s: %s: %d, cookies %v", tc.name, path, rec.Code, cookies)
+				continue
+			}
+			if cookies[0].Secure != tc.want {
+				t.Errorf("%s: %s: Secure = %v, want %v", tc.name, path, cookies[0].Secure, tc.want)
+			}
 		}
 	}
 }
