@@ -323,6 +323,111 @@ func TestPasswordChangeInvalidatesOtherSessions(t *testing.T) {
 	}
 }
 
+// Of several changes made at once with the same current password, only one
+// succeeds (issue #353).
+func TestPasswordChangesInParallel(t *testing.T) {
+	srv, _ := newAuthServer(t, &Server{})
+	h := srv.Router()
+	first := &authClient{t: t, h: h}
+	first.req("POST", "/api/auth/register", `{"username":"nat","password":"pw-12345"}`, nil)
+	clients := make([]*authClient, 4) // under the throttle's 5 attempts
+	for i := range clients {
+		clients[i] = &authClient{t: t, h: h}
+		clients[i].login("nat", "pw-12345")
+	}
+	var changed atomic.Int32
+	var winner atomic.Value
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, c := range clients {
+		wg.Go(func() {
+			<-start
+			body := fmt.Sprintf(`{"current_password":"pw-12345","new_password":"new-pass-%d"}`, i)
+			switch rec := c.req("PUT", "/api/auth/password", body, nil); rec.Code {
+			case 204:
+				changed.Add(1)
+				winner.Store(fmt.Sprintf("new-pass-%d", i))
+			case 401, 403: // logged out by, or too late for, the one that won
+			default:
+				t.Errorf("status %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	if n := changed.Load(); n != 1 {
+		t.Fatalf("%d changes succeeded, want 1", n)
+	}
+	(&authClient{t: t, h: h}).login("nat", winner.Load().(string))
+}
+
+// A login whose password is replaced after it was checked fails like any
+// wrong password: 401, the browser's session is kept, and the attempt counts
+// towards the throttle (issue #353).
+func TestLoginOvertakenByPasswordChange(t *testing.T) {
+	srv, _ := newAuthServer(t, &Server{})
+	h := srv.Router()
+	c := &authClient{t: t, h: h, ip: "10.0.0.1"}
+	c.req("POST", "/api/auth/register", `{"username":"nat","password":"pw-12345"}`, nil)
+	c.login("nat", "pw-12345")
+	before := c.cookie
+
+	db, err := sql.Open("pgx", lastAuthDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	newHash, err := auth.HashPassword("new-pass-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The change is made but not committed: the login still reads the old
+	// hash, then waits for the row.
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`UPDATE users SET password_hash = $1 WHERE username = 'nat'`, newHash); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	other := *c
+	go func() { done <- other.req("POST", "/api/auth/login", `{"username":"nat","password":"pw-12345"}`, nil) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		var waiting bool
+		if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pid IN
+			(SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'INSERT INTO sessions%'))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the login did not wait for the password change")
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if rec := <-done; rec.Code != 401 || rec.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("overtaken login: %d %s, cookie %q", rec.Code, rec.Body, rec.Header().Get("Set-Cookie"))
+	}
+	c.cookie = before
+	if rec := c.req("GET", "/api/auth/me", "", nil); rec.Code != 200 {
+		t.Errorf("the browser's session after the failed login: %d", rec.Code)
+	}
+	for i := range 5 {
+		want := 401
+		if i == 4 { // the overtaken login was the first of the five
+			want = 429
+		}
+		if rec := c.req("POST", "/api/auth/login", `{"username":"nat","password":"nope-nope"}`, nil); rec.Code != want {
+			t.Errorf("wrong password %d: %d, want %d", i+1, rec.Code, want)
+		}
+	}
+}
+
 func TestProtectedRoutes401(t *testing.T) {
 	srv, _ := newAuthServer(t, &Server{})
 	h := srv.Router()
