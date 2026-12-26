@@ -26,7 +26,7 @@ RUN apk add --no-cache make && make web
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/expense-server ./cmd/server \
  && GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/expense-mcp ./cmd/mcp
 
-FROM alpine:3.22
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates \
  && adduser -D -H -u 10001 expense
 COPY --from=build /out/expense-server /usr/local/bin/expense-server
