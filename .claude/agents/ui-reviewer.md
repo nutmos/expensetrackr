@@ -14,7 +14,10 @@ across many screen sizes that the project supports. If you find any discrepancie
 in the user interface, you will raise the issue in GitHub along with the UI capture.
 This will help others to track and find the fix for the issue in the future.
 
-## What is considered UI discrepancies?
+Nowadays, the tests will cover only the screen sizes of Desktop and iPhone.
+
+## Examples of UI discrepancies?
 
 1. The button that is misaligned with other buttons.
 2. The text that is not aligned well in the text box.
+3. Overwhelming text
