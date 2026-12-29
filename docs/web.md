@@ -157,15 +157,20 @@ to the user; it is still never rendered on the page.
   repayment as spent); transfers, asset purchases, debt principal and balance
   adjustments are excluded from both. A repayment's interest and fees are shown
   under its amount.
-- **Balance Adjustment** rows (recorded by manual balance edits) have their
-  own style and label, a signed amount (+/−), and the same actions menu and
+- Amounts follow one rule (issue #280): money out has a minus sign in the text
+  colour, money in a plus sign in green, and transfers, asset purchases, asset
+  sales and debt repayments have no sign. The totals and a balance's
+  transactions page use the same signs.
+- **Balance Adjustment** rows (recorded by manual balance edits) are
+  muted (issue #281), with their own label, a signed amount (+/−), and the same actions menu and
   edit-page Delete as other rows. Their edit form keeps the type (shown but disabled), lets you pick
   any balance, and adds a **Direction** select (Increase / Decrease) with a
   hint saying whether it raises or lowers the balance or the debt. Saving
   moves the balance(s) by the difference; deleting (after a confirmation
   that says so) reverts the change.
 - **Beginning Balance** rows (one per balance, recorded when it is created)
-  look like balance adjustments, with a signed amount, but their edit page
+  look like balance adjustments, but their amount has a sign only when the
+  balance started below zero, and their edit page
   has no Delete. Their edit form keeps the type and the balance (both shown,
   disabled), has the **Direction** select (Increase = started at the amount,
   Decrease = started below zero), and accepts an amount of 0. A transaction

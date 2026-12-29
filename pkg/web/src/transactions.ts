@@ -1238,15 +1238,15 @@ function renderTotals(items: Transaction[]) {
     cur.className = "totals-cur";
     cur.textContent = App.currencyText(code);
     row.append(cur);
-    for (const [label, v, cls] of [["Spent", expense, "amt-expense"], ["Received", income, "amt-income"]] as const) {
+    for (const [label, v, sign] of [["Spent", expense, "−"], ["Received", income, "+"]] as const) {
       const item = document.createElement("span");
       item.className = "totals-item";
       const l = document.createElement("span");
       l.className = "muted";
       l.textContent = label + " ";
       const n = document.createElement("strong");
-      n.className = cls;
-      n.textContent = fmtAmount(formatMinor(v, scale));
+      if (sign === "+" && v) n.className = "amt-income";
+      n.textContent = (v ? sign : "") + fmtAmount(formatMinor(v, scale));
       item.append(l, n);
       row.append(item);
     }
@@ -1316,6 +1316,21 @@ function applyFilters() {
   loadTransactions();
 }
 
+// The sign of a transaction's amount in the list (issue #280): − for money
+// out, + for money in, none when money only moves between balances. A
+// beginning balance is a starting point, so it has a sign only when it is
+// below zero; an adjustment keeps its sign, the only thing that says which
+// way it went.
+function amountSign(e: Transaction): string {
+  switch (e.type || "expense") {
+    case "expense": return "−";
+    case "income": case "return_on_investment": return "+";
+    case "balance_adjustment": return e.adjustment_direction === "decrease" ? "−" : "+";
+    case "beginning_balance": return e.adjustment_direction === "decrease" ? "−" : "";
+    default: return "";
+  }
+}
+
 // One list row, with an Edit/Share menu (balance adjustments too).
 function transactionRow(e: Transaction, highlightUID?: string | null) {
   const tr = document.createElement("tr");
@@ -1329,10 +1344,9 @@ function transactionRow(e: Transaction, highlightUID?: string | null) {
   const isBegin = t === "beginning_balance";
   const typeTd = cell(TYPE_LABEL[t] || t, "type type-" + t);
   const acctTd = cell(accountText(e));
-  // An adjustment shows its direction as a sign: + the edited balance
-  // or debt went up, − it went down.
   const fxRow = e.to_amount && e.to_currency;
-  const amountTd = cell(isAdj ? (e.adjustment_direction === "decrease" ? "−" : "+") + fmtAmount(e.amount) : fxRow ? "" : fmtAmount(e.amount), "num amt-" + t);
+  const amountTd = cell(fxRow ? "" : amountSign(e) + fmtAmount(e.amount), "num amt-" + t);
+  if (isAdj) tr.classList.add("setup-row");
   if (fxRow) {
     // "1,000.00 THB" / "→ 39.70 SGD" (each kept on one line, may wrap
     // between them), then both rates from the API's conversion_rates.
@@ -1471,7 +1485,7 @@ function fillDaySpent(g: DayGroup) {
   const amounts: HTMLElement[] = [], codes: HTMLElement[] = [];
   for (const [code, { scale, v }] of sums) {
     const a = document.createElement("span");
-    a.textContent = fmtAmount(formatMinor(v, scale));
+    a.textContent = (v ? "−" : "") + fmtAmount(formatMinor(v, scale));
     const c = document.createElement("span");
     c.textContent = App.currencyText(code);
     amounts.push(a);

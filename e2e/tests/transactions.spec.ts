@@ -206,7 +206,7 @@ test.describe("transactions", () => {
     const heads = table.locator("tr.day-head");
     await expect(heads).toHaveCount(2);
     await expect(heads.nth(0)).toContainText(/\w{3} 3 Jan/);
-    await expect(heads.nth(0)).toContainText("Spent 12.25");
+    await expect(heads.nth(0)).toContainText("Spent −12.25");
     await expect(heads.nth(1)).toContainText(/\w{3} 2 Jan/);
     await expect(heads.nth(1)).not.toContainText("Spent"); // income only
     // Rows show only the time; the date is in the heading.
@@ -343,4 +343,38 @@ test.describe("transactions", () => {
       expect(overflow).toBeLessThanOrEqual(0);
     });
   }
+
+  // Issues #280 and #281: − for money out, + for money in, no sign when money
+  // only moves; beginning balances and adjustments are the quietest rows.
+  test("amounts show their direction and setup rows are quiet", async ({ page, api }) => {
+    const { wallet, savings, food, salary } = await setup(api);
+    await api.createBalance({ name: "Overdrawn", currency: "USD", balance: "-5.00" });
+    const spent_at = new Date().toISOString();
+    const common = { balance_uid: wallet.uid, currency: "USD", spent_at };
+    await api.createTransaction({ ...common, type: "expense", category_uid: food.uid, amount: "12.50", note: "Sandwich" });
+    await api.createTransaction({ ...common, type: "income", category_uid: salary.uid, amount: "40.00", note: "Payday" });
+    await api.createTransaction({ ...common, type: "transfer", to_balance_uid: savings.uid, amount: "7.00", note: "Put aside" });
+
+    await page.goto("/transactions");
+    const table = page.locator("#transaction-table");
+    const amount = (text: string) => rowWith(table, text).locator("td.num");
+    await expect(amount("Sandwich")).toHaveText("−12.50");
+    await expect(amount("Payday")).toHaveText("+40.00");
+    await expect(amount("Put aside")).toHaveText("7.00");
+    const begin = table.locator("tbody tr.setup-row");
+    await expect(begin).toHaveCount(3);
+    await expect(begin.filter({ hasText: "Wallet" }).locator("td.num")).toHaveText("100.00");
+    await expect(begin.filter({ hasText: "Overdrawn" }).locator("td.num")).toHaveText("−5.00");
+    const typeCell = begin.filter({ hasText: "Wallet" }).locator("td.type");
+    await expect(typeCell).toHaveCSS("font-weight", "400");
+    await expect(typeCell).toHaveCSS("color", "rgb(107, 114, 128)"); // --muted
+    await expect(page.locator("#totals")).toContainText("Spent −12.50");
+    await expect(page.locator("#totals")).toContainText("Received +40.00");
+
+    await page.goto(`/balances/${wallet.uid}`);
+    const statement = page.locator("#bd-table");
+    await expect(rowWith(statement, "Sandwich").locator("td.num").nth(1)).toHaveText("−12.50");
+    await expect(rowWith(statement, "Payday").locator("td.num").nth(0)).toHaveText("+40.00");
+    await expect(statement.locator("tbody tr.setup-row td.num").nth(0)).toHaveText("100.00");
+  });
 });

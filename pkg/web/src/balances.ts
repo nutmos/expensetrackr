@@ -468,6 +468,8 @@ function localRFC3339(ymd: string, h: number, m: number, sec: number) {
     `${sign}${pad2(Math.floor(Math.abs(off) / 60))}:${pad2(Math.abs(off) % 60)}`;
 }
 const negText = App.fmtBalance;
+// Money in or out with its sign (issue #280); none on zero, "" when there is no amount.
+const signedAmount = (v: string | null, sign: "+" | "−") => (v && /[1-9]/.test(v) ? sign : "") + App.fmtAmount(v);
 function rangeText(from: string, to: string) {
   // "06 Oct 2026": the date part of the app's DD MMM YYYY HH:mm format.
   const day = (v: string) => App.fmtDay(v);
@@ -560,8 +562,8 @@ function renderDetail(body: BalanceTransactionsReport, from: string, to: string,
   item("Period", rangeText(from, to));
   const amtCls = liability ? "debt-text" : "";
   item(`Opening ${what.toLowerCase()}`, negText(body.opening_amount), amtCls);
-  item(liability ? "In (payments)" : "Money in", App.fmtAmount(body.money_in), "pos-text");
-  item(liability ? "Out (charges)" : "Money out", App.fmtAmount(body.money_out), "neg-text");
+  item(liability ? "In (payments)" : "Money in", signedAmount(body.money_in, "+"), "pos-text");
+  item(liability ? "Out (charges)" : "Money out", signedAmount(body.money_out, "−"));
   item(`Closing ${what.toLowerCase()}`, negText(body.closing_amount), amtCls);
   bdBody.append(summary);
 
@@ -605,8 +607,12 @@ function renderDetail(body: BalanceTransactionsReport, from: string, to: string,
     if (e.currency !== b.currency) span(`${App.fmtAmount(e.amount)} ${e.currency}`, "muted foreign-amt");
     if (e.note) span(e.note, "muted note-line");
     tr.append(det);
-    tr.append(cell(e.money_in ? App.fmtAmount(e.money_in) : "", "num pos-text"));
-    tr.append(cell(e.money_out ? App.fmtAmount(e.money_out) : "", "num neg-text"));
+    // Setup rows are records, not money moving: quiet, and the column alone
+    // says which way they went (issues #280, #281).
+    const setup = e.type === "balance_adjustment" || e.type === "beginning_balance";
+    if (setup) tr.classList.add("setup-row");
+    tr.append(cell(setup ? App.fmtAmount(e.money_in) : signedAmount(e.money_in, "+"), setup ? "num" : "num pos-text"));
+    tr.append(cell(setup ? App.fmtAmount(e.money_out) : signedAmount(e.money_out, "−"), "num"));
     tr.append(cell(negText(e.amount_after), liability ? "num debt-text" : "num"));
     const actions = document.createElement("td");
     actions.className = "actions-cell";
