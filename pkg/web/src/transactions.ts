@@ -1320,9 +1320,10 @@ function applyFilters() {
 // out, + for money in, none when money only moves between balances. A
 // beginning balance is a starting point, so it has a sign only when it is
 // below zero; an adjustment keeps its sign, the only thing that says which
-// way it went.
-function amountSign(e: Transaction): string {
-  switch (e.type || "expense") {
+// way it went. Zero has no sign.
+function amountSign(t: TransactionType, e: Transaction): string {
+  if (App.isZero(e.amount)) return "";
+  switch (t) {
     case "expense": return "−";
     case "income": case "return_on_investment": return "+";
     case "balance_adjustment": return e.adjustment_direction === "decrease" ? "−" : "+";
@@ -1345,7 +1346,7 @@ function transactionRow(e: Transaction, highlightUID?: string | null) {
   const typeTd = cell(TYPE_LABEL[t] || t, "type type-" + t);
   const acctTd = cell(accountText(e));
   const fxRow = e.to_amount && e.to_currency;
-  const amountTd = cell(fxRow ? "" : amountSign(e) + fmtAmount(e.amount), "num amt-" + t);
+  const amountTd = cell(fxRow ? "" : amountSign(t, e) + fmtAmount(e.amount), "num amt-" + t);
   if (isAdj) tr.classList.add("setup-row");
   if (fxRow) {
     // "1,000.00 THB" / "→ 39.70 SGD" (each kept on one line, may wrap

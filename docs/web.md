@@ -159,8 +159,11 @@ to the user; it is still never rendered on the page.
   under its amount.
 - Amounts follow one rule (issue #280): money out has a minus sign in the text
   colour, money in a plus sign in green, and transfers, asset purchases, asset
-  sales and debt repayments have no sign. The totals and a balance's
-  transactions page use the same signs.
+  sales and debt repayments have no sign. Zero has no sign either. The
+  totals use the same signs. A balance's transactions page shows the effect on
+  that balance instead: everything under In has a plus and everything under Out
+  a minus, transfers and debt repayments included; only beginning balances and
+  balance adjustments have no sign there.
 - **Balance Adjustment** rows (recorded by manual balance edits) are
   muted (issue #281), with their own label, a signed amount (+/−), and the same actions menu and
   edit-page Delete as other rows. Their edit form keeps the type (shown but disabled), lets you pick

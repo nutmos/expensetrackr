@@ -1,4 +1,4 @@
-import { test, expect, choose, rowWith, type Api } from "./fixtures";
+import { test, expect, choose, rowWith, type Api, type Transaction } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 async function setup(api: Api) {
@@ -354,6 +354,23 @@ test.describe("transactions", () => {
     await api.createTransaction({ ...common, type: "expense", category_uid: food.uid, amount: "12.50", note: "Sandwich" });
     await api.createTransaction({ ...common, type: "income", category_uid: salary.uid, amount: "40.00", note: "Payday" });
     await api.createTransaction({ ...common, type: "transfer", to_balance_uid: savings.uid, amount: "7.00", note: "Put aside" });
+    const fund = await api.createBalance({ name: "Fund", type: "other_asset", currency: "USD", balance: "50.00" });
+    await api.createTransaction({ ...common, type: "return_on_investment", to_balance_uid: fund.uid, category_uid: salary.uid, amount: "3.00", note: "Dividend" });
+    // Editing a balance records an adjustment: Jar up by 5, Tin down by 6.
+    for (const [name, balance] of [["Jar", "15.00"], ["Tin", "4.00"]]) {
+      const b = await api.createBalance({ name, currency: "USD", balance: "10.00" });
+      const url = `/api/balances/${b.uid}`;
+      const { version } = await (await page.request.get(url)).json();
+      const res = await page.request.put(url, { data: { name, type: "payment_account", currency: "USD", balance, version } });
+      expect(res.status(), await res.text()).toBe(200);
+    }
+    // Savings started at zero; "decrease" must not make that −0.00.
+    const begun = (await api.listTransactions("?type=beginning_balance")).transactions as (Transaction & { balance_uid: string; spent_at: string; version: number })[];
+    const zero = begun.find((t) => t.balance_uid === savings.uid)!;
+    const put = await page.request.put(`/api/transactions/${zero.uid}`, {
+      data: { amount: "0", currency: "USD", balance_uid: savings.uid, spent_at: zero.spent_at, adjustment_direction: "decrease", version: zero.version },
+    });
+    expect(put.status(), await put.text()).toBe(200);
 
     await page.goto("/transactions");
     const table = page.locator("#transaction-table");
@@ -361,20 +378,35 @@ test.describe("transactions", () => {
     await expect(amount("Sandwich")).toHaveText("−12.50");
     await expect(amount("Payday")).toHaveText("+40.00");
     await expect(amount("Put aside")).toHaveText("7.00");
-    const begin = table.locator("tbody tr.setup-row");
-    await expect(begin).toHaveCount(3);
+    await expect(amount("Dividend")).toHaveText("+3.00");
+    const setupRows = table.locator("tbody tr.setup-row");
+    const adjustments = setupRows.filter({ hasText: "Balance Adjustment" });
+    await expect(adjustments).toHaveCount(2);
+    await expect(adjustments.filter({ hasText: "Jar" }).locator("td.num")).toHaveText("+5.00");
+    await expect(adjustments.filter({ hasText: "Tin" }).locator("td.num")).toHaveText("−6.00");
+    const begin = setupRows.filter({ hasText: "Beginning Balance" });
+    await expect(begin).toHaveCount(6);
+    await expect(begin.filter({ hasText: "Savings" }).locator("td.num")).toHaveText("0.00");
     await expect(begin.filter({ hasText: "Wallet" }).locator("td.num")).toHaveText("100.00");
     await expect(begin.filter({ hasText: "Overdrawn" }).locator("td.num")).toHaveText("−5.00");
     const typeCell = begin.filter({ hasText: "Wallet" }).locator("td.type");
     await expect(typeCell).toHaveCSS("font-weight", "400");
     await expect(typeCell).toHaveCSS("color", "rgb(107, 114, 128)"); // --muted
     await expect(page.locator("#totals")).toContainText("Spent −12.50");
-    await expect(page.locator("#totals")).toContainText("Received +40.00");
+    await expect(page.locator("#totals")).toContainText("Received +43.00");
+    // Phone cards have bold amounts, but not on setup rows.
+    const desktop = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(amount("Sandwich")).toHaveCSS("font-weight", "600");
+    await expect(begin.filter({ hasText: "Wallet" }).locator("td.num")).toHaveCSS("font-weight", "400");
+    await page.setViewportSize(desktop);
 
     await page.goto(`/balances/${wallet.uid}`);
     const statement = page.locator("#bd-table");
     await expect(rowWith(statement, "Sandwich").locator("td.num").nth(1)).toHaveText("−12.50");
     await expect(rowWith(statement, "Payday").locator("td.num").nth(0)).toHaveText("+40.00");
+    // The effect on this balance: a transfer out has a minus here.
+    await expect(rowWith(statement, "Put aside").locator("td.num").nth(1)).toHaveText("−7.00");
     await expect(statement.locator("tbody tr.setup-row td.num").nth(0)).toHaveText("100.00");
   });
 });

@@ -203,7 +203,8 @@ h3 { margin: 18px 0 6px; font-size: 1rem; }
 .type-income, .type-return_on_investment { color: var(--ok); }
 .type-transfer, .type-asset_purchase, .type-asset_sale, .type-repay_debt { color: var(--muted); font-style: italic; }
 /* Setup records (beginning balances, balance adjustments) are the quietest
-   rows: muted, normal weight (issue #281). */
+   rows: muted, normal weight (issue #281). On purpose this also overrides
+   .debt-text, so a liability's debt after such a row is muted too. */
 tr.setup-row > td { color: var(--muted); }
 #b-form-status.ok, #c-form-status.ok, #s-form-status.ok, #t-form-status.ok { color: var(--ok); }
 .conflict { border: 1px solid var(--warn-line); background: var(--warn-tint); color: var(--warn-fg); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }

@@ -607,6 +607,9 @@ function fmtAmount(v: Amount) {
   try { return m[1] + new Intl.NumberFormat(undefined, opts).format(m[2] as `${number}`); } catch (_) { return s; }
 }
 
+// Whether an exact decimal string is zero ("0", "0.00", "-0.00"); empty counts as zero.
+const isZero = (v: Amount) => !/[1-9]/.test(String(v ?? ""));
+
 // A balance amount for display (issue #188): "-1234.50" -> "(1,234.50)",
 // accounting style; a non-negative amount is fmtAmount. Colour is up to the
 // caller (assets plain, liability debts in .debt-text).
@@ -764,7 +767,7 @@ function rememberDateFilter(from: string, to: string) {
 
 export const App = {
   dateFilter, rememberDateFilter, currentMonthRange,
-  setDateRange, labelCells, loadCurrencies, loadPreferences, currencyText, setCurrency, fillCurrencySelect, fmtAmount, fmtBalance, fmtDateTime, fmtDate, fmtDay, fmtTime, uses12Hour,
+  setDateRange, labelCells, loadCurrencies, loadPreferences, currencyText, setCurrency, fillCurrencySelect, fmtAmount, isZero, fmtBalance, fmtDateTime, fmtDate, fmtDay, fmtTime, uses12Hour,
   cell, button, link, share, shareText, shareButton, rowMenu, clearErrors, showFieldErrors, setStatus,
   setFlash, takeFlash, route, navigate, returnToList, replaceQuery, ifMatch, showConflict, hideConflict,
   isUUID: (s: string) => UUID_RE.test(s),

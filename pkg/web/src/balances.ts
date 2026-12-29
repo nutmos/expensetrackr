@@ -469,7 +469,7 @@ function localRFC3339(ymd: string, h: number, m: number, sec: number) {
 }
 const negText = App.fmtBalance;
 // Money in or out with its sign (issue #280); none on zero, "" when there is no amount.
-const signedAmount = (v: string | null, sign: "+" | "−") => (v && /[1-9]/.test(v) ? sign : "") + App.fmtAmount(v);
+const signedAmount = (v: string | null, sign: "+" | "−") => (App.isZero(v) ? "" : sign) + App.fmtAmount(v);
 function rangeText(from: string, to: string) {
   // "06 Oct 2026": the date part of the app's DD MMM YYYY HH:mm format.
   const day = (v: string) => App.fmtDay(v);
@@ -607,6 +607,8 @@ function renderDetail(body: BalanceTransactionsReport, from: string, to: string,
     if (e.currency !== b.currency) span(`${App.fmtAmount(e.amount)} ${e.currency}`, "muted foreign-amt");
     if (e.note) span(e.note, "muted note-line");
     tr.append(det);
+    // Here the sign is the effect on this balance, so a transfer or debt
+    // repayment has one too, unlike in the transactions list.
     // Setup rows are records, not money moving: quiet, and the column alone
     // says which way they went (issues #280, #281).
     const setup = e.type === "balance_adjustment" || e.type === "beginning_balance";
