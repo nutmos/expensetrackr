@@ -71,6 +71,14 @@ test.describe("phone layout @mobile", () => {
     await expect(settings).toHaveAttribute("aria-current", "true");
     const color = (name: string) => nav.getByRole("link", { name, exact: true }).evaluate((a) => getComputedStyle(a).color);
     expect(await color("Settings")).not.toBe(await color("Balances"));
+    // Turned to a wide screen and back, only one tab is ever the current one.
+    const phone = page.viewportSize()!;
+    const current = page.locator("#app-nav [aria-current]");
+    await page.setViewportSize({ width: 900, height: 420 });
+    await expect(current).toHaveText(["Categories"]);
+    await page.setViewportSize(phone);
+    await expect(settings).toHaveAttribute("aria-current", "true");
+
     await page.getByRole("link", { name: "← Settings" }).click();
     await expect(page).toHaveURL(/\/settings$/);
     await expect(settings).toHaveAttribute("aria-current", "page");
@@ -84,7 +92,7 @@ test.describe("phone layout @mobile", () => {
     const base = { balance_uid: wallet.uid, amount: "4.00", currency: "USD", spent_at: new Date().toISOString() };
     await api.createTransaction({ ...base, type: "expense", category_uid: snacks.uid, note: "Plain" });
     await api.createTransaction({ ...base, type: "expense", category_uid: snacks.uid, note: "Abroad", foreign_amount: "130.00", foreign_currency: "THB" });
-    await api.createTransaction({ ...base, type: "income", category_uid: pay.uid, note: "Wages" });
+    await api.createTransaction({ ...base, type: "income", category_uid: pay.uid, note: "Wages", foreign_amount: "130.00", foreign_currency: "THB" });
     await page.goto("/transactions");
     const row = (note: string) => rowWith(page.locator("#transaction-table"), note);
 
@@ -101,6 +109,13 @@ test.describe("phone layout @mobile", () => {
       expect(boxes[1]!.y - (boxes[0]!.y + boxes[0]!.height), note).toBeLessThan(8);
       expect(boxes[2]!.y - (boxes[1]!.y + boxes[1]!.height), note).toBeLessThan(8);
       expect(boxes[2]!.y - boxes[0]!.y, note).toBeLessThan(60);
+    }
+    // The income row has the type on a line of its own between them.
+    const wages = await Promise.all(["acct", "type", "cat", "note"].map((c) => row("Wages").locator(`td.${c}`).boundingBox()));
+    for (let i = 1; i < wages.length; i++) {
+      const gap = wages[i]!.y - (wages[i - 1]!.y + wages[i - 1]!.height);
+      expect(gap).toBeGreaterThanOrEqual(-1);
+      expect(gap).toBeLessThan(8);
     }
   });
 

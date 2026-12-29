@@ -429,6 +429,22 @@ function match(pathname: string) {
   return null;
 }
 
+// The narrow-screen layout; the same width as in style.css.
+const phoneLayout = matchMedia("(max-width: 640px)");
+
+// Marks the open section's tab. On phones the bar has no Categories tab: they
+// are under Settings, which is lit there (style.css), so say so to screen
+// readers too.
+function markTab(section: string) {
+  for (const s of ["transactions", "balances", "categories", "reports", "settings"]) {
+    const tab = $(`#tab-${s}`);
+    tab.classList.toggle("active", s === section);
+    if (s === section) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current");
+  }
+  if (section === "categories" && phoneLayout.matches) $("#tab-settings").setAttribute("aria-current", "true");
+}
+phoneLayout.addEventListener("change", () => markTab(current ? current.route.section : ""));
+
 function render() {
   if (!signedIn) return;
   let path = location.pathname;
@@ -447,14 +463,7 @@ function render() {
   const m = match(path);
   document.querySelectorAll<HTMLElement>(".view").forEach((v) => (v.hidden = true));
   const section = m ? m.r.section : "";
-  for (const s of ["transactions", "balances", "categories", "reports", "settings"]) {
-    const tab = $(`#tab-${s}`);
-    tab.classList.toggle("active", s === section);
-    if (s === section) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current");
-  }
-  // On phones the bar has no Categories tab: they are under Settings, which
-  // is lit there (style.css), so say so to screen readers too.
-  if (section === "categories" && matchMedia("(max-width: 640px)").matches) $("#tab-settings").setAttribute("aria-current", "true");
+  markTab(section);
   if (!m) {
     $("#view-notfound").hidden = false;
     document.title = "Not found · Expense Log";
