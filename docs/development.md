@@ -148,7 +148,7 @@ How a run works:
 | `transactions.spec.ts` | Expense, income and transfer through the form and their effect on balances, edit, delete, validation, search and type filters in the URL, back/forward |
 | `reports.spec.ts` | Income & expenses, assets & liabilities, balance transactions |
 | `settings.spec.ts` | Base currency, currencies you use (limits the currency pickers), password change, API token create/use/revoke |
-| `mobile.spec.ts` | `@mobile`: phone layout (no sideways scrolling) and adding an expense; also run on a Pixel 7 (project `mobile`) |
+| `mobile.spec.ts` | `@mobile`: phone layout (no sideways scrolling, the bottom bar and Add button) and adding an expense; also run on a Pixel 7 (project `mobile`) |
 
 On a failure Playwright keeps a trace, a screenshot and the page's state
 under `e2e/test-results/` (open a trace with

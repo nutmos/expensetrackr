@@ -78,8 +78,10 @@ show the two letters instead. Details: [docs/currencies.md](currencies.md).
 
 **Phones and narrow screens** (issue #171). Below 640px wide the page
 reflows instead of scrolling sideways: the header shows only the display name
-(shortened) and **Log out**; the section tabs become a 3-column grid of
-buttons so every section, API docs included, stays visible; and the lists
+(shortened) and **Log out**; the section tabs become a fixed bar at the bottom
+with Transactions, Balances, Reports and Settings, while **Categories** and
+**API docs** are links at the top of the Settings page (issue #278); the
+transactions list's **+ Add transaction** floats above that bar; and the lists
 become one card per row: transactions, balances, categories, the balance
 totals, the balance transactions report and API tokens. Tables that use the
 generic `.stack-table` layout show each cell as a "Label value" line, the

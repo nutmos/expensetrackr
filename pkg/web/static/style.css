@@ -21,7 +21,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); background: var(--bg); }
-main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; }
+main { max-width: 1080px; margin: 0 auto; padding: 24px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); }
 h1 { margin: 0 0 16px; font-size: 1.6rem; }
 h2 { margin: 0 0 12px; font-size: 1.15rem; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 20px; }
@@ -191,6 +191,7 @@ tr.menu-open, tr.menu-open > td { background: var(--accent-tint); }
 .tab:hover { color: var(--fg); }
 .tab.active { color: var(--accent); background: var(--surface); border-color: var(--border); }
 .tab-docs { margin-left: auto; }
+.tab-icon, .more-links, .phone-only { display: none; }
 select { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 h3 { margin: 18px 0 6px; font-size: 1rem; }
 .small { font-size: 0.85rem; margin: 0 0 6px; }
@@ -292,27 +293,34 @@ td.num.fx .fx-amounts > span, td.num.fx .fx-rates > span { white-space: nowrap; 
 td.num.fx .fx-rates { display: flex; flex-direction: column; align-items: flex-end; margin-top: 2px; font-size: 0.75rem; line-height: 1.3; color: var(--muted); }
 .fx-conv { display: flex; flex-wrap: wrap; gap: 4px 6px; font-weight: 400; }
 .fx-conv-line { font-size: 0.85rem; padding: 2px 8px; border-radius: 999px; background: var(--accent-tint); color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* Narrow screens: each transaction becomes a compact two-column card
-   (details left, amount and rates right) instead of a wide scrolling table. */
+/* Narrow screens: each transaction becomes a compact card instead of a wide
+   scrolling table: account, category, then time and note on the left, amount
+   and rates on the right, the row menu at the edge (issue #278). */
 @media (max-width: 640px) {
   #transaction-table thead { display: none; }
   #transaction-table, #transaction-table tbody { display: block; }
   #transaction-table tr {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;
-    grid-template-areas: "time amount" "type amount" "acct cur" "cat cat" "note note" "actions actions";
+    position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 8px;
+    grid-template-areas: "acct acct amount actions" "type type cur actions" "cat cat cat actions" "time note note note";
     padding: 10px 0; border-bottom: 1px solid var(--border);
   }
+  #transaction-table tr:has(> td.type-expense) { grid-template-areas: "acct acct amount actions" "cat cat cur actions" "time note note note"; }
+  /* Cross-currency: the rates run down beside the names. */
+  #transaction-table tr.fx-row { grid-template-areas: "acct acct amount actions" "type type amount actions" "cat cat amount actions" "time note note note"; }
   #transaction-table td { border: 0; padding: 1px 0; }
   #transaction-table td:empty { display: none; }
   #transaction-table td.time { grid-area: time; font-size: 0.85rem; color: var(--muted); }
-  #transaction-table td.type { grid-area: type; }
+  #transaction-table td.type { grid-area: type; font-size: 0.85rem; }
+  /* Most rows are expenses: only the other types take a line to say so.
+     Screen readers still get it. */
+  #transaction-table td.type-expense { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #transaction-table td.num { grid-area: amount; font-weight: 600; }
   #transaction-table td.cur { grid-area: cur; text-align: right; color: var(--muted); font-size: 0.85rem; }
   #transaction-table tr.fx-row td.cur { display: none; } /* currencies are in the amount */
   #transaction-table td.acct { grid-area: acct; }
   #transaction-table td.cat { grid-area: cat; font-size: 0.85rem; }
   #transaction-table td.note { grid-area: note; max-width: none; overflow-wrap: break-word; font-size: 0.85rem; }
-  #transaction-table td.actions-cell { grid-area: actions; margin-top: 6px; }
+  #transaction-table td.actions-cell { grid-area: actions; }
   #transaction-table td[colspan] { grid-column: 1 / -1; }
   td.num.fx { min-width: 0; }
   td.num.fx .fx-amounts { flex-direction: column; align-items: flex-end; }
@@ -376,10 +384,6 @@ td.acct, td.cat { min-width: 7em; }
   .app-header { margin-bottom: 10px; }
   .user-bar { font-size: 0.9rem; }
   .user-bar button { padding: 5px 10px; }
-  /* Tabs scroll sideways instead of wrapping. */
-  .tabs { overflow-x: auto; scrollbar-width: none; margin-left: -12px; margin-right: -12px; padding: 0 12px; }
-  .tabs::-webkit-scrollbar { display: none; }
-  .tab { padding: 8px 12px; white-space: nowrap; }
   .card { padding: 14px; border-radius: 8px; }
   .list-header h2 { flex: 1; }
   .list-header .filters { order: 1; width: 100%; }
@@ -394,9 +398,6 @@ td.acct, td.cat { min-width: 7em; }
   .filters .filter-search { flex-basis: 100%; }
   .tx-filters button.link-btn { margin-left: auto; }
   .filters input, .filters select, .filters .filter-search input { width: 100%; }
-  /* Transaction cards: the actions button sits at the right, beside category and note. */
-  #transaction-table tr { grid-template-areas: "time amount" "type amount" "acct cur" "cat actions" "note actions"; }
-  #transaction-table td.actions-cell { margin-top: 0; align-self: end; text-align: right; }
   #transaction-table td.acct, #transaction-table td.cat { min-width: 0; }
   #transaction-table td.note { min-width: 0; }
   #transaction-table tr.day-head { display: flex; align-items: flex-start; gap: 6px; padding: 18px 0 4px; border-bottom: 1px solid var(--fg); }
@@ -590,12 +591,27 @@ button, a.button { white-space: nowrap; }
   .user-bar { min-width: 0; }
   .user-bar .signed-in-label { display: none; }
   #user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45vw; }
-  /* Section tabs: a 3-column grid of buttons, all visible, instead of a
-     sideways-scrolling strip that hides Reports, Settings and API docs. */
-  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; overflow: visible; margin: 0 0 14px; padding: 0; border-bottom: none; }
-  .tab { margin: 0; padding: 8px 4px; text-align: center; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 0.9rem; }
-  .tab.active { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
-  .tab-docs { margin-left: 0; }
+  /* Sections: one bar at the bottom of the screen, in thumb reach (issue
+     #278). Categories and API docs are links on the Settings page instead,
+     so Settings is the lit tab on the Categories pages too. */
+  :root { --nav-h: calc(56px + env(safe-area-inset-bottom)); }
+  html { scroll-padding-bottom: calc(var(--nav-h) + 12px); }
+  body:has(#app-nav:not([hidden])) main { padding-bottom: calc(var(--nav-h) + 24px); }
+  .tabs { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; height: var(--nav-h); margin: 0; padding: 0 4px env(safe-area-inset-bottom); gap: 0; background: var(--surface); border-top: 1px solid var(--border); border-bottom: 0; }
+  .tab { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; margin: 0; padding: 0; border: 0; border-radius: 8px; font-size: 0.75rem; white-space: nowrap; }
+  .tab.active, .tabs:has(#tab-categories.active) #tab-settings { color: var(--accent); background: none; }
+  .tab:focus-visible { outline-offset: -3px; }
+  .tab-icon { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #tab-categories, .tab-docs { display: none; }
+  .more-links { display: block; padding-top: 4px; padding-bottom: 4px; }
+  .more-links a { display: flex; align-items: center; justify-content: space-between; min-height: 44px; text-decoration: none; font-weight: 600; }
+  .more-links a + a { border-top: 1px solid var(--border); }
+  .more-links a::after { content: "›" / ""; color: var(--muted); font-size: 1.3rem; }
+  .phone-only { display: block; }
+  /* The list's Add button floats above the bar, wherever the list is
+     scrolled to; the page keeps room for it below the last row. */
+  #tx-add-btn { position: fixed; z-index: 15; right: 16px; bottom: calc(var(--nav-h) + 14px); padding: 12px 18px; border-radius: 999px; box-shadow: 0 4px 14px var(--shadow); }
+  body:has(#view-transactions:not([hidden])):has(#app-nav:not([hidden])) main { padding-bottom: calc(var(--nav-h) + 80px); }
   /* Tables that become one card per row: "Label  value" lines, the first
      cell as the card's heading. Labels come from App.labelCells (router.ts). */
   .stack-table, .stack-table tbody, .stack-table tfoot, .stack-table tr { display: block; }

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Expense Log</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -56,12 +56,14 @@
     </section>
     </div>
 
+    <!-- On phones this is a bar at the bottom of the screen, without Categories
+         and API docs: Settings links to those (issue #278). -->
     <nav class="tabs" id="app-nav" aria-label="Sections" hidden>
-      <a href="/transactions" id="tab-transactions" class="tab">Transactions</a>
-      <a href="/balances" id="tab-balances" class="tab">Balances</a>
+      <a href="/transactions" id="tab-transactions" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>Transactions</a>
+      <a href="/balances" id="tab-balances" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v12H3z"/><path d="M3 11h18"/><path d="M15 15h3"/></svg>Balances</a>
       <a href="/categories" id="tab-categories" class="tab">Categories</a>
-      <a href="/reports" id="tab-reports" class="tab">Reports</a>
-      <a href="/settings" id="tab-settings" class="tab">Settings</a>
+      <a href="/reports" id="tab-reports" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-8"/><path d="M12 20V4"/><path d="M19 20v-5"/></svg>Reports</a>
+      <a href="/settings" id="tab-settings" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9"/><path d="M17 8h3"/><path d="M4 16h3"/><path d="M11 16h9"/><path d="M13 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/><path d="M7 16a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/></svg>Settings</a>
       <a href="/swagger/" target="_blank" rel="noopener" class="tab tab-docs">API docs</a>
     </nav>
 
@@ -423,6 +425,7 @@
     <!-- /categories: browse only -->
     <div id="view-categories" class="view" hidden>
     <section class="card">
+      <p class="back phone-only"><a href="/settings" class="back-link">← Settings</a></p>
       <div class="list-header">
         <h2>Categories</h2>
         <a href="/categories/new" id="c-add-btn" class="button add-btn" title="Add a category">+ Add category</a>
@@ -478,6 +481,11 @@
 
     <!-- /settings: the signed-in user's preferences -->
     <div id="view-settings" class="view" hidden>
+    <!-- Phones only: the sections the bottom bar has no room for (issue #278). -->
+    <nav class="card more-links" aria-label="More">
+      <a href="/categories">Categories</a>
+      <a href="/swagger/" target="_blank" rel="noopener">API docs</a>
+    </nav>
     <section class="card form-card">
       <h2>Settings</h2>
       <p class="muted">Your personal preferences. Other users have their own.</p>

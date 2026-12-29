@@ -3,7 +3,7 @@
 import { test, expect, choose, rowWith } from "./fixtures";
 
 test.describe("phone layout @mobile", () => {
-  test("every section is reachable and nothing scrolls sideways", async ({ page, api }) => {
+  test("every section is reachable and nothing scrolls sideways", async ({ page, api, isMobile }) => {
     await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
 
     for (const [tab, heading] of [
@@ -14,11 +14,53 @@ test.describe("phone layout @mobile", () => {
       ["Settings", "Settings"],
     ]) {
       await page.goto("/");
-      await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: tab, exact: true }).click();
+      const sections = page.getByRole("navigation", { name: "Sections" });
+      if (isMobile && tab === "Categories") { // on the Settings page there (issue #278)
+        await sections.getByRole("link", { name: "Settings", exact: true }).click();
+        await page.getByRole("navigation", { name: "More" }).getByRole("link", { name: tab, exact: true }).click();
+      } else {
+        await sections.getByRole("link", { name: tab, exact: true }).click();
+      }
       await expect(page.getByRole("heading", { name: heading, exact: true }).first()).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `${tab} page is wider than the screen`).toBeLessThanOrEqual(0);
     }
+  });
+
+  test("the sections and Add stay in thumb reach, clear of the list (issue #278)", async ({ page, api, isMobile }) => {
+    test.skip(!isMobile, "narrow screens only");
+    const wallet = await api.createBalance({ name: "Pocket money", currency: "USD", balance: "90.00" });
+    const snacks = await api.createCategory({ name: "Snacks" });
+    for (let i = 0; i < 15; i++) {
+      await api.createTransaction({
+        type: "expense", balance_uid: wallet.uid, category_uid: snacks.uid, amount: "1.00", currency: "USD",
+        spent_at: new Date().toISOString(), note: `Snack ${i}`,
+      });
+    }
+    await page.goto("/transactions");
+    const rows = page.locator("#transaction-table tbody tr:not(.day-head)");
+    await expect(rows).toHaveCount(16); // and the beginning balance
+    const nav = page.getByRole("navigation", { name: "Sections" });
+    const add = page.getByRole("link", { name: "+ Add transaction" });
+
+    // One row of four, at the bottom edge, wherever the page is scrolled to.
+    const tabs = nav.getByRole("link");
+    await expect(tabs).toHaveText(["Transactions", "Balances", "Reports", "Settings"]);
+    const tops = await tabs.evaluateAll((list) => new Set(list.map((a) => a.getBoundingClientRect().top)).size);
+    expect(tops).toBe(1);
+    for (const y of [0, 1e6]) {
+      await page.evaluate((top) => window.scrollTo(0, top), y);
+      await expect(add).toBeInViewport({ ratio: 1 });
+      const box = (await nav.boundingBox())!;
+      expect(Math.round(box.y + box.height)).toBe(await page.evaluate(() => window.innerHeight));
+    }
+
+    // Scrolled to the end, neither covers the last thing on the page.
+    const totals = (await page.locator("#totals").boundingBox())!;
+    expect(totals.y + totals.height).toBeLessThanOrEqual((await add.boundingBox())!.y);
+
+    await add.click();
+    await expect(page).toHaveURL(/\/transactions\/new$/);
   });
 
   test("the report tabs are one row with the open one in view (issue #328)", async ({ page, api }) => {
