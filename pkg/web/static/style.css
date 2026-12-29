@@ -305,7 +305,11 @@ td.num.fx .fx-rates { display: flex; flex-direction: column; align-items: flex-e
     padding: 10px 0; border-bottom: 1px solid var(--border);
   }
   #transaction-table tr:has(> td.type-expense) { grid-template-areas: "acct acct amount actions" "cat cat cur actions" "time note note note"; }
-  /* Cross-currency: the rates run down beside the names. */
+  /* More lines under the amount (a foreign amount, interest, a gain) run down
+     beside the names too, with the currency after them. */
+  #transaction-table tr:has(.foreign-amt) { grid-template-areas: "acct acct amount actions" "type type amount actions" "cat cat amount actions" "time note cur actions"; }
+  #transaction-table tr:has(> td.type-expense):has(.foreign-amt) { grid-template-areas: "acct acct amount actions" "cat cat amount actions" "time note cur actions"; }
+  /* Cross-currency (transfers only): the rates run down beside the names. */
   #transaction-table tr.fx-row { grid-template-areas: "acct acct amount actions" "type type amount actions" "cat cat amount actions" "time note note note"; }
   #transaction-table td { border: 0; padding: 1px 0; }
   #transaction-table td:empty { display: none; }
@@ -313,7 +317,7 @@ td.num.fx .fx-rates { display: flex; flex-direction: column; align-items: flex-e
   #transaction-table td.type { grid-area: type; font-size: 0.85rem; }
   /* Most rows are expenses: only the other types take a line to say so.
      Screen readers still get it. */
-  #transaction-table td.type-expense { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #transaction-table td.type-expense { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   #transaction-table td.num { grid-area: amount; font-weight: 600; }
   #transaction-table td.cur { grid-area: cur; text-align: right; color: var(--muted); font-size: 0.85rem; }
   #transaction-table tr.fx-row td.cur { display: none; } /* currencies are in the amount */
@@ -606,7 +610,7 @@ button, a.button { white-space: nowrap; }
   .more-links { display: block; padding-top: 4px; padding-bottom: 4px; }
   .more-links a { display: flex; align-items: center; justify-content: space-between; min-height: 44px; text-decoration: none; font-weight: 600; }
   .more-links a + a { border-top: 1px solid var(--border); }
-  .more-links a::after { content: "›" / ""; color: var(--muted); font-size: 1.3rem; }
+  .more-links a::after { content: "›"; content: "›" / ""; color: var(--muted); font-size: 1.3rem; }
   .phone-only { display: block; }
   /* The list's Add button floats above the bar, wherever the list is
      scrolled to; the page keeps room for it below the last row. */

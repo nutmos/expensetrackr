@@ -63,6 +63,47 @@ test.describe("phone layout @mobile", () => {
     await expect(page).toHaveURL(/\/transactions\/new$/);
   });
 
+  test("Categories sit under Settings (issue #278)", async ({ page, account: _account, isMobile }) => {
+    test.skip(!isMobile, "narrow screens only");
+    await page.goto("/categories");
+    const nav = page.getByRole("navigation", { name: "Sections" });
+    const settings = nav.getByRole("link", { name: "Settings", exact: true });
+    await expect(settings).toHaveAttribute("aria-current", "true");
+    const color = (name: string) => nav.getByRole("link", { name, exact: true }).evaluate((a) => getComputedStyle(a).color);
+    expect(await color("Settings")).not.toBe(await color("Balances"));
+    await page.getByRole("link", { name: "← Settings" }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await expect(settings).toHaveAttribute("aria-current", "page");
+  });
+
+  test("an expense takes three lines, other types name themselves (issue #278)", async ({ page, api, isMobile }) => {
+    test.skip(!isMobile, "narrow screens only");
+    const wallet = await api.createBalance({ name: "Pocket money", currency: "USD", balance: "90.00" });
+    const snacks = await api.createCategory({ name: "Snacks" });
+    const pay = await api.createCategory({ name: "Pay", type: "income" });
+    const base = { balance_uid: wallet.uid, amount: "4.00", currency: "USD", spent_at: new Date().toISOString() };
+    await api.createTransaction({ ...base, type: "expense", category_uid: snacks.uid, note: "Plain" });
+    await api.createTransaction({ ...base, type: "expense", category_uid: snacks.uid, note: "Abroad", foreign_amount: "130.00", foreign_currency: "THB" });
+    await api.createTransaction({ ...base, type: "income", category_uid: pay.uid, note: "Wages" });
+    await page.goto("/transactions");
+    const row = (note: string) => rowWith(page.locator("#transaction-table"), note);
+
+    // "Expense" is there for screen readers only; "Income" is written out.
+    const expense = (await row("Plain").getByRole("cell", { name: "Expense", exact: true }).boundingBox())!;
+    expect(expense.width).toBeLessThanOrEqual(1);
+    expect(expense.height).toBeLessThanOrEqual(1);
+    expect((await row("Wages").getByRole("cell", { name: "Income", exact: true }).boundingBox())!.width).toBeGreaterThan(30);
+
+    // Account, category, note: each right under the last, also when a foreign
+    // amount makes the right-hand side taller.
+    for (const note of ["Plain", "Abroad"]) {
+      const boxes = await Promise.all(["acct", "cat", "note"].map((c) => row(note).locator(`td.${c}`).boundingBox()));
+      expect(boxes[1]!.y - (boxes[0]!.y + boxes[0]!.height), note).toBeLessThan(8);
+      expect(boxes[2]!.y - (boxes[1]!.y + boxes[1]!.height), note).toBeLessThan(8);
+      expect(boxes[2]!.y - boxes[0]!.y, note).toBeLessThan(60);
+    }
+  });
+
   test("the report tabs are one row with the open one in view (issue #328)", async ({ page, api }) => {
     await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
     await page.goto("/reports/budgets");

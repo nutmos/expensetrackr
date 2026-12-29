@@ -452,6 +452,9 @@ function render() {
     tab.classList.toggle("active", s === section);
     if (s === section) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current");
   }
+  // On phones the bar has no Categories tab: they are under Settings, which
+  // is lit there (style.css), so say so to screen readers too.
+  if (section === "categories" && matchMedia("(max-width: 640px)").matches) $("#tab-settings").setAttribute("aria-current", "true");
   if (!m) {
     $("#view-notfound").hidden = false;
     document.title = "Not found · Expense Log";
