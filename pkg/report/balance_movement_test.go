@@ -2,6 +2,7 @@ package report
 
 import (
 	"errors"
+	"math/big"
 	"testing"
 	"time"
 
@@ -55,5 +56,29 @@ func TestBuildBalanceMovementMonths(t *testing.T) {
 	if AutoInterval(start, start.Add(24*time.Hour)) != IntervalDay || AutoInterval(start, start.AddDate(1, 0, 0)) != IntervalWeek ||
 		AutoInterval(start, start.AddDate(3, 0, 0)) != IntervalMonth {
 		t.Error("AutoInterval")
+	}
+}
+
+func TestConvertBalanceMovement(t *testing.T) {
+	m := BalanceMovement{
+		Balance:       BalanceRef{Type: balance.TypeCreditCard, Currency: "USD"},
+		OpeningAmount: "0.05", ClosingAmount: "-0.05", MoneyIn: "0.10", MoneyOut: "0.00", Net: "0.10",
+		Low: MovementExtreme{"-0.05", "2026-01-02"}, High: MovementExtreme{"0.05", "2026-01-01"},
+		Points: []MovementPoint{{Date: "2026-01-02", EndDate: "2026-01-02", Amount: "-0.05", MoneyIn: "0.10", MoneyOut: "0.00", Count: 1}},
+	}
+	got, err := ConvertBalanceMovement(m, "JPY", big.NewRat(150, 1)) // no minor units; 7.5 rounds away from zero
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The debt went from 8 to -8, so the value went up by 16 (money in is 15).
+	if got.Currency != "JPY" || got.OpeningAmount != "8" || got.ClosingAmount != "-8" || got.Net != "16" || got.MoneyIn != "15" ||
+		got.Low != (MovementExtreme{"-8", "2026-01-02"}) || got.High != (MovementExtreme{"8", "2026-01-01"}) {
+		t.Errorf("converted: %+v", got)
+	}
+	if want := (MovementPoint{Date: "2026-01-02", EndDate: "2026-01-02", Amount: "-8", MoneyIn: "15", MoneyOut: "0", Count: 1}); len(got.Points) != 1 || got.Points[0] != want {
+		t.Errorf("points: %+v", got.Points)
+	}
+	if m.Points[0].Amount != "-0.05" {
+		t.Errorf("the original points changed: %+v", m.Points)
 	}
 }

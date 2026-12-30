@@ -371,7 +371,7 @@ test.describe("reports", () => {
     await expect(chart.locator("path.lc-area")).toHaveCount(1);
   });
 
-  test("balance movement compares several balances, a chart per currency", async ({ page, api }) => {
+  test("balance movement compares balances of every currency in one chart (issue #381)", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
     const bank = await api.createBalance({ name: "Bank", currency: "USD", balance: "200.00" });
     const euro = await api.createBalance({ name: "Euro cash", currency: "EUR", balance: "30.00" });
@@ -379,7 +379,8 @@ test.describe("reports", () => {
     await page.goto(`/reports/balance-movement?balance=${wallet.uid},${bank.uid},${euro.uid}&interval=day`);
     await page.getByRole("button", { name: "This month" }).click();
     const body = page.locator("#report-body");
-    // USD and EUR never share an axis: a section and a chart each.
+    // No exchange rate: USD and EUR can't share an axis, so a section and a chart each.
+    await expect(body).toContainText("Can't show amounts in USD: no exchange rate for EUR.");
     await expect(body.locator(".report-currency")).toHaveCount(2);
     await expect(body.locator(".line-chart svg")).toHaveCount(2);
     await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(3);
@@ -393,6 +394,45 @@ test.describe("reports", () => {
     await expect(rowWith(body, "Bank")).toContainText("200.00");
     await expect(rowWith(body, "Euro cash")).toContainText("30.00");
     await expect(page.locator("#rm-filter-form .msel-summary")).toHaveText("All balances (3)");
+
+    // With rates (the tests' server has none, so the reply is filled in): one
+    // section in the base currency.
+    await page.route("**/api/reports/balance-movement?*", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json.balance.currency === "EUR") {
+        const conv = (v: string) => (Number(v) * 1.2).toFixed(2);
+        const { opening_amount, closing_amount, money_in, money_out, net, low, high, points } = json;
+        json.converted = {
+          currency: "USD", opening_amount: conv(opening_amount), closing_amount: conv(closing_amount),
+          money_in: conv(money_in), money_out: conv(money_out), net: conv(net),
+          low: { ...low, amount: conv(low.amount) }, high: { ...high, amount: conv(high.amount) },
+          points: points.map((p: { amount: string; money_in: string; money_out: string }) =>
+            ({ ...p, amount: conv(p.amount), money_in: conv(p.money_in), money_out: conv(p.money_out) })),
+        };
+        json.conversion.error = null;
+        json.conversion.rates = [{ from: "EUR", to: "USD", rate: "1.2", date: "2026-10-06", source: "frankfurter" }];
+      }
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    await expect(body.locator(".report-currency")).toHaveCount(1);
+    await expect(body.locator(".line-chart svg")).toHaveCount(1);
+    await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(3);
+    await expect(summary).toHaveCount(1);
+    await expect(rowWith(summary, "Euro cash")).toContainText("36.00");
+    await expect(rowWith(summary, "Euro cash")).toContainText("30.00 EUR");
+    await expect(summary.locator(".own-amount")).toHaveCount(2); // opening and closing of Euro cash only
+    await expect(body).toContainText("1 EUR = 1.2 USD");
+    // Every balance has its own colour, also across currencies.
+    const colours = await body.locator(".lc-line").evaluateAll((l) => l.map((e) => getComputedStyle(e).stroke));
+    expect(new Set(colours).size).toBe(3);
+
+    // One balance on its own is in the base currency too.
+    await page.goto(`/reports/balance-movement?balance=${euro.uid}&interval=day`);
+    await expect(body.locator(".report-summary")).toContainText("36.00");
+    await expect(body.locator(".report-summary")).toContainText("30.00 EUR");
+    await expect(body.locator(".report-currency")).toHaveCount(0);
   });
 
   test("balance movement picker: search, select all, clear", async ({ page, api }) => {

@@ -1166,6 +1166,12 @@ paths:
         beginning balance); without `to` it ends at the end of today. Days and periods are
         counted in `tz` (default UTC, or the offset of an RFC 3339 `from` / `to` when `tz` is
         not set). A range may have at most 1000 periods.
+
+        `converted` is the same movement in `currency` (default: the user's `base_currency`),
+        so that balances in different currencies can share one axis. Every amount is converted
+        at the latest rate (`conversion.method` `latest`), whatever its date, so exchange rate
+        changes do not show up as movement; null with `conversion.error` set when the rate is
+        unavailable.
       parameters:
         - name: balance_uid
           in: query
@@ -1175,6 +1181,7 @@ paths:
         - $ref: '#/components/parameters/FromFilter'
         - $ref: '#/components/parameters/ToFilter'
         - $ref: '#/components/parameters/TzFilter'
+        - $ref: '#/components/parameters/ReportCurrency'
         - name: interval
           in: query
           required: false
@@ -1190,7 +1197,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/BalanceMovementReport' }
         '400':
-          description: Missing or invalid `balance_uid`, invalid `from` / `to` / `tz` / `interval`, `to` earlier than `from`, or more than 1000 periods.
+          description: Missing or invalid `balance_uid`, invalid `from` / `to` / `tz` / `interval` / `currency`, `to` earlier than `from`, or more than 1000 periods.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1625,7 +1632,7 @@ components:
       in: query
       required: false
       description: |
-        Currency of the report's `combined` section (ISO 4217, case-insensitive). Default: the
+        Currency of the report's `combined` (balance movement: `converted`) section (ISO 4217, case-insensitive). Default: the
         user's `base_currency` preference. 400 if not a supported currency.
       schema: { type: string, example: THB }
 
@@ -2756,11 +2763,11 @@ components:
       type: object
       required: [currency, method, rates, error]
       properties:
-        currency: { type: string, description: The currency of the combined section., example: THB }
+        currency: { type: string, description: The currency of the combined (or converted) section., example: THB }
         method:
           type: string
           enum: [daily, latest]
-          description: '`daily` (income & expenses): each day''s amounts are converted at the rate of that day (the latest for today and later). `latest` (assets & liabilities): every balance at the latest rate.'
+          description: '`daily` (income & expenses): each day''s amounts are converted at the rate of that day (the latest for today and later). `latest` (assets & liabilities, balance movement): every amount at the latest rate.'
           example: daily
         rates:
           type: array
@@ -2904,7 +2911,7 @@ components:
           items: { $ref: '#/components/schemas/ReportBalanceEntry' }
     BalanceMovementReport:
       type: object
-      required: [report, balance, from, to, interval, opening_amount, closing_amount, money_in, money_out, net, count, low, high, points]
+      required: [report, balance, from, to, interval, opening_amount, closing_amount, money_in, money_out, net, count, low, high, points, converted, conversion]
       properties:
         report: { type: string, enum: [balance-movement] }
         balance: { $ref: '#/components/schemas/ReportBalanceRef' }
@@ -2922,6 +2929,32 @@ components:
         points:
           type: array
           description: One per period, oldest first.
+          items: { $ref: '#/components/schemas/ReportMovementPoint' }
+        converted:
+          description: |
+            The same amounts in `conversion.currency` (issue #381); null when the rate could not be
+            looked up.
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ReportMovementAmounts' }]
+        conversion:
+          description: How `converted` was made. `rates` is empty when the balance is already in that currency.
+          allOf: [{ $ref: '#/components/schemas/ReportConversion' }]
+    ReportMovementAmounts:
+      type: object
+      description: The amounts of a balance movement converted at one rate, each rounded half away from zero to the currency's minor units.
+      required: [currency, opening_amount, closing_amount, money_in, money_out, net, low, high, points]
+      properties:
+        currency: { type: string, example: USD }
+        opening_amount: { type: string, example: '357.00' }
+        closing_amount: { type: string, example: '307.94' }
+        money_in: { type: string, example: '148.75' }
+        money_out: { type: string, example: '197.82' }
+        net: { type: string, description: 'Change in value between the converted opening and closing amounts (rounding may make it differ slightly from money_in − money_out).', example: '-49.06' }
+        low: { $ref: '#/components/schemas/ReportMovementExtreme' }
+        high: { $ref: '#/components/schemas/ReportMovementExtreme' }
+        points:
+          type: array
+          description: The same periods as the report's `points`.
           items: { $ref: '#/components/schemas/ReportMovementPoint' }
     ReportMovementPoint:
       type: object

@@ -319,6 +319,21 @@ export interface BalanceMovementReport {
   low: ReportMovementExtreme;
   high: ReportMovementExtreme;
   points: ReportMovementPoint[];
+  converted: ReportMovementAmounts | null;
+  conversion: ReportConversion;
+}
+
+/** A balance movement's amounts in another currency, all at one rate. */
+export interface ReportMovementAmounts {
+  currency: string;
+  opening_amount: string;
+  closing_amount: string;
+  money_in: string;
+  money_out: string;
+  net: string;
+  low: ReportMovementExtreme;
+  high: ReportMovementExtreme;
+  points: ReportMovementPoint[];
 }
 
 export interface ReportBudget {

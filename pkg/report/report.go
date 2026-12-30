@@ -5,7 +5,8 @@
 // Every amount is exact (integer minor units summed with math/big) and
 // reported per currency. The income & expense and assets & liabilities
 // reports also have a combined section with every currency converted into
-// one (combine.go); the per-currency sections are never converted.
+// one (combine.go), and the balance movement report a converted one; the
+// other sections are never converted.
 //
 // To add a report type: add an entry to Catalog, a Build function here, a
 // handler in pkg/api/reports.go, the path in pkg/apidoc/openapi.yaml and a
