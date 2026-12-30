@@ -227,7 +227,8 @@ two amounts may wrap onto two lines), with both rates from
 `conversion_rates` underneath (`1 THB = 0.0397 SGD`, `1 SGD = 25.1889 THB`)
 and the full values plus the rate source in the tooltip. On narrow screens
 (≤ 640 px) each transaction is shown as a compact card: details on the left,
-the amounts and both rates on the right.
+the amounts and both rates on the right. The type is written out unless it is
+an expense.
 
 ## Limitations
 
