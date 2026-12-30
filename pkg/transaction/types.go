@@ -60,8 +60,15 @@ type Transaction struct {
 	// Version starts at 1 and is incremented on every change. PUT must
 	// send the version they last read (If-Match or "version"); see docs/balances.md.
 	Version int64 `json:"version"`
+	// Status says whether the transaction happened (posted) or is only
+	// planned. See docs/planned-transactions.md.
+	Status Status `json:"status"`
+	// AutoPost is true for a planned transaction that the server posts when
+	// its spent_at arrives, false for one the user confirms and for every
+	// posted transaction.
+	AutoPost bool `json:"auto_post"`
 	// AdjustsBalances is true when this transaction's effect is reflected in
-	// its balances (every transaction; for a balance_adjustment the manual
+	// its balances (every posted transaction; for a balance_adjustment the manual
 	// edit that recorded it already set the value). Editing or deleting a row
 	// with false leaves balances alone.
 	AdjustsBalances bool `json:"adjusts_balances"`
@@ -205,6 +212,20 @@ type CreateInput struct {
 	Version *int64 `json:"version,omitempty"`
 }
 
+// Status is whether a transaction has happened.
+type Status string
+
+const (
+	// Posted is a transaction that happened: its effect is in its balances.
+	Posted Status = "posted"
+	// Planned is a transaction that has not happened yet: it moves no
+	// balance until it is posted.
+	Planned Status = "planned"
+)
+
+// Valid reports whether s is a known status.
+func (s Status) Valid() bool { return s == Posted || s == Planned }
+
 // Direction is the sign of a balance adjustment.
 type Direction string
 
@@ -285,6 +306,11 @@ const (
 // created through the transactions API, and no transaction changes type to
 // or from them.
 func (t Type) ServerRecorded() bool { return t == BalanceAdjustment || t == BeginningBalance }
+
+// CanBePlanned reports whether a transaction of this type may have status
+// planned: every type a user can enter. The server records the others about
+// a balance as it is now.
+func (t Type) CanBePlanned() bool { return !t.ServerRecorded() }
 
 // HasDirection reports whether the type carries adjustment_direction
 // (balance_adjustment, beginning_balance).

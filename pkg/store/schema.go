@@ -78,6 +78,9 @@ package store
 //     category_uid is NULL. NULL when the transaction is not split.
 //   - close_account (added in v13, migrate_v13.go): a repay_debt was the
 //     last repayment of its debt, so the repaid balance was hidden.
+//   - status / auto_post (added in v16, migrate_v16.go): 'posted' (it
+//     happened) or 'planned' (not yet: balance_applied is false), and
+//     whether the server posts a planned row on its date.
 //   - import_ref: optional client reference for bulk-import idempotency,
 //     unique per balance (docs/bulk-import.md).
 //

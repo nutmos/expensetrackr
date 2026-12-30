@@ -29,6 +29,7 @@ import (
 //	v13 repay_debt can close the repaid account: close_account (migrate_v13.go)
 //	v14 second exchange-rate source: fx_rates.source, rate_source 'currency_api' (migrate_v14.go)
 //	v15 base currency from the oldest balance for users without one (migrate_v15.go)
+//	v16 planned transactions: transactions.status, auto_post (migrate_v16.go)
 //
 // All pending steps run in one SQL transaction (Postgres DDL is
 // transactional), so a failed upgrade leaves the database as it was. The
@@ -87,6 +88,8 @@ var migrations = []migration{
 	addRateSources,
 	// 14 -> 15: preferences.base_currency from the oldest balance when unset.
 	inferBaseCurrency,
+	// 15 -> 16: transactions.status ('posted' or 'planned') and auto_post.
+	addPlannedStatus,
 }
 
 // SchemaVersion is the version a fully migrated database has.
