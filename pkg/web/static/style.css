@@ -7,7 +7,6 @@
   --err: #b91c1c; --err-tint: #fef2f2; --err-soft: #fee2e2; --err-line: #fecaca;
   --warn: #d97706; --warn-fg: #92400e; --warn-tint: #fffbeb; --warn-line: #fcd34d;
   --debt: #b45309;
-  --adjust: #6d28d9;
   /* Spending and debts in the reports: ordinary, so not a warning colour. */
   --bar-out: #64748b;
   --shadow: rgba(29, 35, 48, 0.12); --backdrop: rgba(15, 23, 42, 0.35); --hatch: rgba(255, 255, 255, 0.55);
@@ -204,7 +203,10 @@ h3 { margin: 18px 0 6px; font-size: 1rem; }
 [hidden] { display: none !important; }
 .type-income, .type-return_on_investment { color: var(--ok); }
 .type-transfer, .type-asset_purchase, .type-asset_sale, .type-repay_debt { color: var(--muted); font-style: italic; }
-.type-balance_adjustment, .type-beginning_balance { color: var(--adjust); font-weight: 600; }
+/* Setup records (beginning balances, balance adjustments) are the quietest
+   rows: muted, normal weight (issue #281). On purpose this also overrides
+   .debt-text, so a liability's debt after such a row is muted too. */
+tr.setup-row > td { color: var(--muted); }
 #b-form-status.ok, #c-form-status.ok, #s-form-status.ok, #t-form-status.ok { color: var(--ok); }
 .conflict { border: 1px solid var(--warn-line); background: var(--warn-tint); color: var(--warn-fg); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
 .conflict p { margin: 0 0 8px; }
@@ -319,6 +321,7 @@ td.num.fx .fx-rates { display: flex; flex-direction: column; align-items: flex-e
      Screen readers still get it. */
   #transaction-table td.type-expense { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   #transaction-table td.num { grid-area: amount; font-weight: 600; }
+  #transaction-table tr.setup-row td.num { font-weight: 400; }
   #transaction-table td.cur { grid-area: cur; text-align: right; color: var(--muted); font-size: 0.85rem; }
   #transaction-table tr.fx-row td.cur { display: none; } /* currencies are in the amount */
   #transaction-table td.acct { grid-area: acct; }
@@ -353,7 +356,8 @@ a:not(.button):not(.tab):not(.type-choice):hover { text-decoration-thickness: 2p
 select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 select.invalid { border-color: var(--err); }
-/* Amounts: money in is green; expenses stay in the normal text colour. */
+/* Amounts: money in is green with a +; expenses have a − in the normal text
+   colour (issue #280). */
 .amt-income, .amt-return_on_investment { color: var(--ok); }
 td.num { white-space: nowrap; }
 td.acct, td.cat { min-width: 7em; }

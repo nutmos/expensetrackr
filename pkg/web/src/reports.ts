@@ -112,7 +112,7 @@ function dateParam(query: URLSearchParams, name: string) {
 // size the bars.
 const num = (s: string) => Math.abs(Number(s)) || 0;
 const isNeg = (s: string) => String(s).startsWith("-");
-const isZero = (s: string) => !/[1-9]/.test(String(s));
+const isZero = App.isZero;
 const signed = (s: string) => (isNeg(s) ? "−" + fmtAmount(String(s).slice(1)) : isZero(s) ? fmtAmount(s) : "+" + fmtAmount(s));
 
 // A horizontal bar chart. rows: [{label, sub, amount, cls, note}]; bars are

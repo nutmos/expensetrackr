@@ -168,8 +168,8 @@ Guarded in the database too: transactions `CHECK`s require
 those rows a destination or a category.
 
 **Web UI.** The balance edit page notes that a typed balance/debt is recorded
-as a Balance Adjustment. On the transactions list, adjustments have their own
-style, the label "Balance Adjustment", a signed amount (+/−) and the same
+as a Balance Adjustment. On the transactions list, adjustments are
+muted, with the label "Balance Adjustment", a signed amount (+/−) and the same
 Edit/Share menu as other rows (Delete is on the edit page), and are **excluded from the expense/income totals** (like
 transfers). The list has a Type filter. The edit form of an adjustment keeps
 its type (shown, not changeable) and has a **Direction** field (Increase /
