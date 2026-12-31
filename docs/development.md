@@ -16,7 +16,7 @@ go.mod, go.sum   module github.com/nutmos/expensetrackr
 Makefile         build / run / test / vet / fmt / clean, up / down (Docker)
 Dockerfile       server image (multi-stage: Go build -> small Alpine, non-root)
 compose.yaml     local stack: Postgres ("db") + the server ("app")
-dev/             files for the local stack (Postgres init script)
+dev/             files for the local stack (Postgres init script) and the version check
 e2e/             end-to-end tests: Playwright (Node) drives the web page against the real server
 cmd/server/      the expense-server binary (main package)
 cmd/mcp/         the expense-mcp binary: MCP server (stdio) for LLM clients
@@ -54,6 +54,7 @@ make test         # go test ./...
 | `test-race` | `web`, then `go test -race ./...` with `CGO_ENABLED=1` (needs a C compiler) |
 | `e2e`       | `build`, then the end-to-end tests in `e2e/` (needs Node and Postgres; see below). `E2E_ARGS` passes Playwright options |
 | `vulncheck` | `govulncheck ./...`: known vulnerabilities your code can reach |
+| `versions-check` | fails if the Postgres versions (`compose.yaml`, workflows, `deploy.sh`) or the Go versions (`go.mod`, `Dockerfile`) differ |
 | `vet`       | `go vet ./...`                                              |
 | `fmt`       | `gofmt -s -w cmd pkg`                                       |
 | `fmt-check` | fails if any file needs gofmt                               |
@@ -182,19 +183,26 @@ image, format check, vet, web type check, tests, race tests, end-to-end tests, l
 them fails and fails itself unless all of them succeeded (a failed, cancelled
 or skipped job counts as a failure).
 
-The ruleset in [`.github/rulesets/main.json`](../.github/rulesets/main.json)
-makes **CI passed** a required status check on the default branch, so GitHub
-refuses to merge a pull request until it is green. Rulesets are repository
-settings, not files GitHub reads from the repo, so apply it once:
+Two rulesets protect the default branch:
+
+| File | Ruleset | What it does |
+|---|---|---|
+| [`.github/rulesets/main.json`](../.github/rulesets/main.json) | `main: require CI` | makes **CI passed** a required status check, so GitHub refuses to merge a pull request until it is green |
+| [`.github/rulesets/main-nopush.json`](../.github/rulesets/main-nopush.json) | `main-nopush` | requires a pull request (no approvals needed), and blocks force pushes and deleting the branch |
+
+Rulesets are repository settings, not files GitHub reads from the repo: the
+files are copies, so change both together. To apply one to a repository:
 
 1. **Settings → Rules → Rulesets → New ruleset → Import a ruleset**.
-2. Pick `.github/rulesets/main.json` and click **Create**.
+2. Pick the file and click **Create**.
 
 Only this one check is required, so adding, removing or renaming a CI job
 needs no settings change: just keep it in the `needs:` list of `ci-passed`.
-With the ruleset active, commits must also pass CI before they can be pushed
-straight to `main`; add yourself under **Bypass list** if you need to push
-directly.
+
+Nobody can push straight to `main`: every change goes through a pull request.
+Neither ruleset has anyone on its bypass list. Adding yourself to the list of
+`main: require CI` alone would not allow a direct push, because `main-nopush`
+still requires a pull request.
 
 ## Container image (CI)
 
