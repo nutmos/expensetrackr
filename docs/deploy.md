@@ -205,6 +205,9 @@ container is set aside as `expensetrackr-db-previous` until the new one answers
 with the same schema version; if it does not, or the deploy is interrupted, the
 old one is started again. If the script is killed or the instance restarts in
 between, run the workflow again: it starts by putting the old container back.
+After a replacement that worked, the old container is renamed to
+`expensetrackr-db-replaced` and removed; if one is left over, the next deploy
+removes it.
 
 A container created before the log limit existed is therefore replaced once, by
 the first deploy that has this script.
