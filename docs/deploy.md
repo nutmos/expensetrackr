@@ -42,8 +42,10 @@ the deploy user, as `expense-<UTC time>-v<schema version>.dump`. A successful
 deploy keeps the newest five. They are on the same disk as the database, so
 they do not protect against losing the instance.
 
-When the new container does not become healthy, the script starts the previous
-image again and fails:
+When the new container does not become healthy, or the script is stopped
+before that, it starts the last healthy image again and fails. That image is
+kept on the instance under the local tag `expensetrackr:last-good`, which moves
+only when a deploy is healthy.
 
 - If the new image did not migrate the database, the database is left alone.
 - If it did, the dump is restored first. The migrated database, with anything
@@ -53,6 +55,25 @@ image again and fails:
   ```sh
   sudo docker exec expensetrackr-db dropdb -U expense expense_failed_<time>
   ```
+
+### If a deploy is interrupted
+
+The deploy runs in the background on the instance and the workflow only
+follows its log. If the connection drops or the job is cancelled, the job
+fails or stops, but **the deploy still finishes**. To see how it ended, read
+the newest log on the instance (the last ten are kept):
+
+```sh
+cd ~/expensetrackr
+tail "$(ls -t logs/deploy-*.log | head -n 1)"
+```
+
+Running the workflow again is safe: a second deploy waits up to 15 minutes for
+the first one.
+
+If the instance itself restarts during a deploy, nothing starts the app again.
+Run the workflow again. If that fails too, it goes back to the last healthy
+image.
 
 ### Restoring a dump by hand
 

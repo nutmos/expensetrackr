@@ -91,9 +91,11 @@ jobs:
 
       - name: Copy deploy files
         run: |
-          ssh lightsail "mkdir -p ~/$REMOTE_DIR"
-          scp deploy/lightsail/deploy.sh deploy/lightsail/Caddyfile "lightsail:~/$REMOTE_DIR/"
-          ssh lightsail "chmod +x ~/$REMOTE_DIR/deploy.sh"
+          # Renamed into place, not overwritten: a deploy whose connection
+          # dropped may still be running the old script.
+          ssh lightsail "mkdir -p ~/$REMOTE_DIR/incoming"
+          scp deploy/lightsail/deploy.sh deploy/lightsail/Caddyfile "lightsail:~/$REMOTE_DIR/incoming/"
+          ssh lightsail "cd ~/$REMOTE_DIR && chmod +x incoming/deploy.sh && mv -f incoming/deploy.sh incoming/Caddyfile ."
 
       - name: Deploy ${{ inputs.tag }}
         env:
@@ -104,7 +106,8 @@ jobs:
           CF_ORIGIN_KEY: ${{ secrets.CLOUDFLARE_ORIGIN_KEY }}
         run: |
           # Values go over stdin, so the token stays out of the remote
-          # process list and shell history.
+          # process list and shell history. --detach: the deploy finishes on
+          # the instance even if this job is cancelled or loses its connection.
           {
             printf 'export IMAGE=%q\n' "$IMAGE"
             printf 'export SITE_ADDRESS=%q\n' "$SITE_ADDRESS"
@@ -113,7 +116,7 @@ jobs:
             printf 'export CF_ORIGIN_KEY=%q\n' "$CF_ORIGIN_KEY"
             printf 'export GHCR_USER=%q\n' "${{ github.actor }}"
             printf 'export GHCR_TOKEN=%q\n' "$GHCR_TOKEN"
-            printf 'exec ~/%s/deploy.sh\n' "$REMOTE_DIR"
+            printf 'exec ~/%s/deploy.sh --detach\n' "$REMOTE_DIR"
           } | ssh lightsail bash -s
 
       - name: Summary
