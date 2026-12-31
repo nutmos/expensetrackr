@@ -20,9 +20,8 @@ import type { DateRange } from "./router";
 
 declare global {
   interface HTMLSelectElement {
-    /** Set by fillBalanceSelect: the balances offered, and how many asked-for ones are not. */
+    /** Set by fillBalanceSelect: the visible balances offered. */
     _balances?: Balance[];
-    _dropped?: number;
   }
 }
 
@@ -97,6 +96,10 @@ const TYPE_LABEL: Record<BalanceType, string> = {
 const bodyEl = $("#report-body");
 const statusEl = $("#report-status");
 let gen = 0; // ignores responses of a report page we already left
+
+function currentReport(myGen: number) {
+  return myGen === gen && !$("#view-reports").hidden;
+}
 
 // ---- Small helpers ---------------------------------------------------------
 
@@ -250,12 +253,13 @@ function netLine(label: string, amount: string, currency: string) {
 }
 
 async function fetchReport<T>(url: string, myGen: number): Promise<T | null> {
+  if (!currentReport(myGen)) return null;
   statusEl.textContent = "Loading…";
   bodyEl.replaceChildren();
   try {
     const res = await fetch(url);
     const body: Reply<T> = await res.json().catch(() => ({}));
-    if (myGen !== gen) return null;
+    if (!currentReport(myGen)) return null;
     if (!res.ok) {
       statusEl.textContent = (body.fields && Object.values(body.fields).join("; ")) || body.error || `Error ${res.status}`;
       return null;
@@ -263,7 +267,7 @@ async function fetchReport<T>(url: string, myGen: number): Promise<T | null> {
     statusEl.textContent = "";
     return body;
   } catch (err) {
-    if (myGen === gen) statusEl.textContent = "Network error: " + errText(err);
+    if (currentReport(myGen)) statusEl.textContent = "Network error: " + errText(err);
     return null;
   }
 }
@@ -507,19 +511,14 @@ let rbRange: DateRange = { from: "", to: "" }; // of rbReports
 
 Multiselect.enhance(rbSel, { noun: "balance", nouns: "balances" });
 
-async function fillBalanceSelect(sel: HTMLSelectElement, keep: string[]) {
-  let list: Balance[] = [];
-  try {
-    const res = await fetch("/api/balances"); // hidden balances are not offered
-    const body: BalanceList = await res.json();
-    if (res.ok) list = (body.balances || []).filter((b) => !b.hidden);
-  } catch (_) { /* empty list */ }
+function balancePlaceholder(sel: HTMLSelectElement, text: string) {
+  sel.replaceChildren(new Option(text, ""));
+  sel._msel?.sync();
+}
+
+function fillBalanceSelect(sel: HTMLSelectElement, list: Balance[], keep: Set<string>) {
   sel._balances = list;
   sel.replaceChildren();
-  if (!list.length) {
-    sel.append(Object.assign(document.createElement("option"), { value: "", textContent: "No balances yet" }));
-    return;
-  }
   for (const [type, heading] of Object.entries(TYPE_GROUP)) {
     const items = list.filter((b) => b.type === type);
     if (!items.length) continue;
@@ -534,13 +533,53 @@ async function fillBalanceSelect(sel: HTMLSelectElement, keep: string[]) {
     }
     sel.append(g);
   }
-  // keep: the uids to select; none left (or none given) = the first balance.
-  // sel._dropped: how many asked-for uids are not offered (hidden or gone).
-  const want = new Set(keep);
-  for (const o of sel.options) o.selected = want.has(o.value);
-  sel._dropped = want.size - sel.selectedOptions.length;
+  for (const o of sel.options) o.selected = keep.has(o.value);
+  const dropped = keep.size - sel.selectedOptions.length;
   if (!sel.selectedOptions.length) sel.options[0].selected = true;
-  if (sel._msel) sel._msel.sync();
+  sel._msel?.sync();
+  return dropped;
+}
+
+async function enterBalanceReport(id: "rb" | "rm", query: URLSearchParams) {
+  const sel = id === "rb" ? rbSel : rmSel;
+  const updateQuery = id === "rb" ? rbQuery : rmQuery;
+  const keep = new Set((query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean));
+
+  // The router reuses the form. Remove the previous selection immediately,
+  // even if the new list takes a while or never arrives.
+  const myGen = ++gen;
+  sel._balances = [];
+  balancePlaceholder(sel, "Loading balances…");
+  sel._msel?.close(false);
+  statusEl.textContent = "Loading balances…";
+  let list: Balance[] | undefined;
+  try {
+    const res = await fetch("/api/balances");
+    if (res.ok) {
+      const body: BalanceList = await res.json();
+      list = body.balances.filter((b) => !b.hidden);
+    }
+  } catch (_) { /* show the load error below */ }
+  if (!currentReport(myGen)) return;
+  if (!list) {
+    balancePlaceholder(sel, "Balances unavailable");
+    statusEl.textContent = "Could not load balances. Reload the page to try again.";
+    return; // preserve the requested IDs for a retry
+  }
+  if (!list.length) {
+    balancePlaceholder(sel, "No visible balances");
+    updateQuery();
+    statusEl.textContent = "No visible balances. Add a balance or unhide one under Balances.";
+    noteDropped(keep.size);
+    return;
+  }
+  const dropped = fillBalanceSelect(sel, list, keep);
+  updateQuery();
+  if (invalidRange(id)) return;
+  const loading = id === "rb" ? loadBalanceTransactions() : loadBalanceMovement();
+  const reportGen = gen;
+  await loading;
+  if (currentReport(reportGen) && bodyEl.childElementCount) noteDropped(dropped);
 }
 
 async function enterBalanceTransactions(query: URLSearchParams) {
@@ -549,20 +588,12 @@ async function enterBalanceTransactions(query: URLSearchParams) {
   if (!from && !to && query.get("all") !== "1") ({ from, to } = presetRange("this-month"));
   $input("#rb-from").value = from;
   $input("#rb-to").value = to;
-  const keep = (query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean);
-  await fillBalanceSelect(rbSel, keep);
-  rbQuery();
-  if (invalidRange("rb")) return; // from the URL
-  await loadBalanceTransactions();
-  noteDropped(rbSel);
+  return enterBalanceReport("rb", query);
 }
 
-// A link may name balances that are hidden (or deleted) since: say they
-// were left out instead of silently showing others.
-function noteDropped(sel: HTMLSelectElement) {
-  const n = sel._dropped || 0;
-  sel._dropped = 0;
-  if (!n || !bodyEl.childElementCount) return;
+// Explain why a link's hidden or deleted balances were omitted.
+function noteDropped(n: number) {
+  if (!n) return;
   bodyEl.prepend(el("p", "muted small",
     `${n === 1 ? "A balance" : n + " balances"} in the link ${n === 1 ? "is" : "are"} hidden or no longer ${n === 1 ? "exists" : "exist"}, so ${n === 1 ? "it is" : "they are"} not shown. Unhide ${n === 1 ? "it" : "them"} under Balances to report on ${n === 1 ? "it" : "them"}.`));
 }
@@ -588,11 +619,12 @@ async function loadBalanceTransactions() {
   const uids = rbUIDs();
   if (!uids.length) {
     bodyEl.replaceChildren();
-    statusEl.textContent = (rbSel._balances || []).length ? "Choose at least one balance." : "Add a balance first.";
+    statusEl.textContent = "Choose at least one balance.";
     return;
   }
   const from = $input("#rb-from").value, to = $input("#rb-to").value;
   await App.loadCurrencies();
+  if (!currentReport(myGen)) return;
   if (uids.length === 1) {
     const body = await fetchReport<BalanceTransactionsReport>(statementURL(uids[0], from, to), myGen);
     if (!body) return;
@@ -607,7 +639,7 @@ async function loadBalanceTransactions() {
   statusEl.textContent = "Loading…";
   bodyEl.replaceChildren();
   const results = await mapLimit(uids, FETCH_AT_ONCE, (uid) => getReport<BalanceTransactionsReport>(statementURL(uid, from, to)));
-  if (myGen !== gen) return;
+  if (!currentReport(myGen)) return;
   const bad = results.findIndex((r) => r.error);
   if (bad >= 0) {
     const name = ((rbSel._balances || []).find((b) => b.uid === uids[bad]) || { name: uids[bad] }).name;
@@ -731,7 +763,7 @@ const shownDate = (v: string | Date) => App.fmtDateTime(v);
 
 $form("#rb-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  if (invalidRange("rb")) return;
+  if (!rbSel._balances?.length || invalidRange("rb")) return;
   rbQuery();
   loadBalanceTransactions();
 });
@@ -739,6 +771,7 @@ rbSel.addEventListener("change", () => rbSel.form?.requestSubmit());
 
 document.querySelectorAll<HTMLElement>("#rb-filter-form [data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (!rbSel._balances?.length) return;
     const { from, to } = presetRange(btn.dataset.preset);
     $input("#rb-from").value = from;
     $input("#rb-to").value = to;
@@ -798,12 +831,7 @@ async function enterBalanceMovement(query: URLSearchParams) {
   $input("#rm-to").value = to;
   const interval = query.get("interval") ?? "";
   rmInterval.value = INTERVALS.includes(interval) ? interval : "auto";
-  const keep = (query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean);
-  await fillBalanceSelect(rmSel, keep);
-  rmQuery();
-  if (invalidRange("rm")) return; // from the URL
-  await loadBalanceMovement();
-  noteDropped(rmSel);
+  return enterBalanceReport("rm", query);
 }
 
 const rmUIDs = () => [...rmSel.selectedOptions].map((o) => o.value).filter(Boolean);
@@ -871,11 +899,12 @@ async function loadBalanceMovement() {
   const uids = rmUIDs();
   if (!uids.length) {
     bodyEl.replaceChildren();
-    statusEl.textContent = (rmSel._balances || []).length ? "Choose at least one balance." : "Add a balance first.";
+    statusEl.textContent = "Choose at least one balance.";
     return;
   }
   const from = $input("#rm-from").value, to = $input("#rm-to").value;
   await App.loadCurrencies();
+  if (!currentReport(myGen)) return;
   if (uids.length === 1) {
     const body = await fetchReport<BalanceMovementReport>(movementURL(uids[0], from, to, rmInterval.value), myGen);
     if (body) showOneMovement(...inBase([body]), from, to);
@@ -891,7 +920,7 @@ async function loadBalanceMovement() {
     return true;
   };
   const results = await mapLimit(uids, FETCH_AT_ONCE, (uid) => getReport<BalanceMovementReport>(movementURL(uid, from, to, rmInterval.value)));
-  if (myGen !== gen || failed(results, (i) => i)) return;
+  if (!currentReport(myGen) || failed(results, (i) => i)) return;
   const bodies = results.flatMap((r) => (r.body ? [r.body] : []));
 
   // With no "From" each balance starts at its own first transaction (and
@@ -905,7 +934,7 @@ async function loadBalanceMovement() {
     if (redo.length) {
       statusEl.textContent = "Loading…";
       const again = await mapLimit(redo, FETCH_AT_ONCE, (i) => getReport<BalanceMovementReport>(movementURL(uids[i], startOf(lead), to, lead.interval)));
-      if (myGen !== gen || failed(again, (k) => redo[k])) return;
+      if (!currentReport(myGen) || failed(again, (k) => redo[k])) return;
       redo.forEach((i, k) => { bodies[i] = again[k].body ?? bodies[i]; });
     }
   }
@@ -1447,7 +1476,7 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
 
 $form("#rm-filter-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  if (invalidRange("rm")) return;
+  if (!rmSel._balances?.length || invalidRange("rm")) return;
   rmQuery();
   loadBalanceMovement();
 });
@@ -1456,6 +1485,7 @@ rmInterval.addEventListener("change", () => rmInterval.form?.requestSubmit());
 
 document.querySelectorAll<HTMLElement>("#rm-filter-form [data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (!rmSel._balances?.length) return;
     const { from, to } = presetRange(btn.dataset.preset);
     $input("#rm-from").value = from;
     $input("#rm-to").value = to;
@@ -1663,6 +1693,8 @@ function renderTabs(active: string) {
 }
 
 function showReport(r: Report, query: URLSearchParams) {
+  rbReports = null;
+  rbExport.disabled = true;
   renderTabs(r.id);
   document.querySelectorAll<HTMLElement>("#view-reports .report").forEach((d) => (d.hidden = d.id !== `report-${r.id}`));
   statusEl.textContent = "";

@@ -345,11 +345,15 @@ to the user; it is still never rendered on the page.
 - **Assets & liabilities**: Assets vs Liabilities bars with the net worth,
   then one bar per account. Negative amounts are hatched and labelled
   "overdrawn" / "in credit".
-- **Balance transactions**: pick a balance (hidden ones included) and a
-  range like Income & expenses; a table of its transactions with In / Out
-  and the running balance (debt for a liability). **Export PDF** opens the
-  browser's print dialog ("Save as PDF"); the print stylesheet keeps only
-  the statement. Balance and range are kept in the URL.
+- **Balance transactions** and **Balance movement** let you pick one or
+  more visible balances and a date range. The URL keeps your selection.
+  To include a hidden balance, open **Balances**, tick **Show hidden**,
+  then choose **Show** beside the balance and return to the report.
+  - **Balance transactions** lists money in, money out and the running
+    balance (debt for a liability). **Export PDF** opens the browser's
+    print dialog. Choose **Save as PDF** to save the statement.
+  - **Balance movement** plots the balance or debt at the end of each
+    day, week or month.
 
 User data is only inserted with `textContent` / input `.value` (never
 `innerHTML`), so HTML in notes or names is shown as text.
