@@ -2,9 +2,8 @@
 
 [← Back to the README](../README.md) · [All docs](README.md)
 
-> **Status: in progress.** Steps 1 to 6 of the [work breakdown](#work-breakdown)
-> are implemented: the API can create, edit, list and confirm planned
-> transactions, and the server posts the automatic ones on their date. This page is the plan for issue
+> **Status: implemented.** All steps of the [work breakdown](#work-breakdown)
+> are done. This page is the design for issue
 > [#386](https://github.com/nutmos/expensetrackr/issues/386): transactions that
 > are planned but have not happened yet. Each part is a sub-issue of it.
 

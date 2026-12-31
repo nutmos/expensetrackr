@@ -16,6 +16,7 @@ path, and `router.ts` shows the view for `location.pathname`:
 | URL                          | Page |
 |------------------------------|------|
 | `/`, `/transactions`         | Transactions list (browse only). Date filters live in the query: `/transactions?from=2026-10-01&to=2026-10-31`; they are whole days in the device's current time zone (sent to the API as `tz=<IANA zone>`). Without a range in the URL the list shows the current month, or the date range last applied on any transaction list within the past 24 hours (see below) |
+| `/transactions?status=planned` | The same list with [planned transactions](planned-transactions.md) instead of recorded ones, over all dates unless the URL has a range |
 | `/transactions/new`          | Add a transaction, step 1: pick the type (Expense, Income, Transfer, Asset Purchase, Return on Investment, Asset Sale, Repay Debt) |
 | `/transactions/new?type=<type>` | Add a transaction, step 2: the form with that type selected (it can still be changed there). An unknown `type` shows the picker |
 | `/transactions/<uid>/edit`   | Edit a transaction (same form) |
@@ -31,7 +32,8 @@ zone). When the user applies a date filter on either page (**Filter**, or
 **Clear** for all time), the choice is saved in the browser's `localStorage`
 (`expensetrackr.dateFilter`) for 24 hours and used by both pages whenever
 their URL has no `from`/`to`. A range in the URL always wins; once the 24
-hours pass, the default is the current month again.
+hours pass, the default is the current month again. The planned list neither
+uses nor changes the saved range.
 
 Old hash links (`/#balances`, `/#categories`, `/#transactions`) are rewritten
 to the matching path.
@@ -125,7 +127,7 @@ to the user; it is still never rendered on the page.
   There is no inline form.
 - **Transaction row actions** (issue #276): on the transactions list and on a
   balance's page each row has one "⋯" button that opens a small menu with
-  **Edit** and **Share**, so the actions take a single narrow column and
+  **Edit** and **Share** (a planned one also has **Confirm…**, first), so the actions take a single narrow column and
   Account and Note keep the room. It opens on click or tap; from the keyboard
   Enter, Space or ↓ open it on the first item, ↑/↓ move, Escape closes it and
   returns focus to the button. Clicking elsewhere closes it, and it follows
@@ -266,8 +268,32 @@ to the user; it is still never rendered on the page.
     confirmed, or on saving when Planned is off. For a transfer between
     currencies the received amount is marked as an estimate.
   - The form always sends `status` and `auto_post`, so what it shows is what is
-    saved. The list shows recorded transactions only, so after saving a planned
-    one its message says "Saved as planned" and that it is not listed yet.
+    saved. After saving a planned one you return to the list you came from,
+    whose message says "Saved as planned" and links to the planned list
+    (**Show planned**).
+- **Planned list** (issue #405): **Recorded / Planned** at the top of the list
+  are links, so back and forward move between them. The search and the type go
+  along; the dates belong to each view. The Planned link says how many are past
+  their date ("2 past their date"), whatever the filters; if that count can't
+  be loaded it is left out.
+  - All pages are loaded, then sorted soonest first, so those past their date
+    are on top. "Past" is compared with the device's current time: one due later
+    today is not past.
+  - The **Posting** column says "Automatic" or "Manual", and for a past one
+    "Due, not posted yet" or "Overdue, confirm it".
+  - The totals are "Planned spending" and "Planned income" per currency; a
+    day's total says "Planned". Recorded and planned amounts are never added up.
+- **Confirm** (row menu and edit page of a planned transaction) asks for the
+  date it happened: the planned day, or today if that is still to come. A later
+  day than today is refused. The planned day keeps its time, today gets the
+  current time and any other day the planned time of day.
+  - If the server refuses (e.g. no exchange rate), the dialog shows why and
+    stays open; the transaction is still planned.
+  - If it was changed or deleted meanwhile, nothing is posted: the list says so
+    and reloads, the edit page shows its conflict message.
+  - On the edit page, unsaved changes have to be saved first.
+  - Afterwards the message says when it was recorded, and in the list it has the
+    keyboard focus.
 - The add page remembers the last expense currency and account. Picking a
   balance fills in its currency (they must match).
 - Saving moves the balance(s), unless the transaction is planned; a note under the form explains the rules. Edits

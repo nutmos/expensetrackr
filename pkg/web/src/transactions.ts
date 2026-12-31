@@ -7,7 +7,7 @@ import type {
 } from "./api";
 import { Calc } from "./calc";
 import { Combobox } from "./combobox";
-import { $, $button, $form, $input, $select, $table, errText } from "./dom";
+import { $, $button, $form, $input, $link, $select, $table, errText } from "./dom";
 import { App } from "./router";
 import type { RouteParams, ShareInfo, StatusKind } from "./router";
 
@@ -85,9 +85,12 @@ const PAGE_SIZE = 100;
 let loaded: Transaction[] = []; // rows shown in the list, in order
 let nextCursor: string | null = null; // cursor for the next page, or null on the last one
 const LIST = "/transactions";
+const PLANNED_LIST = LIST + "?status=planned";
+let plannedView = false; // the list shows planned transactions (?status=planned)
 const LS_KEY = "expense-log:last";
 // Form state: null on the add page, else the transaction being edited.
 let editing: Transaction | null = null;
+let loadedForm = ""; // what saving it unchanged would send
 // All balances (for the source/destination dropdowns), from GET /api/balances.
 let allBalances: Balance[] = [];
 // All categories (dropdown + list names), from GET /api/categories.
@@ -973,6 +976,7 @@ async function enterForm(params: RouteParams, query?: URLSearchParams) {
   App.clearErrors(form);
   App.hideConflict(conflictBox);
   $button("#delete-btn").hidden = true; // shown once an existing transaction loads
+  $button("#confirm-btn").hidden = true;
   setStatus("");
   form.hidden = false;
   $button("#submit-btn").disabled = false;
@@ -1062,6 +1066,7 @@ async function enterForm(params: RouteParams, query?: URLSearchParams) {
   // Deletable from here too (balance adjustments included, issue #194);
   // a beginning balance goes only together with its balance.
   $button("#delete-btn").hidden = isBegin;
+  $button("#confirm-btn").hidden = e.status !== "planned";
   if (isAdj) $select("#adjustment_direction").value = e.adjustment_direction === "decrease" ? "decrease" : "increase";
   // Stored conversion: shown as saved; it is kept unless the amount, date
   // or balances change (then the market rate is looked up again) or the
@@ -1097,14 +1102,12 @@ async function enterForm(params: RouteParams, query?: URLSearchParams) {
     // Saved transaction: show the API's conversion_rates as returned.
     renderConversion(e.conversion_rates);
   }
+  loadedForm = JSON.stringify(formPayload());
   $input("#amount").focus();
 }
 
-async function submitTransaction(ev: SubmitEvent) {
-  ev.preventDefault();
-  App.clearErrors(form);
-  setStatus("");
-
+// The request body for the form as it is now.
+function formPayload(): TransactionPayload {
   const type = currentType();
   // Sent as shown, even if the time has passed since: a planned transaction
   // may be dated in the past.
@@ -1153,7 +1156,15 @@ async function submitTransaction(ev: SubmitEvent) {
     if (fa) payload.foreign_amount = fa;
     if (fc) payload.foreign_currency = fc;
   }
+  return payload;
+}
 
+async function submitTransaction(ev: SubmitEvent) {
+  ev.preventDefault();
+  App.clearErrors(form);
+  setStatus("");
+
+  const payload = formPayload();
   const isEdit = editing !== null;
   const url = editing ? `/api/transactions/${editing.uid}` : "/api/transactions";
   const btn = $button("#submit-btn");
@@ -1186,11 +1197,12 @@ async function submitTransaction(ev: SubmitEvent) {
       setStatus(msg, "bad");
       return;
     }
-    if (!isEdit && type === "expense") rememberDefaults(payload.currency, payload.balance_uid);
+    if (!isEdit && payload.type === "expense") rememberDefaults(payload.currency, payload.balance_uid);
     const what = `${body.amount} ${body.currency} (${TYPE_LABEL[body.type] || body.type})`;
     App.setFlash("transactions", body.status === "planned"
-      ? `Saved as planned: ${what}, ${shownTime(body.spent_at)}. It is not listed until ${body.auto_post ? "it is posted" : "you confirm it"}.`
-      : `${editing?.status === "planned" ? "Recorded" : isEdit ? "Updated" : "Saved"} ${what}.`, body.uid);
+      ? `Saved as planned: ${what}, ${shownTime(body.spent_at)}. It is listed under Planned until ${body.auto_post ? "it is posted" : "you confirm it"}.`
+      : `${editing?.status === "planned" ? "Recorded" : isEdit ? "Updated" : "Saved"} ${what}.`, body.uid,
+    body.status === "planned" ? App.link("Show planned", PLANNED_LIST) : undefined);
     editing = null;
     App.returnToList(LIST, App.BALANCE_PAGE_RE);
   } catch (err) {
@@ -1236,7 +1248,167 @@ async function deleteFromForm() {
   }
 }
 
+// ---- Confirm a planned transaction ----------------------------------------
+// The dialog asks for the day it happened, then POST .../confirm posts it.
+// A refusal is shown in the dialog, which stays open for another try.
+
+interface Confirming {
+  tx: Transaction;
+  /** It is posted (body: as saved). */
+  done: (body: Transaction) => void;
+  /** It changed (409) or was deleted (404) meanwhile: nothing was posted. */
+  gone: (status: number) => void;
+}
+
+const confirmDialog = $<HTMLDialogElement>("#confirm-dialog");
+const confirmDate = $input("#confirm-date");
+const confirmError = $("#confirm-error");
+let confirming: Confirming | null = null; // while the dialog is open
+let confirmBusy = false;
+
+function openConfirm(c: Confirming) {
+  const e = c.tx;
+  confirming = c;
+  $("#confirm-msg").textContent = [`${fmtAmount(e.amount)} ${e.currency} (${TYPE_LABEL[e.type] || e.type})`, accountText(e), e.note && `“${e.note}”`].filter(Boolean).join(" · ")
+    + `, planned for ${shownTime(e.spent_at)}.`;
+  $("#confirm-note").textContent = "The balances move when you confirm."
+    + (e.to_amount && e.rate_source !== "manual" ? " The market rate is looked up again for this date." : "");
+  // The planned day, or today while that is still to come.
+  const now = new Date(), planned = new Date(e.spent_at);
+  confirmDate.max = toDateValue(now);
+  confirmDate.value = toDateValue(planned > now ? now : planned);
+  confirmError.hidden = true;
+  showConfirmTime();
+  confirmDialog.showModal();
+  confirmDate.focus();
+}
+
+// When it happened, for the chosen day: the planned time on the planned day,
+// the current time today, else the planned time of day. omit: what the server
+// uses by itself when spent_at is left out. null: no day, or a future one.
+function confirmTime(e: Transaction): { at: Date; omit: boolean } | null {
+  const day = confirmDate.value;
+  const now = new Date(), planned = new Date(e.spent_at), today = toDateValue(now);
+  if (day === toDateValue(planned) && planned <= now) return { at: planned, omit: true };
+  if (day === today) return { at: now, omit: planned > now };
+  const at = parseLocalInput(day, toTimeValue(planned));
+  return at && day < today ? { at, omit: false } : null;
+}
+
+function showConfirmTime() {
+  const t = confirming && confirmTime(confirming.tx);
+  $("#confirm-when").textContent = t ? `Will be recorded as ${shownTime(t.at.toISOString())}.` : "Choose today or an earlier day.";
+}
+
+function closeConfirm() {
+  confirming = null;
+  if (confirmDialog.open) confirmDialog.close();
+}
+
+async function submitConfirm(ev: SubmitEvent) {
+  ev.preventDefault();
+  const c = confirming;
+  if (!c || confirmBusy) return;
+  const fail = (text: string) => { confirmError.textContent = text; confirmError.hidden = false; };
+  const t = confirmTime(c.tx);
+  if (!t) {
+    fail("Choose today or an earlier day.");
+    confirmDate.focus();
+    return;
+  }
+  const btn = $button("#confirm-submit"), cancel = $button("#confirm-cancel");
+  const busy = (on: boolean) => { confirmBusy = btn.disabled = cancel.disabled = on; };
+  confirmError.hidden = true;
+  busy(true);
+  let res: Response, body: VersionedReply<Transaction>;
+  try {
+    res = await fetch(`/api/transactions/${encodeURIComponent(c.tx.uid)}/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...App.ifMatch(c.tx.version) },
+      body: JSON.stringify(t.omit ? {} : { spent_at: toRFC3339(t.at) }),
+    });
+    body = await res.json().catch(() => ({}));
+  } catch (err) {
+    busy(false);
+    fail("Network error: " + errText(err));
+    btn.focus();
+    return;
+  }
+  busy(false);
+  if (confirming !== c) { // closed meanwhile (Back): only bring the list up to date
+    if (!$("#view-transactions").hidden) refreshList();
+    return;
+  }
+  if (res.ok) {
+    closeConfirm();
+    c.done(body);
+  } else if (res.status === 404 || body.code === "version_conflict") {
+    closeConfirm();
+    c.gone(res.status);
+  } else if (res.status === 401) {
+    closeConfirm(); // the Log in page is shown
+  } else {
+    const why = Object.values(body.fields || {}).join("; ") || body.error || `the request failed (${res.status})`;
+    fail(`Not confirmed, it is still planned: ${why}`);
+    btn.focus();
+  }
+}
+
+const confirmedText = (e: Transaction) =>
+  `Confirmed ${fmtAmount(e.amount)} ${e.currency} (${TYPE_LABEL[e.type] || e.type}), ${shownTime(e.spent_at)}. It is now under Recorded.`;
+
+function confirmFromList(e: Transaction) {
+  // The row is gone afterwards, so the message takes the focus.
+  const say = (text: string, bad: boolean) => {
+    const box = $("#flash-transactions");
+    box.textContent = text;
+    box.className = bad ? "flash bad" : "flash";
+    box.hidden = false;
+    box.focus();
+    refreshList();
+  };
+  openConfirm({
+    tx: e,
+    done: (body) => say(confirmedText(body), false),
+    gone: (status) => say(status === 404
+      ? `Not confirmed: ${e.amount} ${e.currency} no longer exists (it may have been deleted).`
+      : `Not confirmed: ${e.amount} ${e.currency} was changed after this list was loaded (in another tab or by someone else). The list now shows the latest values; check them, then confirm again.`, true),
+  });
+}
+
+function confirmFromForm() {
+  const e = editing;
+  if (!e) return;
+  App.hideConflict(conflictBox);
+  // Confirm posts what is saved, so it must not pass over changes made here.
+  if (JSON.stringify(formPayload()) !== loadedForm) {
+    setStatus("Not confirmed: this page has unsaved changes. Save them first, then confirm.", "bad");
+    return;
+  }
+  setStatus("");
+  openConfirm({
+    tx: e,
+    done: (body) => {
+      App.setFlash("transactions", confirmedText(body), body.uid);
+      editing = null;
+      App.returnToList(LIST, App.BALANCE_PAGE_RE);
+    },
+    gone: (status) => {
+      if (status === 404) {
+        setStatus("This transaction no longer exists (it may have been deleted).", "bad");
+        return;
+      }
+      App.showConflict(conflictBox,
+        "This transaction was changed after you opened this page (in another tab or by someone else), so it was not confirmed. Reload to see the latest values, then confirm again if you still want to.",
+        () => enterForm({ uid: e.uid }));
+      setStatus("Not confirmed: changed elsewhere.", "bad");
+    },
+  });
+}
+
 // ---- List page: /transactions ---------------------------------------------
+// It shows recorded transactions, or planned ones with ?status=planned: those
+// are all loaded, soonest first, so the ones past their date are on top.
 
 function filterParams() {
   const params = new URLSearchParams();
@@ -1247,6 +1419,7 @@ function filterParams() {
   if ($select("#filter-type").value) params.set("type", $select("#filter-type").value);
   const q = $input("#filter-q").value.trim();
   if (q) params.set("q", q);
+  if (plannedView) params.set("status", "planned");
   return params;
 }
 
@@ -1296,7 +1469,7 @@ function renderTotals(items: Transaction[]) {
   if (!sums.size) return;
   const title = document.createElement("div");
   title.className = "totals-title";
-  title.textContent = "Totals of the loaded rows";
+  title.textContent = plannedView ? "Planned totals, not recorded yet" : "Totals of the loaded rows";
   title.title = "Transfers, asset purchases, the principal of debt repayments and asset sales, balance adjustments and beginning balances are excluded; returns on investment and asset sale gains count as received, debt interest and fees and asset sale losses as spent.";
   totalsEl.append(title);
   for (const [code, { scale, expense, income }] of sums) {
@@ -1306,7 +1479,7 @@ function renderTotals(items: Transaction[]) {
     cur.className = "totals-cur";
     cur.textContent = App.currencyText(code);
     row.append(cur);
-    for (const [label, v, sign] of [["Spent", expense, "−"], ["Received", income, "+"]] as const) {
+    for (const [label, v, sign] of [[plannedView ? "Planned spending" : "Spent", expense, "−"], [plannedView ? "Planned income" : "Received", income, "+"]] as const) {
       const item = document.createElement("span");
       item.className = "totals-item";
       const l = document.createElement("span");
@@ -1361,25 +1534,90 @@ async function loadCategoriesList() {
 // add/edit round trips, reloads and the back button. Without a range in the
 // URL the list shows the date range last applied on any transaction list
 // (within 24 hours), else the current month (issue #183).
+// Planned transactions are usually after that range, so their view shows all
+// dates unless its URL has a range, and does not change the remembered one.
 async function enterList(_params: RouteParams, query: URLSearchParams) {
-  const range = App.dateFilter(query);
+  clearTimeout(searchTimer);
+  showView(query.get("status") === "planned");
+  const range = plannedView && !query.has("from") && !query.has("to") ? { from: "", to: "" } : App.dateFilter(query);
   $input("#filter-from").value = range.from;
   $input("#filter-to").value = range.to;
   const ft = query.get("type") || "";
-  $select("#filter-type").value = [...$select("#filter-type").options].some((o) => o.value === ft) ? ft : "";
+  $select("#filter-type").value = [...$select("#filter-type").options].some((o) => o.value === ft && !o.disabled) ? ft : "";
   $input("#filter-q").value = query.get("q") || "";
   const highlight = App.takeFlash("transactions");
+  if (plannedView) $("#flash-transactions").querySelector("a")?.remove(); // "Show planned"
+  updateViewLinks();
+  loadPastCount();
   await loadTransactions(highlight);
 }
 
+// Switch the list between recorded and planned. The rows of the other view go
+// at once, so they are never shown under the wrong name.
+function showView(planned: boolean) {
+  if (planned !== plannedView) {
+    renderRows([], null, true);
+    totalsEl.replaceChildren();
+    loaded = [];
+    nextCursor = null;
+  }
+  plannedView = planned;
+  for (const [id, on] of [["#tx-recorded", !planned], ["#tx-planned", planned]] as const) {
+    $(id).classList.toggle("active", on);
+    if (on) $(id).setAttribute("aria-current", "page"); else $(id).removeAttribute("aria-current");
+  }
+  $("#tx-posting-head").hidden = !planned;
+  // Types recorded by the server can't be planned.
+  for (const o of $select("#filter-type").options) {
+    if (SERVER_TYPES.has(o.value as TransactionType)) o.hidden = o.disabled = planned;
+  }
+}
+
+// The other view keeps the search and the type; the dates belong to each view.
+function updateViewLinks() {
+  const q = $input("#filter-q").value.trim(), type = $select("#filter-type").value;
+  const href = (planned: boolean) => {
+    const p = new URLSearchParams();
+    if (planned) p.set("status", "planned");
+    if (type && !(planned && SERVER_TYPES.has(type as TransactionType))) p.set("type", type);
+    if (q) p.set("q", q);
+    return LIST + (p.toString() && "?" + p);
+  };
+  $link("#tx-recorded").href = href(false);
+  $link("#tx-planned").href = href(true);
+}
+
+// How many planned transactions are past their date, on the Planned link of
+// both views, whatever the filters. Without it the list works the same.
+let pastGen = 0;
+async function loadPastCount() {
+  const my = ++pastGen;
+  let n = 0;
+  try {
+    const { res, body } = await fetchAll(new URLSearchParams({ status: "planned", to: new Date().toISOString() }), () => my === pastGen);
+    if (res.ok) n = body.transactions.length;
+  } catch (_) { /* no count */ }
+  if (my !== pastGen) return;
+  const badge = $("#tx-past");
+  badge.textContent = n === 1 ? "1 past its date" : `${n} past their date`;
+  badge.hidden = n === 0;
+}
+
+function refreshList() {
+  loadPastCount();
+  return loadTransactions();
+}
+
 function applyFilters() {
-  App.rememberDateFilter($input("#filter-from").value, $input("#filter-to").value);
+  if (!plannedView) App.rememberDateFilter($input("#filter-from").value, $input("#filter-to").value);
   const q = new URLSearchParams();
+  if (plannedView) q.set("status", "planned");
   if ($input("#filter-from").value) q.set("from", $input("#filter-from").value);
   if ($input("#filter-to").value) q.set("to", $input("#filter-to").value);
   if ($select("#filter-type").value) q.set("type", $select("#filter-type").value);
   if ($input("#filter-q").value.trim()) q.set("q", $input("#filter-q").value.trim());
   App.replaceQuery(q.toString());
+  updateViewLinks();
   $("#flash-transactions").hidden = true;
   loadTransactions();
 }
@@ -1400,10 +1638,28 @@ function amountSign(t: TransactionType, e: Transaction): string {
   }
 }
 
-// One list row, with an Edit/Share menu (balance adjustments too).
+// How a planned row becomes recorded, and in words when its date has passed.
+function postingCell(e: Transaction) {
+  const td = cell("", "posting");
+  const how = document.createElement("span");
+  how.textContent = e.auto_post ? "Automatic" : "Manual";
+  how.title = e.auto_post ? "Recorded by itself on its date" : "Stays planned until you confirm it";
+  td.append(how);
+  if (new Date(e.spent_at).getTime() <= Date.now()) {
+    const mark = document.createElement("span");
+    mark.className = e.auto_post ? "badge past-due" : "badge over";
+    mark.textContent = e.auto_post ? "Due, not posted yet" : "Overdue, confirm it";
+    td.append(" ", mark);
+  }
+  return td;
+}
+
+// One list row, with an Edit/Share menu (balance adjustments too); a planned
+// one can also be confirmed there.
 function transactionRow(e: Transaction, highlightUID?: string | null) {
   const tr = document.createElement("tr");
   tr.dataset.uid = String(e.uid);
+  const planned = e.status === "planned";
   if (highlightUID && e.uid === highlightUID) tr.classList.add("just-saved");
   // The date is in the day heading; the full date and time on hover.
   const timeTd = cell(App.fmtTime(e.spent_at), "time");
@@ -1437,6 +1693,7 @@ function transactionRow(e: Transaction, highlightUID?: string | null) {
         line.textContent = l.text;
         box.append(line);
       }
+      if (planned && e.rate_source !== "manual") box.append(Object.assign(document.createElement("span"), { textContent: "estimate" }));
       amountTd.append(box);
     }
     amountTd.title = [
@@ -1468,8 +1725,8 @@ function transactionRow(e: Transaction, highlightUID?: string | null) {
   if (e.close_account) {
     const cl = document.createElement("span");
     cl.className = "foreign-amt";
-    cl.textContent = "account closed";
-    cl.title = "Last repayment: the card or loan was closed (hidden from balances)";
+    cl.textContent = planned ? "closes the account" : "account closed";
+    cl.title = `Last repayment: the card or loan ${planned ? "will be" : "was"} closed (hidden from balances)`;
     amountTd.append(cl);
   }
   if (e.gain_loss || e.entire_asset_sale) {
@@ -1494,6 +1751,7 @@ function transactionRow(e: Transaction, highlightUID?: string | null) {
   if (fxRow) tr.classList.add("fx-row");
   acctTd.classList.add("acct");
   tr.append(timeTd, typeTd, amountTd, cell(fxRow ? `${App.currencyText(e.currency)} → ${App.currencyText(e.to_currency ?? "")}` : App.currencyText(e.currency), "cur"), acctTd, cell(categoryText(e), "cat"), cell(e.note || "", "note"));
+  if (plannedView) tr.append(postingCell(e));
   const actions = document.createElement("td");
   actions.className = "actions-cell";
   // One actions menu (issue #276); Delete is on the edit page.
@@ -1501,6 +1759,7 @@ function transactionRow(e: Transaction, highlightUID?: string | null) {
     editHref: `/transactions/${encodeURIComponent(e.uid)}/edit`,
     shareInfo: () => shareInfo(e),
     label: `Actions for ${e.amount} ${e.currency}${e.note ? ", " + e.note : ""}`,
+    onConfirm: planned ? () => confirmFromList(e) : undefined,
   }));
   tr.append(actions);
   return tr;
@@ -1535,7 +1794,7 @@ function dayGroup(key: string, d: Date): DayGroup {
   const spentTd = cell("", "num day-spent");
   const curTd = cell("", "day-cur");
   const rest = cell("", "day-rest");
-  rest.colSpan = 4;
+  rest.colSpan = plannedView ? 5 : 4;
   head.append(th, spentTd, curTd, rest);
   body.append(head);
   return { body, items: [], spentTd, curTd };
@@ -1563,12 +1822,12 @@ function fillDaySpent(g: DayGroup) {
   if (amounts.length) {
     const label = document.createElement("span");
     label.className = "day-spent-label";
-    label.textContent = "Spent";
+    label.textContent = plannedView ? "Planned" : "Spent";
     amounts[0].prepend(label, " ");
   }
   g.spentTd.replaceChildren(...amounts);
   g.curTd.replaceChildren(...codes);
-  g.spentTd.title = amounts.length ? "Spent on this day in the loaded rows: expenses, debt interest and fees, and asset sale losses" : "";
+  g.spentTd.title = amounts.length ? `${plannedView ? "Planned spending" : "Spent"} on this day in the loaded rows: expenses, debt interest and fees, and asset sale losses` : "";
 }
 
 // Put rows into their day groups; reset starts the list over. The list is
@@ -1607,7 +1866,7 @@ function shareInfo(e: Transaction): ShareInfo {
   if (e.note) parts.push(`“${e.note}”`);
   const uid = encodeURIComponent(e.uid);
   return {
-    summary: `${TYPE_LABEL[e.type] || e.type} transaction: ${parts.join(" · ")}`,
+    summary: `${e.status === "planned" ? "Planned " : ""}${TYPE_LABEL[e.type] || e.type} transaction: ${parts.join(" · ")}`,
     kind: "Transaction", uid: e.uid,
     api: `/api/transactions/${uid}`, mcp: "get_transaction",
     url: `${location.origin}/transactions/${uid}/edit`,
@@ -1624,13 +1883,41 @@ async function fetchPage(cursor: string | null): Promise<{ res: Response; body: 
   return { res, body: await res.json() };
 }
 
+// GET every page of a list. It stops early once wanted() says that the result
+// will be dropped.
+async function fetchAll(params: URLSearchParams, wanted: () => boolean): Promise<{ res: Response; body: Reply<TransactionList> }> {
+  params.set("limit", "1000");
+  const all: Transaction[] = [];
+  for (;;) {
+    const res = await fetch("/api/transactions?" + params);
+    const body: Reply<TransactionList> = await res.json();
+    if (!res.ok) return { res, body };
+    all.push(...body.transactions);
+    if (!body.next_cursor || !wanted()) return { res, body: { ...body, transactions: all, count: all.length } };
+    params.set("cursor", body.next_cursor);
+  }
+}
+
+// All planned rows, soonest first (the API lists newest first).
+async function fetchPlanned(my: number) {
+  const reply = await fetchAll(filterParams(), () => my === gen);
+  if (reply.res.ok) reply.body.transactions.reverse().sort((a, b) => Date.parse(a.spent_at) - Date.parse(b.spent_at));
+  return reply;
+}
+
 function showListState() {
   const searching = $input("#filter-q").value.trim() !== "";
-  if (loaded.length === 0) {
+  if (loaded.length === 0 && plannedView && !searching) {
+    listStatus.textContent = $input("#filter-from").value || $input("#filter-to").value || $select("#filter-type").value
+      ? "No planned transactions match these filters."
+      : "Nothing planned. To plan a transaction, add one with a date that is still to come.";
+  } else if (loaded.length === 0) {
     // Explain what search looks at, now the placeholder no longer does (issue #283).
     listStatus.textContent = searching
-      ? "No transactions match the search. Every word must appear in the note, a balance name, the category, the type, a currency or the import reference; a number also matches the amount. Try fewer words or a wider date range."
+      ? `No ${plannedView ? "planned " : ""}transactions match the search. Every word must appear in the note, a balance name, the category, the type, a currency or the import reference; a number also matches the amount. Try fewer words or a wider date range.`
       : "No transactions yet.";
+  } else if (plannedView) {
+    listStatus.textContent = `${loaded.length} planned transaction${loaded.length === 1 ? "" : "s"}, soonest first.`;
   } else if (nextCursor) {
     listStatus.textContent = `Showing the ${loaded.length} most recent transactions, newest first.`;
   } else {
@@ -1648,7 +1935,7 @@ async function loadTransactions(highlightUID?: string | null) {
   loadMoreBtn.hidden = true;
   try {
     const [{ res, body }] = await Promise.all([
-      fetchPage(null),
+      plannedView ? fetchPlanned(my) : fetchPage(null),
       loadCategoriesList(),
       App.loadCurrencies(), // cached; flags for the Currency column
     ]);
@@ -1796,6 +2083,13 @@ $select("#currency").addEventListener("change", updateSplitTotal);
 $button("#now-btn").addEventListener("click", setNow);
 $button("#cancel-btn").addEventListener("click", cancelForm);
 $button("#delete-btn").addEventListener("click", deleteFromForm);
+$button("#confirm-btn").addEventListener("click", confirmFromForm);
+$form("#confirm-form").addEventListener("submit", submitConfirm);
+$button("#confirm-cancel").addEventListener("click", closeConfirm);
+confirmDate.addEventListener("input", showConfirmTime);
+confirmDialog.addEventListener("cancel", (ev) => { if (confirmBusy) ev.preventDefault(); });
+confirmDialog.addEventListener("close", () => { confirming = null; });
+window.addEventListener("popstate", closeConfirm); // it belongs to the page left
 form.addEventListener("submit", submitTransaction);
 // Filters apply as soon as they change; there is no Filter button (issue
 // #283). Search waits for a pause in typing; Enter applies it at once.
@@ -1803,7 +2097,7 @@ form.addEventListener("submit", submitTransaction);
 let searchTimer: number | undefined;
 function applyNow() { clearTimeout(searchTimer); applyFilters(); }
 $form("#filter-form").addEventListener("submit", (ev) => { ev.preventDefault(); applyNow(); });
-$input("#filter-q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(applyFilters, 300); });
+$input("#filter-q").addEventListener("input", () => { updateViewLinks(); clearTimeout(searchTimer); searchTimer = setTimeout(applyFilters, 300); });
 $input("#filter-q").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); applyNow(); } });
 for (const id of ["#filter-from", "#filter-to", "#filter-type"]) $(id).addEventListener("change", applyNow);
 $button("#filter-clear").addEventListener("click", () => {

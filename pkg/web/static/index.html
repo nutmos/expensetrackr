@@ -76,6 +76,10 @@
         <h2>Transactions</h2>
         <a href="/transactions/new" id="tx-add-btn" class="button add-btn" title="Add a transaction">+ Add transaction</a>
       </div>
+      <nav class="tx-status" aria-label="Recorded or planned">
+        <a href="/transactions" id="tx-recorded" class="report-tab">Recorded</a>
+        <a href="/transactions?status=planned" id="tx-planned" class="report-tab">Planned <span id="tx-past" class="badge past-due" hidden></span></a>
+      </nav>
       <form id="filter-form" class="filters tx-filters" role="search" aria-label="Filter transactions">
         <label class="filter-search">Search <input type="search" id="filter-q" maxlength="200" placeholder="Search" title="Every word must appear in the note, a balance name, the category, the type, a currency or the import reference; a number also matches the amount" autocomplete="off"></label>
         <label>From <input type="date" id="filter-from"></label>
@@ -96,7 +100,7 @@
         </label>
         <button type="button" id="filter-clear" class="link-btn">Clear filters</button>
       </form>
-      <p id="flash-transactions" class="flash" role="status" hidden></p>
+      <p id="flash-transactions" class="flash" role="status" tabindex="-1" hidden></p>
       <p id="list-status" class="muted"></p>
       <div class="table-wrap">
         <table id="transaction-table">
@@ -109,6 +113,7 @@
               <th>Account</th>
               <th>Category</th>
               <th>Note</th>
+              <th id="tx-posting-head" hidden>Posting</th>
               <th></th>
             </tr>
           </thead>
@@ -296,6 +301,7 @@
         </div>
         <div class="actions">
           <button type="submit" id="submit-btn">Save transaction</button>
+          <button type="button" id="confirm-btn" class="secondary" hidden>Confirm…</button>
           <button type="button" id="cancel-btn" class="secondary">Cancel</button>
           <button type="button" id="delete-btn" class="danger" hidden>Delete</button>
           <span id="form-status" role="status"></span>
@@ -303,6 +309,24 @@
       </form>
     </section>
     </div>
+
+    <!-- Confirm a planned transaction, from the list or its edit page -->
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-msg">
+      <form id="confirm-form" novalidate>
+        <h3 id="confirm-title">Confirm transaction?</h3>
+        <p id="confirm-msg"></p>
+        <label>Date it happened
+          <input type="date" id="confirm-date" aria-describedby="confirm-when confirm-note">
+        </label>
+        <p class="muted small" id="confirm-when" aria-live="polite"></p>
+        <p class="muted small" id="confirm-note"></p>
+        <p id="confirm-error" class="error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" id="confirm-submit">Confirm</button>
+          <button type="button" id="confirm-cancel" class="secondary">Cancel</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- /balances: browse only -->
     <div id="view-balances" class="view" hidden>

@@ -53,7 +53,7 @@ test.describe("planned transactions", () => {
     await expect(note(page)).toHaveText(/^Planned: the balances move on \d\d \w{3} \d{4} .+, not when you save\. Lowers/);
     await save(page);
 
-    await expect(flash(page)).toHaveText(/^Saved as planned: 40\.00 USD \(Expense\), .+ It is not listed until it is posted\.$/);
+    await expect(flash(page)).toHaveText(/^Saved as planned: 40\.00 USD \(Expense\), .+ It is listed under Planned until it is posted\. Show planned$/);
     expect(await plannedRows(api)).toMatchObject([{ amount: "40.00", status: "planned", auto_post: true }]);
     expect((await api.getBalance(wallet.uid)).balance).toBe("100.00");
   });
@@ -66,7 +66,7 @@ test.describe("planned transactions", () => {
     await expect(note(page)).toContainText("the balances move once you confirm it");
     await save(page);
 
-    await expect(flash(page)).toContainText("It is not listed until you confirm it.");
+    await expect(flash(page)).toContainText("It is listed under Planned until you confirm it.");
     expect(await plannedRows(api)).toMatchObject([{ status: "planned", auto_post: false }]);
     expect((await api.getBalance(wallet.uid)).balance).toBe("100.00");
   });
