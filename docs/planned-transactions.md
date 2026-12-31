@@ -2,8 +2,8 @@
 
 [← Back to the README](../README.md) · [All docs](README.md)
 
-> **Status: in progress.** Steps 1 to 3 of the [work breakdown](#work-breakdown)
-> are implemented, but the API cannot create a planned transaction yet. This page is the plan for issue
+> **Status: implemented.** All steps of the [work breakdown](#work-breakdown)
+> are done. This page is the design for issue
 > [#386](https://github.com/nutmos/expensetrackr/issues/386): transactions that
 > are planned but have not happened yet. Each part is a sub-issue of it.
 
@@ -105,7 +105,8 @@ A planned cross-currency transfer dated in the future is converted at the latest
 rate, which is only an estimate. When it is posted, a **market** rate is looked
 up again for the final date; a **manual** `to_amount` is kept. This needs care:
 `ConvertTransfer` keeps the stored conversion when amount, balances and local
-date are unchanged, which is exactly the case when the job posts a transfer. Going from planned to posted must bypass that shortcut. If no
+date are unchanged, which is exactly the case when the job posts a transfer. Going from planned to posted must bypass that shortcut.
+While planned, the estimated `to_amount` sent back unchanged counts as omitted, so a client that returns what it read does not make it manual. If no
 rate is available it stays planned: a request gets the usual 422 / 502 / 503,
 and the job tries again later.
 
@@ -164,7 +165,8 @@ planned rows are returned only on request. In the store the zero value of
   otherwise. It combines with the other filters. The order stays newest first.
 - **`POST /api/transactions/:uid/confirm`** posts a planned transaction now: a
   manual one that happened, or an automatic one ahead of its date.
-  - Optional body `{"spent_at": "…"}`: when it really happened. Without it, the
+  - Optional body `{"spent_at": "…"}`: when it really happened; 422 if that is in
+    the future (5 minutes are allowed for clocks that differ). Without it, the
     planned time is kept if it has passed, else the current time is used, in the
     stored offset.
   - Optional `If-Match` (409 when stale), like `/balances/:uid/hide`. Confirming a

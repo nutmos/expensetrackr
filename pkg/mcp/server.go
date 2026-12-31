@@ -56,7 +56,9 @@ Rules:
 - Every balance has one beginning_balance row (the amount it started with), written when the balance is created; it cannot be created or deleted, but its amount, adjustment_direction, date and note can be edited, which moves the balance by the difference. Recording a transaction dated before it moves it back to that date.
 - create_balance / update_balance add and edit balances (accounts, cards, assets, loans). Check list_balances (include_hidden) before creating one, to avoid duplicates.
 - Setting a balance's balance or debt overrides what transactions did and records a balance_adjustment; prefer recording the missing transaction, and confirm an override with the user.
-- Confirm with the user before deleting a transaction.`
+- Confirm with the user before deleting a transaction.
+- Something that has not happened yet (e.g. next month's rent) is status planned, not posted.
+- Before recording a payment or importing a statement, look for it in list_transactions on the same balance: a planned one near that date and amount (confirm_transaction it; update_transaction first if the real amount differs), or one already posted, e.g. automatically. Do not add a duplicate; ask if unsure.`
 
 // Server is an MCP server exposing Tools. Serve handles one client.
 type Server struct {

@@ -64,17 +64,28 @@ The code is `transaction.Effects` (signs) and
 
 A **planned** transaction (`"status": "planned"`, see
 [planned-transactions.md](planned-transactions.md)) has not happened yet, so it
-has `"adjusts_balances": false` and moves nothing. The store supports this;
-the API does not accept `status` yet.
+has `"adjusts_balances": false` and moves nothing. Set `status` with POST, PUT or
+bulk import ([api.md](api.md)).
 
 - **Create, edit, delete while planned:** no balance changes, and no balance's
   version goes up. The balances and currencies are still checked, with the
   same 422 errors as below.
 - **Planned → posted:** the full effect is applied, as if it had just been
   created. **Posted → planned:** the full effect is reversed.
+- **Confirmed by the user:** `POST /api/transactions/:uid/confirm` posts it now
+  ([api.md](api.md)). Confirming a posted one changes nothing, so the effect
+  is applied once.
 - **Only when posted** does it hide a balance (`close_account`,
   `entire_asset_sale`) or move a beginning balance back (§2a). Planning it
   again undoes neither.
+- **Posted by the server:** with `auto_post`, a job in the server (at startup,
+  then every minute) posts it once `spent_at` has arrived, keeping `spent_at`
+  and everything else. It is an ordinary versioned update, so one that was
+  edited, made manual, confirmed or deleted meanwhile is left alone, and two
+  servers post it once. If it cannot be posted it stays planned, the server
+  logs its uid and the reason (no amounts, names or notes), and it is retried
+  after 1 minute, then at doubling intervals up to 1 hour; editing it retries
+  at once. A disabled user's transactions wait until the account is active.
 - **It still uses its balances and category:** a balance's currency cannot
   change and a category cannot be deleted because of it, and deleting a
   balance deletes it.

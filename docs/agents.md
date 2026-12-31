@@ -4,7 +4,7 @@
 
 Agent skills shipped in [`skills/`](../skills) and how agents authenticate.
 For MCP clients (Claude Desktop, Claude Code, Cursor, ...) there is also an
-MCP server with tools to list, get, create, update and delete transactions:
+MCP server with tools to list, get, create, update, confirm and delete transactions:
 see [MCP server](mcp.md).
 
 [`skills/expensetrackr-api/`](../skills/expensetrackr-api/SKILL.md) is an agent
@@ -60,6 +60,28 @@ TypeScript skill (compiler errors, strict mode, tooling) copied from
 its source is
 [sickn33/agentic-awesome-skills](https://github.com/sickn33/agentic-awesome-skills).
 Only `SKILL.md` is included, not the upstream repo's supporting files.
+
+[`skills/code-review-skill/`](../skills/code-review-skill/SKILL.md) is a general
+code review skill (review process, severity labels, per-language guides)
+vendored from
+[awesome-skills/code-review-skill](https://github.com/awesome-skills/code-review-skill)
+(commit `4850184`, MIT, see its
+[`LICENSE`](../skills/code-review-skill/LICENSE)). Some of its guides are partly
+in Chinese. To update it, copy `SKILL.md`, `LICENSE`, `assets/`, `reference/` and
+`scripts/pr-analyzer.py` over these, then narrow `allowed-tools` again: upstream
+allows all of `Bash` and `WebFetch`, and here only `git diff`, `git log` and
+`git show` run without a prompt.
+
+Its guides are general advice too: where one differs from this project's
+conventions (see
+[`backend-developer.md`](../.claude/agents/backend-developer.md)), the project
+wins. For example, `reference/go.md` uses a `switch` without a tag where this
+repo prefers `if`/`else if`. The optional diff summary in its `SKILL.md` asks
+before it runs; from the repo root, the command is:
+
+```sh
+git diff main...HEAD | python3 skills/code-review-skill/scripts/pr-analyzer.py
+```
 
 **API tokens** are the simpler option for agents: create one in
 **Settings → API tokens** (e.g. named "Expense agent", scope `read` or

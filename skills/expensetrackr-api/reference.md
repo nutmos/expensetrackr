@@ -17,6 +17,8 @@ Contents: [Server](#server) · [Auth](#auth) · [Conventions](#conventions) ·
 - Default base URL `http://127.0.0.1:8080` (server flag `-addr` /
   `EXPENSE_ADDR`). Point agents elsewhere with `EXPENSETRACKR_URL`.
 - `GET /api/healthz` → `{"status":"ok"}` (no login) to check it is up.
+- `GET /api/readyz` → `{"status":"ok","commit":"…"}` (no login), 503 when the
+  database doesn't answer; `commit` is the build's git hash or `unknown`.
 - Data (transactions, balances, categories) is **per user**: each account
   only sees and edits its own rows.
 
@@ -34,8 +36,8 @@ Contents: [Server](#server) · [Auth](#auth) · [Conventions](#conventions) ·
 curl -sS -b "$JAR" -c "$JAR" "$BASE/api/auth/me" | jq '{username, display_name}'
 ```
 
-Public without a session: login, register, logout, healthz, the OpenAPI
-documents. Everything else is 401 without a valid cookie.
+Public without a session: login, register, logout, healthz, readyz, the
+OpenAPI documents. Everything else is 401 without a valid cookie.
 
 CSRF guard (POST/PUT/DELETE/PATCH on `/api/*`), in this order:
 
@@ -154,7 +156,7 @@ curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code}\n' -X DELETE "$BASE/a
 An expense category may have a monthly `budget` (with `budget_currency`,
 default the user's base currency); a PUT without `budget` removes it.
 `GET /api/reports/budgets?month=YYYY-MM` returns spent / remaining / percent per
-budgeted category.
+budgeted category, and apart from them `planned`: the month's planned expenses.
 
 DELETE or a type change of a category used by any transaction is 409; clear
 or change `category_uid` on those transactions first (ask the user).
@@ -191,9 +193,15 @@ types. It is read-only: never send it back (400 unknown field).
 **Input fields** (POST and PUT): `type, amount, currency, balance_uid,
 to_balance_uid, category_uid, spent_at, note, to_amount, to_currency, import_ref,
 foreign_amount, foreign_currency, interest_amount, fee_amount, gain_loss,
-entire_asset_sale, close_account, splits` (+ optional `version` instead of `If-Match` on PUT). `import_ref` (≤ 200 chars) is
+entire_asset_sale, close_account, splits, status, auto_post` (+ optional `version` instead of `If-Match` on PUT). `import_ref` (≤ 200 chars) is
 unique per balance: 409 `duplicate_import_ref` on POST/PUT. On PUT, omitting it keeps it
 and `""` clears it.
+
+`status` is `posted` (default) or `planned`: not happened yet, so no balance
+moves until it is posted (confirm it, or PUT `"status":"posted"`). `auto_post` (default `true`)
+says whether the server posts it on its date. On PUT, omitting either keeps it.
+The list shows posted only; use `?status=planned` or `?status=all`. Not allowed
+as `planned`: balance adjustments and beginning balances (422).
 
 ### Bulk: `POST /api/transactions/bulk`
 
@@ -228,13 +236,15 @@ existed; editing/deleting those doesn't move balances.
 | `tz` | Time zone for date-only `from`/`to`: IANA name (`Asia/Bangkok`) or offset (`+07:00`); default UTC |
 | `type` | `expense`, `income`, `transfer`, `asset_purchase`, `return_on_investment`, `asset_sale`, `repay_debt`, `balance_adjustment`, `beginning_balance` |
 | `category_uid` | one category |
+| `balance_uid` | transactions from or to one balance |
+| `status` | `posted` (default), `planned` or `all` |
 | `q` | search words (≤ 10 words, ≤ 200 chars, case-insensitive); every word must appear in the note, a balance name, the category name, `import_ref`, the type or a currency code; a number (`120.50`) also matches the amount exactly |
 | `limit` | 1–5000, default 500 |
+| `cursor` | `next_cursor` of the previous page |
 
-Newest first by `spent_at` instant. Response `{"transactions":[…],"count":n}`.
-Invalid params → 400 with `fields`. No balance filter and no pagination
-cursor: filter by `balance_uid` client-side and narrow `from`/`to` when
-`count` hits `limit`.
+Newest first by `spent_at` instant. Response
+`{"transactions":[…],"count":n,"next_cursor":…}` (`null` on the last page).
+Invalid params → 400 with `fields`.
 
 ```bash
 # Spending per currency in October (expenses only)
@@ -286,6 +296,14 @@ Same body rules as POST, plus the version (SKILL.md "Edit"). Notes:
 Reverses the balance effect; for a `balance_adjustment` that reverts the
 manual change it recorded. A `beginning_balance` cannot be deleted (409
 `beginning_balance_undeletable`).
+
+### Confirm: `POST /api/transactions/{uid}/confirm` → 200 + `ETag`
+
+Posts a planned transaction now, as it is. No body needed; `{"spent_at":"…"}`
+says when it really happened, not in the future (otherwise the planned time if it has passed, else
+now). A posted one is returned unchanged, so retrying is safe. Optional
+`If-Match` (409 if it changed while still planned). To change other fields too,
+use PUT with `"status":"posted"`.
 
 ### Same-currency transfer with `to_amount`
 

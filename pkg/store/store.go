@@ -147,6 +147,10 @@ func CreateTestSchema(url string) (schemaURL string, drop func() error, err erro
 	return helper.WithSearchPath(url, schema), drop, nil
 }
 
+// Ping asks the database for an answer, over a connection from the pool; ctx
+// bounds the wait, for a free connection too.
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
