@@ -36,7 +36,7 @@ Everything under `/api` needs a valid session or API token (401 JSON
 `{"error":"authentication required","code":"unauthenticated"}`) **except**:
 
 - `POST /api/auth/login`, `POST /api/auth/register` (handler enforces first-run), `POST /api/auth/logout`
-- `GET /api/healthz`
+- `GET /api/healthz`, `GET /api/readyz` (which also ignores any cookie or token sent)
 - `GET /api/openapi.yaml`, `GET /api/openapi.json` and the Swagger UI at `/swagger/` — the API
   description contains no data, so it stays public (and "Try it out" works once logged in, since the
   browser sends the cookie).
