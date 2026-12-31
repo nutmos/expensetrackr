@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
@@ -41,10 +42,11 @@ type InvestmentRow struct {
 	// SumMinor is the sum of the amounts: signed for beginning balances and
 	// adjustments (a decrease is negative), the principal for a sale, and
 	// what the asset received for a transfer in.
-	SumMinor   *big.Int
-	GainMinor  *big.Int // asset_sale only: the signed sum of gain_loss (0 without any); nil otherwise
-	EntireSale bool     // asset_sale only: one of them sold the whole asset
-	Count      int64
+	SumMinor     *big.Int
+	GainMinor    *big.Int  // asset_sale only: the signed sum of gain_loss (0 without any); nil otherwise
+	LastAt       time.Time // when the last of them was spent
+	EntireSaleAt time.Time // asset_sale only: when the last sale of the whole asset was; zero without one
+	Count        int64
 }
 
 // InvestmentFigures are the figures of one asset, or of several together.
@@ -71,7 +73,7 @@ type InvestmentIncome struct {
 // InvestmentAsset is the return of one asset, in its own currency.
 type InvestmentAsset struct {
 	Balance BalanceRef `json:"balance"`
-	Sold    bool       `json:"sold"` // hidden, with a posted sale of the whole asset
+	Sold    bool       `json:"sold"` // hidden, with a posted sale of the whole asset and nothing bought since
 	InvestmentFigures
 	IncomeByCurrency []InvestmentIncome `json:"income_by_currency"` // alphabetical
 	// Converted is the same figures in Conversion.Currency at the latest
@@ -265,12 +267,15 @@ func buildInvestmentAsset(b balance.Balance, rows []InvestmentRow, rates DayRate
 	scale := max(targetScale(b.Currency), b.Scale)
 	returns := map[paidOn]*big.Rat{}
 	byCurrency := map[string]*paid{}
-	entireSale := false
+	var soldAt, boughtAt time.Time // the last sale of the whole asset, and the last money put in
 	for _, r := range rows {
 		if r.Currency == b.Currency {
 			scale = max(scale, r.Scale)
 		}
 		v := minorRat(r.SumMinor, r.Scale)
+		if (r.Type == transaction.AssetPurchase || (r.Type == transaction.Transfer && !r.Out)) && r.LastAt.After(boughtAt) {
+			boughtAt = r.LastAt
+		}
 		switch r.Type {
 		case transaction.BeginningBalance, transaction.AssetPurchase:
 			sums.invested.Add(&sums.invested, v)
@@ -290,7 +295,9 @@ func buildInvestmentAsset(b balance.Balance, rows []InvestmentRow, rates DayRate
 			sums.saleResult.Add(&sums.saleResult, gain)
 			sums.takenOut.Add(&sums.takenOut, v)
 			sums.takenOut.Add(&sums.takenOut, gain)
-			entireSale = entireSale || r.EntireSale
+			if r.EntireSaleAt.After(soldAt) {
+				soldAt = r.EntireSaleAt
+			}
 		case transaction.ReturnOnInvestment:
 			k := paidOn{r.Currency, r.Day}
 			if returns[k] == nil {
@@ -309,7 +316,7 @@ func buildInvestmentAsset(b balance.Balance, rows []InvestmentRow, rates DayRate
 	}
 
 	current := minorRat(currentValue(b), b.Scale)
-	sold := b.Hidden && entireSale
+	sold := b.Hidden && !soldAt.IsZero() && !boughtAt.After(soldAt)
 	if sold {
 		// What is left on the balance of a sold asset is written off.
 		sums.valueChange.Sub(&sums.valueChange, current)

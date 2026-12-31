@@ -1316,7 +1316,8 @@ paths:
         that as a percentage of the money put in. The percentage ignores how long the money was
         invested. It also equals `value` + `taken_out` + `income` − `invested`.
 
-        An asset is `sold` when it is hidden and has a posted sale of the entire asset: its value
+        An asset is `sold` when it is hidden and has a posted sale of the entire asset, with no
+        purchase or transfer into it since: its value
         is then 0, and what is left on its balance is taken off `value_change`.
 
         A return paid in another currency is converted at the rate of its day; `converted` and
@@ -3296,7 +3297,7 @@ components:
       required: [balance, sold, invested, value, taken_out, income, sale_result, value_change, total_return, return_percent, income_by_currency, converted, error]
       properties:
         balance: { $ref: '#/components/schemas/ReportBalanceRef' }
-        sold: { type: boolean, description: The balance is hidden and has a posted sale of the entire asset. }
+        sold: { type: boolean, description: 'The balance is hidden and has a posted sale of the entire asset, with nothing put in since.' }
         invested: { type: string, description: 'Beginning balance + asset purchases + transfers in.', example: '12000.00' }
         value: { type: string, description: Current balance; 0 for a sold asset., example: '9500.00' }
         taken_out: { type: string, description: 'Sale proceeds + transfers out.', example: '4600.00' }

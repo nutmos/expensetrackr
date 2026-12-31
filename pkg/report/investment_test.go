@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
@@ -22,9 +23,18 @@ func flow(assetUID common_type.UID, typ transaction.Type, cur string, scale int,
 	return InvestmentRow{AssetUID: assetUID, Type: typ, Currency: cur, Scale: scale, SumMinor: big.NewInt(sum), Count: 1}
 }
 
+func onDay(d int) time.Time { return time.Date(2026, 11, d, 12, 0, 0, 0, time.UTC) }
+
+// lastOn is r with its last transaction on day d of the month sales are on
+// the 10th of.
+func lastOn(d int, r InvestmentRow) InvestmentRow { r.LastAt = onDay(d); return r }
+
 func sale(assetUID common_type.UID, cur string, scale int, principal, gain int64, entire bool) InvestmentRow {
 	r := flow(assetUID, transaction.AssetSale, cur, scale, principal)
-	r.GainMinor, r.EntireSale = big.NewInt(gain), entire
+	r.GainMinor, r.LastAt = big.NewInt(gain), onDay(10)
+	if entire {
+		r.EntireSaleAt = r.LastAt
+	}
 	return r
 }
 
@@ -173,6 +183,36 @@ func TestBuildInvestmentSummaryAsset(t *testing.T) {
 				sale("a", "THB", 2, 50000, 10000, true),
 			},
 			want: [8]string{"500.00", "100.00", "600.00", "0.00", "100.00", "100.00", "200.00", "40.00"},
+		},
+		{
+			name:  "sold, bought again, then hidden",
+			asset: hidden(asset("a", "THB", 2, 20000)),
+			rows: []InvestmentRow{
+				lastOn(11, flow("a", transaction.AssetPurchase, "THB", 2, 70000)),
+				sale("a", "THB", 2, 50000, 10000, true),
+			},
+			want: [8]string{"700.00", "200.00", "600.00", "0.00", "100.00", "0.00", "100.00", "14.29"},
+		},
+		{
+			name:  "sold, then money moved in again",
+			asset: hidden(asset("a", "THB", 2, 20000)),
+			rows: []InvestmentRow{
+				lastOn(9, flow("a", transaction.AssetPurchase, "THB", 2, 50000)),
+				lastOn(11, flow("a", transaction.Transfer, "THB", 2, 20000)),
+				sale("a", "THB", 2, 50000, 0, true),
+			},
+			want: [8]string{"700.00", "200.00", "500.00", "0.00", "0.00", "0.00", "0.00", "0.00"},
+		},
+		{
+			name:  "sold, with a last return after the sale",
+			asset: hidden(asset("a", "THB", 2, 0)),
+			rows: []InvestmentRow{
+				lastOn(9, flow("a", transaction.AssetPurchase, "THB", 2, 50000)),
+				lastOn(11, returned("a", "THB", "2026-11-11", 2, 1000)),
+				sale("a", "THB", 2, 50000, 0, true),
+			},
+			sold: true,
+			want: [8]string{"500.00", "0.00", "500.00", "10.00", "0.00", "0.00", "10.00", "2.00"},
 		},
 		{
 			name:  "hidden without an entire sale is not sold",

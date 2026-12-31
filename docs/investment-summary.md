@@ -81,7 +81,8 @@ Check: 9,500 + 4,600 + 635 − 12,000 = 2,735.
 ### Sold assets
 
 An asset is **sold** when it is hidden and has a posted `asset_sale` with
-`entire_asset_sale`. Showing the asset again makes it an ordinary asset again.
+`entire_asset_sale`, with no purchase or transfer into it dated after that sale.
+Showing the asset again, or buying it again, makes it an ordinary asset again.
 
 The server does not require such a sale to bring the balance to 0. For example,
 an asset bought for 500 and edited up to 600 can be sold with a principal of 500
@@ -115,6 +116,9 @@ a `value` of 0 and what is left on its balance is **written off** from
 - **Income paid straight into an asset** could be recorded until November 2026
   (issue #120). It raised the asset's value, so it counts as a value change. If it
   was new money and not a return, change that transaction into a transfer.
+- **Money put in twice counts twice.** Selling an asset and buying it again with
+  the proceeds adds to `invested`, so the percentage is lower than on the money
+  that was at stake at any one time.
 - **Purchase fees** count only if they are part of the purchase amount.
 
 ## API

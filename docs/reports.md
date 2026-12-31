@@ -436,8 +436,8 @@ every figure is worked out, with an example and the reasons, is in
   `value` + `taken_out` + `income` − `invested`.
 - `return_percent` = `total_return` ÷ `invested`. It ignores how long the money
   was invested, and is `null` when nothing was put in.
-- An asset that is hidden and was sold with **Entire asset sale** is `sold`: its
-  value is 0, whatever its balance says.
+- An asset that is hidden and was sold with **Entire asset sale**, and not bought
+  again since, is `sold`: its value is 0, whatever its balance says.
 
 Parameters, all optional:
 

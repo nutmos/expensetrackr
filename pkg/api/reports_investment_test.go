@@ -104,9 +104,14 @@ func TestInvestmentSummary(t *testing.T) {
 		t.Errorf("by uid: %v", body)
 	}
 
+	// Bought again after the sale, it is not sold any more, though still hidden.
+	mustTx(t, h, `{"type":"asset_purchase","amount":"200","currency":"THB","balance_uid":"`+cash+`","to_balance_uid":"`+gold+`","category_uid":"`+buy+`","spent_at":"2026-10-07T12:00:00+07:00"}`)
+	wantFigures(t, "gold bought again", investments(t, h, "balance_uid="+gold)["assets"].([]any)[0],
+		map[string]any{"sold": false, "invested": "700.00", "value": "200.00", "total_return": "-35.00", "return_percent": "-5.00"})
+
 	// Another target currency.
 	body = investments(t, h, "currency=usd&balance_uid="+gold)
-	wantFigures(t, "in USD", body["combined"], map[string]any{"currency": "USD", "invested": "14.88", "total_return": "-1.04"})
+	wantFigures(t, "in USD", body["combined"], map[string]any{"currency": "USD", "invested": "20.83", "total_return": "-1.04"})
 	// No rate for the target: only what is converted is missing.
 	body = investments(t, h, "currency=VND&balance_uid="+fund)
 	wantFigures(t, "fund without a target rate", body["assets"].([]any)[0], fundWant)

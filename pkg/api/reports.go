@@ -617,13 +617,14 @@ func (s *Server) investmentSummaryReport(c *gin.Context) {
 		}
 	} else {
 		for _, b := range all {
-			switch {
-			case b.Type != balance.TypeOtherAsset:
-			case b.Hidden && includeHidden != "true":
-				hidden++
-			default:
-				assets = append(assets, b)
+			if b.Type != balance.TypeOtherAsset {
+				continue
 			}
+			if b.Hidden && includeHidden != "true" {
+				hidden++
+				continue
+			}
+			assets = append(assets, b)
 		}
 	}
 

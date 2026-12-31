@@ -73,7 +73,7 @@ func renderInvestmentRows(rows []report.InvestmentRow, names map[common_type.UID
 		if r.GainMinor != nil {
 			s += " gain=" + r.GainMinor.String()
 		}
-		if r.EntireSale {
+		if !r.EntireSaleAt.IsZero() {
 			s += " entire"
 		}
 		out = append(out, s+fmt.Sprintf(" x%d", r.Count))
@@ -264,4 +264,29 @@ func TestSumInvestmentFlowsOldIncome(t *testing.T) {
 	wantInvestmentRows(t, f.investmentRows(f.userUID, names, f.gold),
 		"gold beginning_balance THB 2 50000 x1",
 		"gold income THB 2 2500 x1")
+}
+
+// TestSumInvestmentFlowsTimes: a sale of the whole asset is dated apart from
+// later partial ones, so that the report can tell what was bought after it.
+func TestSumInvestmentFlowsTimes(t *testing.T) {
+	f, _, _, _, _ := investmentFixture(t)
+	f.create(at(t, withSale(f.tx("asset_sale", "500", "THB", f.pay, &f.gold), 0, true, false), "2026-10-10T09:00:00+07:00"))
+	f.create(at(t, f.tx("asset_purchase", "20", "THB", f.pay, &f.gold), "2026-10-11T09:00:00+07:00"))
+	f.create(at(t, withSale(f.tx("asset_sale", "5", "THB", f.pay, &f.gold), 0, false, false), "2026-10-12T09:00:00+07:00"))
+	rows, err := f.st.SumInvestmentFlows(context.Background(), f.userUID, []common_type.UID{f.gold.UID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[transaction.Type]string{}
+	for _, r := range rows {
+		got[r.Type] = r.LastAt.UTC().Format("01-02 15:04")
+		if r.Type == transaction.AssetSale {
+			got[r.Type] += ", entire " + r.EntireSaleAt.UTC().Format("01-02 15:04")
+		} else if !r.EntireSaleAt.IsZero() {
+			t.Errorf("%s has an entire sale at %s", r.Type, r.EntireSaleAt)
+		}
+	}
+	if got[transaction.AssetSale] != "10-12 02:00, entire 10-10 02:00" || got[transaction.AssetPurchase] != "10-11 02:00" {
+		t.Errorf("times: %v", got)
+	}
 }
