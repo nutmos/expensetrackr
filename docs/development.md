@@ -36,7 +36,7 @@ so all Go code other than `cmd/` lives under `pkg/`.
 ## Test
 
 ```bash
-make check        # fmt-check + vet + lint + web-check + test
+make check        # versions-check + fmt-check + vet + lint + web-check + test
 # or individually
 make fmt          # gofmt -s -w cmd pkg
 make vet          # go vet ./...
@@ -57,7 +57,8 @@ make test         # go test ./...
 | `vet`       | `go vet ./...`                                              |
 | `fmt`       | `gofmt -s -w cmd pkg`                                       |
 | `fmt-check` | fails if any file needs gofmt                               |
-| `check`     | `fmt-check` + `vet` + `lint` + `web-check` + `test`         |
+| `versions-check` | fails if Postgres (`compose.yaml`, `ci.yml`, `deploy.sh`) or Go (`go.mod`, `Dockerfile`) versions differ |
+| `check`     | `versions-check` + `fmt-check` + `vet` + `lint` + `web-check` + `test`         |
 | `up`        | build the image and start server + Postgres in Docker (`compose.yaml`); wait until healthy |
 | `down`      | stop the Docker server and Postgres; data is kept           |
 | `logs`      | follow the Docker server's logs                             |
@@ -176,7 +177,7 @@ add it to the rule's `files`.
 
 The **CI** workflow ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
 ends with a **CI passed** job that depends on every other job (build, Docker
-image, format check, vet, web type check, tests, race tests, end-to-end tests, lint). It runs even when one of
+image, format check, versions check, vet, web type check, tests, race tests, end-to-end tests, lint). It runs even when one of
 them fails and fails itself unless all of them succeeded (a failed, cancelled
 or skipped job counts as a failure).
 

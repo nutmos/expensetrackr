@@ -86,8 +86,12 @@ fmt-check: ## Fail if any Go file is not gofmt-formatted.
 lint: ## Run golangci-lint (config in .golangci.yml).
 	$(GOLANGCI_LINT) run ./...
 
+.PHONY: versions-check
+versions-check: ## Fail if files name different Postgres or Go versions.
+	@./dev/check-versions.sh
+
 .PHONY: check
-check: fmt-check vet lint web-check test ## fmt-check + vet + lint + web-check + test.
+check: versions-check fmt-check vet lint web-check test ## versions-check + fmt-check + vet + lint + web-check + test.
 
 .PHONY: up
 up: ## Build and start the server + Postgres in Docker (compose.yaml); wait until healthy.

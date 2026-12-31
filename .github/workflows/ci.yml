@@ -49,6 +49,16 @@ jobs:
           go-version-file: go.mod
       - run: make fmt-check
 
+  # Postgres in compose.yaml, this file and deploy.sh, and Go in go.mod and the
+  # Dockerfile, must match; Dependabot updates only some of them (issue #439).
+  versions-check:
+    name: Versions check
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make versions-check
+
   vet:
     name: Vet
     needs: build
@@ -200,7 +210,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [build, docker, fmt-check, vet, web-check, test, race, e2e, lint]
+    needs: [build, docker, fmt-check, versions-check, vet, web-check, test, race, e2e, lint]
     runs-on: ubuntu-latest
     steps:
       - name: Check job results

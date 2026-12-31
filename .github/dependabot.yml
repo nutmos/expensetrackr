@@ -47,3 +47,8 @@ updates:
     groups:
       compose-images:
         patterns: ["*"]
+    # A new major Postgres cannot open the old data: moving to one needs a
+    # planned dump and restore, locally and in production (issue #439).
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
