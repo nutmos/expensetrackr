@@ -55,7 +55,7 @@ func (p UserPreferences) Normalize() (UserPreferences, error) {
 	fieldsErr := validate.Fields{}
 	base, _, msg := money.ParseCurrency(p.BaseCurrency)
 	if base != "" {
-		fieldsErr.Add("base_currency", msg)
+		fieldsErr.Add(FieldBaseCurrency, msg)
 	}
 	p.BaseCurrency = base
 	if len(p.Currencies) > 0 {
@@ -63,7 +63,7 @@ func (p UserPreferences) Normalize() (UserPreferences, error) {
 		for _, c := range p.Currencies {
 			code, _, msg := money.ParseCurrency(c)
 			if msg != "" {
-				fieldsErr.Add("currencies", msg)
+				fieldsErr.Add(FieldCurrencies, msg)
 				break
 			}
 			codes = append(codes, code)
@@ -71,7 +71,7 @@ func (p UserPreferences) Normalize() (UserPreferences, error) {
 		slices.Sort(codes)
 		codes = slices.Compact(codes)
 		if len(codes) > MaxCurrencies {
-			fieldsErr.Add("currencies", fmt.Sprintf("must list at most %d currencies", MaxCurrencies))
+			fieldsErr.Add(FieldCurrencies, fmt.Sprintf("must list at most %d currencies", MaxCurrencies))
 		}
 		p.Currencies = codes
 	} else {
@@ -125,7 +125,7 @@ func DecodePreferences(raw json.RawMessage) (UserPreferences, error) {
 }
 
 func shapeErr(msg string) error {
-	return validate.NewFieldError("preferences", msg)
+	return validate.NewFieldError(FieldPreferences, msg)
 }
 
 // storedPreferences has Preferences' fields without its MarshalJSON, so the

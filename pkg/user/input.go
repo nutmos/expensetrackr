@@ -36,13 +36,13 @@ func (in Input) Validate() (User, error) {
 	fieldsErr := validate.Fields{}
 	var u User
 
-	fieldsErr.AddErr("display_name", u.SetDisplayName(in.DisplayName))
-	fieldsErr.AddErr("username", u.SetUsername(in.Username))
-	fieldsErr.AddErr("email", u.SetEmail(in.Email))
+	fieldsErr.AddErr(FieldDisplayName, u.SetDisplayName(in.DisplayName))
+	fieldsErr.AddErr(FieldUsername, u.SetUsername(in.Username))
+	fieldsErr.AddErr(FieldEmail, u.SetEmail(in.Email))
 
 	// Preference problems are reported as "preferences.<name>" (or
 	// "preferences" for the shape of the value).
-	if err := fieldsErr.Merge("preferences", u.SetPreferences(in.Preferences)); err != nil {
+	if err := fieldsErr.Merge(FieldPreferences, u.SetPreferences(in.Preferences)); err != nil {
 		return User{}, err
 	}
 
@@ -59,7 +59,7 @@ func (u User) Input() Input {
 	return Input{Username: u.Username, Email: u.Email, DisplayName: u.DisplayName, Preferences: json.RawMessage(u.Preferences.StoredJSON())}
 }
 
-var patchFields = map[string]bool{"username": true, "email": true, "display_name": true, "preferences": true}
+var patchFields = map[string]bool{FieldUsername: true, FieldEmail: true, FieldDisplayName: true, FieldPreferences: true}
 
 // readOnly fields may appear in a PATCH (round-tripping a GET response) and
 // are ignored.
@@ -90,9 +90,9 @@ func (in *Input) ApplyPatch(patch map[string]json.RawMessage) error {
 	}
 	isNull := func(raw json.RawMessage) bool { return bytes.Equal(bytes.TrimSpace(raw), []byte("null")) }
 
-	if raw, ok := patch["display_name"]; ok {
+	if raw, ok := patch[FieldDisplayName]; ok {
 		if isNull(raw) {
-			return validate.NewFieldError("display_name", "cannot be null")
+			return validate.NewFieldError(FieldDisplayName, "cannot be null")
 		}
 		if err := json.Unmarshal(raw, &in.DisplayName); err != nil {
 			return &validate.RequestError{Msg: `field "display_name" must be a string`}
@@ -101,7 +101,7 @@ func (in *Input) ApplyPatch(patch map[string]json.RawMessage) error {
 	for _, f := range []struct {
 		name string
 		dst  **string
-	}{{"username", &in.Username}, {"email", &in.Email}} {
+	}{{FieldUsername, &in.Username}, {FieldEmail, &in.Email}} {
 		raw, ok := patch[f.name]
 		if !ok {
 			continue
@@ -116,7 +116,7 @@ func (in *Input) ApplyPatch(patch map[string]json.RawMessage) error {
 		}
 		*f.dst = &s
 	}
-	if raw, ok := patch["preferences"]; ok {
+	if raw, ok := patch[FieldPreferences]; ok {
 		in.Preferences = raw
 	}
 	return nil

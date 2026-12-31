@@ -229,13 +229,13 @@ const MaxSubjectLen = 255
 func (id Identity) Validate() error {
 	fieldsErr := validate.Fields{}
 	if !id.Provider.Valid() {
-		fieldsErr.Add("provider", "must be one of: apple, google")
+		fieldsErr.Add(FieldProvider, "must be one of: apple, google")
 	}
 	sub := strings.TrimSpace(id.ProviderSubject)
 	if sub == "" {
-		fieldsErr.Add("provider_subject", "is required")
+		fieldsErr.Add(FieldProviderSubject, "is required")
 	} else if len(sub) > MaxSubjectLen {
-		fieldsErr.Add("provider_subject", fmt.Sprintf("must be at most %d characters", MaxSubjectLen))
+		fieldsErr.Add(FieldProviderSubject, fmt.Sprintf("must be at most %d characters", MaxSubjectLen))
 	}
 	return fieldsErr.Err()
 }
