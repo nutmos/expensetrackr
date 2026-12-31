@@ -22,6 +22,7 @@ REGISTRY=etr-deploy-test-registry
 REGISTRY_IMAGE=registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
 LAST_GOOD=expensetrackr:last-good
 PREVIOUS_GOOD=expensetrackr:previous
+SAVED=etr-deploy-test-saved
 STUB=etr-deploy-test-stub
 SCENARIOS=(first-install normal-deploy unhealthy unhealthy-migrated failed-backup
   latest two-deploys output-closed client-killed terminated
@@ -50,6 +51,8 @@ docker info >/dev/null 2>&1 || die "Docker is not running"
 found=$(ours)
 [[ -z $found ]] || die "these already exist and may hold real data, so nothing was run:"$'\n'"$found"
 docker container inspect "$REGISTRY" >/dev/null 2>&1 && die "container $REGISTRY already exists (another run?)"
+found=$(docker images --format '{{.Repository}}:{{.Tag}}' "$SAVED")
+[[ -z $found ]] || die "left from a run that was killed; tag as expensetrackr:<tag> again, or remove:"$'\n'"$found"
 for port in 80 443; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then die "port $port is in use"; fi
 done
@@ -111,7 +114,6 @@ unset BACKUP_BUCKET BACKUP_REGION BACKUP_RECIPIENT_CERT BACKUP_ACCESS_KEY_ID BAC
 # --- Cleanup: only what this run created --------------------------------------
 # Images of an earlier deploy on this machine are set aside under names of our
 # own (a tag can be an image's only reference) and named back at the end.
-SAVED=etr-deploy-test-saved
 set_aside() { # image, tag of $SAVED
   docker image inspect "$1" >/dev/null 2>&1 || return 0
   docker tag "$1" "$SAVED:$2"
@@ -119,8 +121,11 @@ set_aside() { # image, tag of $SAVED
 }
 put_back() { # image, tag of $SAVED
   docker image inspect "$SAVED:$2" >/dev/null 2>&1 || return 0
-  docker tag "$SAVED:$2" "$1" && docker rmi "$SAVED:$2" >/dev/null ||
+  if ! docker tag "$SAVED:$2" "$1"; then
     echo "warning: could not restore $1; it is $SAVED:$2" >&2
+  elif ! docker rmi "$SAVED:$2" >/dev/null; then
+    echo "warning: could not remove the tag $SAVED:$2" >&2
+  fi
 }
 RUNNING=
 R=
