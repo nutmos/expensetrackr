@@ -315,3 +315,22 @@ Cloudflare's ranges; keep SSH (22) open for the workflow.
 Leave `LIGHTSAIL_CLOUDFLARE` unset. A domain gets a Let's Encrypt
 certificate (ports 80 and 443 open, DNS pointing at the instance); a bare IP
 gets one from Caddy's internal CA (browsers warn).
+
+## Public uptime alerts
+
+Set `LIGHTSAIL_DOMAIN` to the public hostname as a repository variable or
+repository secret. The **Public readiness** workflow runs outside Lightsail
+without access to the production environment. GitHub schedules it every 15
+minutes on main. Runs can be delayed, and GitHub disables schedules after
+60 days without repository activity in public repositories.
+
+Three failed attempts to get HTTP 200 and JSON status `ok` from
+`/api/readyz`, or a public certificate with 14 days or less remaining,
+open a GitHub issue. A Cloudflare challenge also fails the check. The
+certificate check sees the proxy certificate when Cloudflare is enabled.
+
+Subscribe to issues under **Watch → Custom → Issues** and enable email or
+mobile notifications. In **Actions → Public readiness → Run workflow** on
+main, select the test alert and verify the notification arrives. Run again
+without the test option to check the site. After recovery, close the incident
+issue to rearm notifications. Repeated failures leave the same issue open.
