@@ -76,6 +76,7 @@ const statusEl = $("#form-status");
 const txTable = $table("#transaction-table");
 let dayGroups = new Map<string, DayGroup>(); // by "YYYY-MM-DD"
 const listStatus = $("#list-status");
+const allDatesBtn = $button("#show-all-dates");
 const totalsEl = $("#totals");
 const fmtAmount = App.fmtAmount;
 const loadMoreBtn = $button("#tx-load-more");
@@ -1905,7 +1906,29 @@ async function fetchPlanned(my: number) {
   return reply;
 }
 
-function showListState() {
+// Whether the account has any recorded transaction, whatever the filters.
+// When that can't be told, assume it has: the list must not say that there is
+// no data when there may be some.
+async function hasTransactions(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/transactions?limit=1");
+    const body: Reply<TransactionList> = await res.json();
+    return !res.ok || body.transactions.length > 0;
+  } catch (_) { return true; }
+}
+
+// Why the recorded list is empty although the account has transactions: the
+// type and dates that nothing matches (issue #395).
+function noMatchText(): string {
+  const from = $input("#filter-from").value, to = $input("#filter-to").value;
+  const type = $select("#filter-type").value as TransactionType | "";
+  const dates = from && to ? (from === to ? ` on ${App.fmtDay(from)}` : ` from ${App.fmtDay(from)} to ${App.fmtDay(to)}`)
+    : from ? ` since ${App.fmtDay(from)}` : to ? ` until ${App.fmtDay(to)}` : "";
+  return `No ${type ? TYPE_LABEL[type] + " " : ""}transactions${dates}.`;
+}
+
+// noneYet: the account has no recorded transactions at all.
+function showListState(noneYet = false) {
   const searching = $input("#filter-q").value.trim() !== "";
   if (loaded.length === 0 && plannedView && !searching) {
     listStatus.textContent = $input("#filter-from").value || $input("#filter-to").value || $select("#filter-type").value
@@ -1915,7 +1938,8 @@ function showListState() {
     // Explain what search looks at, now the placeholder no longer does (issue #283).
     listStatus.textContent = searching
       ? `No ${plannedView ? "planned " : ""}transactions match the search. Every word must appear in the note, a balance name, the category, the type, a currency or the import reference; a number also matches the amount. Try fewer words or a wider date range.`
-      : "No transactions yet.";
+      : noneYet ? "No transactions yet." : noMatchText();
+    allDatesBtn.hidden = plannedView || searching || noneYet || !($input("#filter-from").value || $input("#filter-to").value);
   } else if (plannedView) {
     listStatus.textContent = `${loaded.length} planned transaction${loaded.length === 1 ? "" : "s"}, soonest first.`;
   } else if (nextCursor) {
@@ -1933,6 +1957,7 @@ async function loadTransactions(highlightUID?: string | null) {
   const my = ++gen;
   listStatus.textContent = "Loading…";
   loadMoreBtn.hidden = true;
+  allDatesBtn.hidden = true;
   try {
     const [{ res, body }] = await Promise.all([
       plannedView ? fetchPlanned(my) : fetchPage(null),
@@ -1947,7 +1972,9 @@ async function loadTransactions(highlightUID?: string | null) {
     renderRows(body.transactions, highlightUID, true);
     loaded = body.transactions.slice();
     nextCursor = body.next_cursor || null;
-    showListState();
+    const noneYet = !plannedView && loaded.length === 0 && !(await hasTransactions());
+    if (my !== gen) return;
+    showListState(noneYet);
   } catch (err) {
     if (my === gen) listStatus.textContent = "Failed to load transactions: " + errText(err);
   }
@@ -2106,6 +2133,14 @@ $button("#filter-clear").addEventListener("click", () => {
   $select("#filter-type").value = "";
   $input("#filter-q").value = "";
   applyNow();
+});
+// Under an empty list: drops the dates and keeps the type. The button goes
+// away, so the focus moves to the text above it.
+allDatesBtn.addEventListener("click", () => {
+  $input("#filter-from").value = "";
+  $input("#filter-to").value = "";
+  applyNow();
+  listStatus.focus();
 });
 
 const list = { view: "#view-transactions", section: "transactions", title: "", enter: enterList };
