@@ -102,7 +102,9 @@ a `value` of 0 and what is left on its balance is **written off** from
   each of the two currencies it is money in or out.
 - **Base currency:** each asset's figures are converted at the latest rate and
   rounded once, then summed. `total_return` is the sum of the three converted
-  parts, so those always add up. The check above may differ by a rounding.
+  parts, so those always add up. The check above may
+  differ by a rounding, or by more after a transfer between assets in different
+  currencies, whose two sides need not match at the latest rate.
 
 ### What the figures depend on
 
@@ -142,7 +144,7 @@ balance that does not exist or belongs to someone else.
       "total_return": "2735.00", "return_percent": "22.79",
       "income_by_currency": [ { "currency": "THB", "amount": "300.00", "count": 1 },
                               { "currency": "USD", "amount": "10.00", "count": 1 } ],
-      "converted": { "invested": "358.20", "total_return": "81.64", "…": "…" },
+      "converted": { "invested": "358.21", "total_return": "81.65", "…": "…" },
       "error": null
     }
   ],
