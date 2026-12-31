@@ -206,17 +206,9 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		fieldsErr["amount"] = "is required"
 	}
 
-	tt, okType := ParseType(in.Type)
-	if fixed != "" {
-		tt, okType = fixed, true
-	} else if normalizeType(in.Type) == BalanceAdjustment {
-		fieldsErr["type"] = ErrAdjustmentType
-	} else if normalizeType(in.Type) == BeginningBalance {
-		fieldsErr["type"] = ErrBeginningBalanceType
-	} else if !okType {
-		fieldsErr["type"] = "must be one of: expense, income, transfer, asset_purchase, return_on_investment, asset_sale, repay_debt"
-	}
-	exp.Type = tt
+	okType, typeErr := exp.SetType(in.Type, fixed)
+	fieldsErr.AddErr("type", typeErr)
+	tt := exp.Type
 
 	fieldsErr.AddErr("balance_uid", exp.SetBalanceUID(in.BalanceUID))
 
@@ -750,6 +742,25 @@ func (e *Transaction) SetBalanceUID(uid string) error {
 	}
 	e.BalanceUID = nUID
 	return nil
+}
+
+func (e *Transaction) SetType(inType string, fixedType Type) (bool, error) {
+	tt, okType := ParseType(inType)
+	if fixedType != "" {
+		e.Type = fixedType
+		return true, nil
+	}
+	e.Type = tt
+	switch normalizeType(inType) {
+	case BalanceAdjustment:
+		return false, errors.New(ErrAdjustmentType)
+	case BeginningBalance:
+		return false, errors.New(ErrBeginningBalanceType)
+	}
+	if !okType {
+		return false, errors.New("must be one of: expense, income, transfer, asset_purchase, return_on_investment, asset_sale, repay_debt")
+	}
+	return true, nil
 }
 
 func (e *Transaction) SetToBalanceUID(uid string, tt Type) error {
