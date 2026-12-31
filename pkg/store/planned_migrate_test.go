@@ -87,26 +87,29 @@ func TestMigrateV15ToV16(t *testing.T) {
 		return err
 	}
 	for _, c := range []struct {
+		name          string
 		typ, status   string
 		auto, applied bool
 		constraint    string // "" = accepted
 	}{
-		{"expense", "posted", false, true, ""},
-		{"beginning_balance", "posted", false, true, ""},
-		{"expense", "planned", false, false, ""},
-		{"expense", "planned", true, false, ""},
-		{"expense", "planned", false, true, "transactions_planned_check"},
-		{"balance_adjustment", "planned", false, false, "transactions_planned_check"},
-		{"beginning_balance", "planned", false, false, "transactions_planned_check"},
-		{"expense", "posted", true, true, "transactions_auto_post_check"},
-		{"expense", "done", false, false, "transactions_status_check"},
+		{"posted expense", "expense", "posted", false, true, ""},
+		{"posted beginning balance", "beginning_balance", "posted", false, true, ""},
+		{"planned, confirmed by hand", "expense", "planned", false, false, ""},
+		{"planned, posted automatically", "expense", "planned", true, false, ""},
+		{"planned but applied", "expense", "planned", false, true, "transactions_planned_check"},
+		{"planned balance adjustment", "balance_adjustment", "planned", false, false, "transactions_planned_check"},
+		{"planned beginning balance", "beginning_balance", "planned", false, false, "transactions_planned_check"},
+		{"posted with auto_post", "expense", "posted", true, true, "transactions_auto_post_check"},
+		{"unknown status", "expense", "done", false, false, "transactions_status_check"},
 	} {
-		err := insert(c.typ, c.status, c.auto, c.applied)
-		if c.constraint == "" && err != nil {
-			t.Errorf("%+v: %v", c, err)
-		} else if pe, ok := pgError(err); c.constraint != "" && (!ok || pe.ConstraintName != c.constraint) {
-			t.Errorf("%+v: got %v", c, err)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			err := insert(c.typ, c.status, c.auto, c.applied)
+			if c.constraint == "" && err != nil {
+				t.Errorf("refused: %v", err)
+			} else if pe, ok := pgError(err); c.constraint != "" && (!ok || pe.ConstraintName != c.constraint) {
+				t.Errorf("got %v, want a violation of %s", err, c.constraint)
+			}
+		})
 	}
 
 	fresh := testURL(t)

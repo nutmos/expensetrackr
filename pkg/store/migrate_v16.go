@@ -28,8 +28,9 @@ func addPlannedStatus(ctx context.Context, tx *sql.Tx) error {
 		ADD CONSTRAINT transactions_auto_post_check CHECK (status = 'planned' OR NOT auto_post)`); err != nil {
 		return fmt.Errorf("add planned status: %w", err)
 	}
-	// Finds the due rows of all users; it stays small, as posting a row
-	// removes it.
+	// Finds the due rows of all users. It holds only planned rows, as
+	// transactions_auto_post_check allows auto_post on no other, so posting a
+	// row takes it out.
 	if _, err := tx.ExecContext(ctx, `CREATE INDEX transactions_auto_post_idx ON transactions (spent_at_utc, id) WHERE auto_post`); err != nil {
 		return fmt.Errorf("index auto_post: %w", err)
 	}
