@@ -61,6 +61,17 @@ its source is
 [sickn33/agentic-awesome-skills](https://github.com/sickn33/agentic-awesome-skills).
 Only `SKILL.md` is included, not the upstream repo's supporting files.
 
+[`skills/code-review-skill/`](../skills/code-review-skill/SKILL.md) is a general
+code review skill (review process, severity labels, per-language guides)
+vendored from
+[awesome-skills/code-review-skill](https://github.com/awesome-skills/code-review-skill)
+(commit `4850184`, MIT, see its
+[`LICENSE`](../skills/code-review-skill/LICENSE)). Some of its guides are partly
+in Chinese. To update it, copy `SKILL.md`, `LICENSE`, `assets/`, `reference/` and
+`scripts/pr-analyzer.py` over these, then narrow `allowed-tools` again: upstream
+allows all of `Bash` and `WebFetch`, and here only `git diff`, `git log` and
+`git show` run without a prompt.
+
 **API tokens** are the simpler option for agents: create one in
 **Settings → API tokens** (e.g. named "Expense agent", scope `read` or
 `write`), copy it once, and send it as a Bearer header — no login, cookie jar
