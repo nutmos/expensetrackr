@@ -255,6 +255,45 @@ test.describe("transactions", () => {
     await expect(rowWith(table, "Pizza night")).toHaveCount(0);
   });
 
+  test("an empty period says so and offers all dates (issue #395)", async ({ page, api }) => {
+    const { wallet, food } = await setup(api);
+    await api.createTransaction({ type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "5.00", currency: "USD", spent_at: "2026-01-15T12:00:00Z", note: "Bagel" });
+    const status = page.locator("#list-status");
+    const allDates = page.getByRole("button", { name: "Show all dates" });
+
+    await page.goto("/transactions?from=2020-02-01&to=2020-02-29&type=expense");
+    await expect(status).toHaveText("No Expense transactions during this period.");
+    await page.locator("#filter-type").selectOption("");
+    await expect(status).toHaveText("No transactions during this period.");
+
+    // All dates: the earlier transaction shows, the type stays.
+    await page.locator("#filter-type").selectOption("expense");
+    await allDates.click();
+    await expect(rowWith(page.locator("#transaction-table"), "Bagel")).toBeVisible();
+    await expect(page).toHaveURL(/\/transactions\?type=expense$/);
+    await expect(status).toBeFocused();
+    await expect(allDates).toBeHidden();
+
+    // The choice is remembered: the list no longer opens on this month.
+    await page.goto("/transactions");
+    await expect(rowWith(page.locator("#transaction-table"), "Bagel")).toBeVisible();
+    await expect(page.locator("#filter-from")).toHaveValue("");
+    await expect(page.locator("#filter-to")).toHaveValue("");
+
+    // Only the type matches nothing: there are no dates to drop.
+    await page.locator("#filter-type").selectOption("transfer");
+    await expect(status).toHaveText("No Transfer transactions.");
+    await expect(allDates).toBeHidden();
+  });
+
+  test("an account without transactions says so, whatever the dates (issue #395)", async ({ page, account: _account }) => {
+    for (const query of ["", "?from=2020-02-01&to=2020-02-29", "?from=2020-02-01", "?type=expense"]) {
+      await page.goto("/transactions" + query);
+      await expect(page.locator("#list-status")).toHaveText("No transactions yet.");
+      await expect(page.getByRole("button", { name: "Show all dates" })).toBeHidden();
+    }
+  });
+
   test("repay a debt with close account; the card is paid off and hidden", async ({ page, api }) => {
     const { wallet } = await setup(api);
     const card = await api.createBalance({ name: "Old card", type: "credit_card", currency: "USD", debt: "40.00", limit: "500" });

@@ -150,7 +150,7 @@ How a run works:
 | `auth.spec.ts` | Log in, reload, log out, wrong password, one account cannot see another's data |
 | `balances.spec.ts` | Add (asset and credit card), totals, validation, edit (balance adjustment), balance page, hide/show, delete with transactions |
 | `categories.spec.ts` | Add, rename, delete, duplicate name |
-| `transactions.spec.ts` | Expense, income and transfer through the form and their effect on balances, edit, delete, validation, search and type filters in the URL, back/forward |
+| `transactions.spec.ts` | Expense, income and transfer through the form and their effect on balances, edit, delete, validation, search and type filters in the URL, empty periods, back/forward |
 | `planned.spec.ts`, `planned-list.spec.ts` | Planning a transaction from the form; the Planned list, its marks and totals, and Confirm |
 | `reports.spec.ts` | Income & expenses, assets & liabilities, balance transactions |
 | `settings.spec.ts` | Base currency, currencies you use (limits the currency pickers), password change, API token create/use/revoke |
