@@ -177,7 +177,11 @@ After creating the PR:
 
 1. **Display the PR URL** so the user can review it
 2. **Remind about CI checks**: Tests and linting will run automatically
-3. **Suggest next steps**:
+3. **Watch PR**: For any findings in the comments and CI runs.
+4. **Fix issue**: Based on the comments and CI failure.
+   - The blockers must be fixed immediately.
+   - The rest of the issues can make a decision to fix, or to raise another issue as a follow-up. If the new issues are raised, link the new issues to this PR.
+5. **Suggest next steps**:
    - Add reviewers if needed: `gh pr edit --add-reviewer USERNAME`
    - Add labels if needed: `gh pr edit --add-label "bug"`
 
