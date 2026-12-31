@@ -1192,7 +1192,7 @@ async function submitTransaction(ev: SubmitEvent) {
       // Open the hidden menus that have an error to fix.
       if (body.fields && body.fields.type) showTypeField(true);
       if (body.fields && body.fields.currency) { currencyOpen = true; syncCurrency(); }
-      let msg = body.error || `Request failed (${res.status})`;
+      let msg = body.error === "validation failed" ? "Please check the highlighted fields." : body.error || `Request failed (${res.status})`;
       if (isEdit && res.status === 404) msg = "This transaction no longer exists (it may have been deleted).";
       setStatus(msg, "bad");
       return;

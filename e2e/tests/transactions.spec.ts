@@ -68,9 +68,21 @@ test.describe("transactions", () => {
     await choose(combo(page, "balance_uid"), "Wallet", /Wallet/);
     await form(page).getByRole("button", { name: "Save transaction" }).click();
 
-    await expect(form(page).locator('.err[data-for="amount"]')).not.toBeEmpty();
+    await expect(form(page).locator('.err[data-for="amount"]')).toHaveText("Enter an amount");
+    await expect(form(page).locator('.err[data-for="category_uid"]')).toHaveText("Choose a category");
     await expect(page).toHaveURL(/\/transactions\/new/);
     expect((await api.listTransactions("?type=expense")).count).toBe(0);
+  });
+
+  test("a transfer to the same account explains how to fix it", async ({ page, api }) => {
+    await setup(api);
+    await page.goto("/transactions/new?type=transfer");
+    await choose(combo(page, "balance_uid"), "Wallet", /Wallet/);
+    await choose(combo(page, "to_balance_uid"), "Wallet", /Wallet/);
+    await page.locator("#amount").fill("10");
+    await form(page).getByRole("button", { name: "Save transaction" }).click();
+
+    await expect(form(page).locator('.err[data-for="to_balance_uid"]')).toHaveText("Choose a different account");
   });
 
   test("add income and a transfer; both balances move", async ({ page, api }) => {
