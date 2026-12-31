@@ -152,6 +152,12 @@ jobs:
           done <<< "$records"
           [[ -n $deployed ]] || decide true "no earlier deployment is recorded."
 
+          if [[ $deployed == "$COMMIT" ]]; then
+            # Run again, perhaps because the check of the public address failed.
+            echo "check=true" >> "$GITHUB_OUTPUT"
+            decide false "Commit ${COMMIT:0:7} is already deployed; only checking the public address."
+          fi
+
           # 1 is "not an ancestor"; anything else is git failing.
           status=0
           git merge-base --is-ancestor "$deployed" "$COMMIT" || status=$?
@@ -308,7 +314,7 @@ jobs:
       # deploy.sh only asked on the instance itself. After the result is
       # recorded, because the new image does run whatever this finds.
       - name: Check the public address
-        if: steps.decide.outputs.deploy == 'true'
+        if: steps.decide.outputs.deploy == 'true' || steps.decide.outputs.check == 'true'
         env:
           COMMIT: ${{ steps.image.outputs.commit }}
         run: |
@@ -340,7 +346,7 @@ jobs:
               exit 0
             fi
           done
-          echo "::error::The deploy finished, but the public address does not serve it: HTTP ${code:-none}, commit ${running:-none}, expected $COMMIT. The new image keeps running (docs/deploy.md)."
+          echo "::error::Commit ${COMMIT:0:7} is deployed, but the public address does not serve it: HTTP ${code:-none}, commit ${running:-none}, expected $COMMIT. The new image keeps running (docs/deploy.md)."
           exit 1
 
       - name: Summary
