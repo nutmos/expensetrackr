@@ -121,7 +121,7 @@ func setStatus(next, cur *transaction.Transaction) error {
 		}
 	}
 	if !next.Status.Valid() {
-		return validate.Field("status", "must be one of: posted, planned")
+		return validate.Field("status", fmt.Sprintf("must be one of: %s, %s", transaction.Posted, transaction.Planned))
 	}
 	if next.Status == transaction.Planned {
 		if !next.Type.CanBePlanned() {
@@ -149,8 +149,33 @@ func applyPostedSideEffects(ctx context.Context, tx *sql.Tx, userUID string, e t
 	return pullBeginningBalances(ctx, tx, userUID, e, now)
 }
 
-// ListFilter restricts List results. Zero values mean "no restriction".
+// StatusFilter selects transactions by status. The zero value is PostedOnly,
+// so a query that does not choose never counts a planned transaction.
+type StatusFilter int
+
+const (
+	PostedOnly StatusFilter = iota
+	PlannedOnly
+	AnyStatus
+)
+
+// cond is the SQL condition of f, starting with AND ("" for AnyStatus). An
+// unknown filter means posted, like the zero value.
+func (f StatusFilter) cond() string {
+	switch f {
+	case AnyStatus:
+		return ""
+	case PlannedOnly:
+		return ` AND status = 'planned'`
+	default:
+		return ` AND status = 'posted'`
+	}
+}
+
+// ListFilter restricts List results. Zero values mean "no restriction",
+// except Status: planned transactions are listed only on request.
 type ListFilter struct {
+	Status      StatusFilter
 	From        *time.Time       // inclusive
 	To          *time.Time       // inclusive
 	Type        transaction.Type // "" = all
@@ -216,9 +241,9 @@ const selectCols = `id, uid, type, amount_minor, amount_scale, currency, balance
 	gain_loss_minor, entire_asset_sale, splits, close_account, status, auto_post`
 
 // List returns rows from transactions owned by userUID, newest first (by spend
-// time, then ID).
+// time, then ID). Only posted ones unless f.Status says otherwise.
 func (s *Store) List(ctx context.Context, userUID string, f ListFilter) ([]transaction.Transaction, error) {
-	query := `SELECT ` + selectCols + ` FROM transactions WHERE user_uid = $1`
+	query := `SELECT ` + selectCols + ` FROM transactions WHERE user_uid = $1` + f.Status.cond()
 	args := []any{userUID}
 	// arg appends v and returns its placeholder ($2, $3, ...).
 	arg := func(v any) string {

@@ -24,6 +24,10 @@ their sections opens with its answer in large type: the net, or the net worth.
 `path`), so clients can discover new ones as they are added. `/reports`
 opens the first one.
 
+Reports count only what has happened: [planned
+transactions](planned-transactions.md) are left out of all of them until they
+are posted, whatever their date.
+
 ## Income & expenses
 
 Sums the transactions spent in a time range. Which transactions count is the

@@ -89,7 +89,7 @@ func (s *Server) budgetsReport(c *gin.Context) {
 		c.JSON(http.StatusOK, out)
 		return
 	}
-	rows, err := s.Store.SumFlows(ctx, user, &start, &end)
+	rows, err := s.Store.SumFlows(ctx, user, store.PostedOnly, &start, &end)
 	if err != nil {
 		internalError(c, err)
 		return
@@ -124,7 +124,7 @@ func (s *Server) incomeExpenseReport(c *gin.Context) {
 		return
 	}
 	ctx, user := c.Request.Context(), sessionUserUID(c)
-	rows, err := s.Store.SumFlows(ctx, user, from, to)
+	rows, err := s.Store.SumFlows(ctx, user, store.PostedOnly, from, to)
 	if err != nil {
 		internalError(c, err)
 		return
