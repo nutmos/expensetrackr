@@ -723,6 +723,22 @@
         </div>
       </div>
 
+      <div id="report-investment-summary" class="report" hidden>
+        <form id="ri-filter-form" class="filters report-filters">
+          <label>Assets <select id="ri-balance" multiple></select></label>
+          <label class="inline-check"><input type="checkbox" id="ri-hidden"> Include sold and hidden assets</label>
+        </form>
+        <div class="report-help">
+          <p class="muted small">What each asset has made or lost you in total, since you added it.</p>
+          <details class="muted small"><summary>How to read it</summary>
+            <p>Total return = income (dividends, interest) + sale results (gains − losses) + value changes. The percentage is the total return ÷ the money put in; it ignores time, so 10% in a month and 10% in ten years look the same.</p>
+            <p>Money put in is the beginning balance, purchases and transfers into the asset. Money taken out is what sales paid and transfers out of it; moves between the chosen assets are left out of the totals. A sold asset has a value of 0.</p>
+            <p>Editing an asset’s balance by hand counts as a value change, also when it only corrects a mistake. Pick only the assets you hold as investments to leave out others, such as a car. Planned transactions are not counted.</p>
+            <p>A return paid in another currency is converted into the asset’s currency at the exchange rate of its day. “All currencies” adds everything up in your base currency (Settings) at the latest exchange rates, so exchange rate moves are not part of the return.</p>
+          </details>
+        </div>
+      </div>
+
       <p id="report-status" class="muted" role="status"></p>
       <div id="report-body"></div>
     </section>

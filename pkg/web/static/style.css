@@ -737,6 +737,23 @@ input[type="date"], input[type="time"], input[type="month"] { min-width: 0; max-
 .currency-chips button.chip-remove { padding: 0 7px; border: 0; background: transparent; color: var(--muted); font-size: 1rem; line-height: 1.4; border-radius: 999px; }
 .currency-chips button.chip-remove:hover { background: var(--err-tint); color: var(--err); }
 
+/* Investments report (issue #497). */
+.report-filters .inline-check { min-height: 2.25rem; font-size: 0.9rem; }
+.report-filters .inline-check input { height: auto; }
+.report-lead-percent { font-size: 1.35rem; font-weight: 600; margin-left: 6px; }
+.report-currency ~ .report-currency .report-lead-percent { font-size: 1rem; }
+table.statement td.details .badge { display: inline-block; }
+/* A note belongs to the asset above it: no line between them. */
+.investment-table tr:has(+ .investment-note) > td, .investment-table tr:has(+ .investment-note) { border-bottom: none; }
+.investment-table .investment-note td { padding-top: 0; }
+@media (pointer: coarse) { #view-reports .report-filters .inline-check { min-height: 44px; } #view-reports .report-filters .inline-check input { min-height: 0; } }
+@media screen and (max-width: 640px) {
+  .report-filters .inline-check { flex-basis: 100%; }
+  .investment-table td:first-child .balance-link { overflow-wrap: anywhere; }
+  .investment-table .investment-note td:first-child { font-weight: 400; color: var(--muted); }
+  .investment-table tr:has(+ .investment-note) { padding-bottom: 0; }
+}
+
 /* Report help (issue #279): one line, the rules behind a disclosure. */
 .report-help { margin: 8px 0; max-width: 72ch; }
 .report-help > p { margin: 0; }
