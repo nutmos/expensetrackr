@@ -33,22 +33,22 @@ type Input struct {
 // Validate checks the input and returns a normalized User (no IDs/times;
 // Status active). Username/email "" or null are stored as NULL.
 func (in Input) Validate() (User, error) {
-	fields := validate.Fields{}
+	fieldsErr := validate.Fields{}
 	var u User
 
-	fields.AddErr("display_name", u.SetDisplayName(in.DisplayName))
-	fields.AddErr("username", u.SetUsername(in.Username))
-	fields.AddErr("email", u.SetEmail(in.Email))
+	fieldsErr.AddErr("display_name", u.SetDisplayName(in.DisplayName))
+	fieldsErr.AddErr("username", u.SetUsername(in.Username))
+	fieldsErr.AddErr("email", u.SetEmail(in.Email))
 
 	// Preference problems are reported as "preferences.<name>" (or
 	// "preferences" for the shape of the value).
-	if err := fields.Merge("preferences", u.SetPreferences(in.Preferences)); err != nil {
+	if err := fieldsErr.Merge("preferences", u.SetPreferences(in.Preferences)); err != nil {
 		return User{}, err
 	}
 
 	u.SetStatus(StatusActive)
 
-	if err := fields.Err(); err != nil {
+	if err := fieldsErr.Err(); err != nil {
 		return User{}, err
 	}
 	return u, nil

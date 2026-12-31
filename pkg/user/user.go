@@ -227,15 +227,15 @@ const MaxSubjectLen = 255
 // Validate checks an identity before it is stored (used by the store and,
 // later, by the SSO callback).
 func (id Identity) Validate() error {
-	fields := validate.Fields{}
+	fieldsErr := validate.Fields{}
 	if !id.Provider.Valid() {
-		fields["provider"] = "must be one of: apple, google"
+		fieldsErr.Add("provider", "must be one of: apple, google")
 	}
 	sub := strings.TrimSpace(id.ProviderSubject)
 	if sub == "" {
-		fields["provider_subject"] = "is required"
+		fieldsErr.Add("provider_subject", "is required")
 	} else if len(sub) > MaxSubjectLen {
-		fields["provider_subject"] = fmt.Sprintf("must be at most %d characters", MaxSubjectLen)
+		fieldsErr.Add("provider_subject", fmt.Sprintf("must be at most %d characters", MaxSubjectLen))
 	}
-	return fields.Err()
+	return fieldsErr.Err()
 }

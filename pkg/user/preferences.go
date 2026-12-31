@@ -52,10 +52,10 @@ func (p UserPreferences) WithDefaults() UserPreferences {
 // currencies list, and checks every key. Field errors are keyed by
 // preference name (e.g. "base_currency").
 func (p UserPreferences) Normalize() (UserPreferences, error) {
-	fields := validate.Fields{}
+	fieldsErr := validate.Fields{}
 	base, _, msg := money.ParseCurrency(p.BaseCurrency)
 	if base != "" {
-		fields.Add("base_currency", msg)
+		fieldsErr.Add("base_currency", msg)
 	}
 	p.BaseCurrency = base
 	if len(p.Currencies) > 0 {
@@ -63,7 +63,7 @@ func (p UserPreferences) Normalize() (UserPreferences, error) {
 		for _, c := range p.Currencies {
 			code, _, msg := money.ParseCurrency(c)
 			if msg != "" {
-				fields["currencies"] = msg
+				fieldsErr.Add("currencies", msg)
 				break
 			}
 			codes = append(codes, code)
@@ -71,13 +71,13 @@ func (p UserPreferences) Normalize() (UserPreferences, error) {
 		slices.Sort(codes)
 		codes = slices.Compact(codes)
 		if len(codes) > MaxCurrencies {
-			fields["currencies"] = fmt.Sprintf("must list at most %d currencies", MaxCurrencies)
+			fieldsErr.Add("currencies", fmt.Sprintf("must list at most %d currencies", MaxCurrencies))
 		}
 		p.Currencies = codes
 	} else {
 		p.Currencies = nil
 	}
-	if err := fields.Err(); err != nil {
+	if err := fieldsErr.Err(); err != nil {
 		return UserPreferences{}, err
 	}
 	return p, nil
