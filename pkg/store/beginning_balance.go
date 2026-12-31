@@ -16,7 +16,7 @@ import (
 // Beginning balances (issue #172): every balance has exactly one
 // beginning_balance transaction, recorded with the balance, holding the
 // amount it started with. It is always the balance's earliest transaction:
-// a transaction dated before it moves it back (pullBeginningBalances), and
+// a posted transaction dated before it moves it back (pullBeginningBalances), and
 // it cannot itself be dated after another transaction of its balance
 // (checkBeginningBalanceDate).
 
@@ -77,7 +77,7 @@ func resetBeginningBalance(ctx context.Context, tx *sql.Tx, userUID string, b ba
 // pullBeginningBalances moves the beginning balance of every balance e
 // references (balance_uid, to_balance_uid) back to e's date and time when e
 // is dated earlier (version +1). e must be a transaction other than a
-// beginning balance, and the caller must hold the locks on those balances.
+// beginning balance and not planned, and the caller must hold the locks on those balances.
 func pullBeginningBalances(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) error {
 	if e.Type == transaction.BeginningBalance {
 		return nil
@@ -92,15 +92,15 @@ func pullBeginningBalances(ctx context.Context, tx *sql.Tx, userUID string, e tr
 }
 
 // checkBeginningBalanceDate checks that the edited beginning balance next
-// (row id) is not dated after any other transaction of its balance; a
+// (row id) is not dated after any other posted transaction of its balance; a
 // violation is a *validate.ValidationError on spent_at.
 func checkBeginningBalanceDate(ctx context.Context, tx *sql.Tx, userUID string, id int64, next transaction.Transaction) error {
 	var first string
 	var firstUTC time.Time
 	err := tx.QueryRowContext(ctx,
 		`SELECT spent_at, spent_at_utc FROM transactions
-		 WHERE user_uid = $1 AND (balance_uid = $2 OR to_balance_uid = $2) AND id <> $3
-		 ORDER BY spent_at_utc, id LIMIT 1`, userUID, next.BalanceUID, id).Scan(&first, &firstUTC)
+		 WHERE user_uid = $1 AND (balance_uid = $2 OR to_balance_uid = $2) AND id <> $3 AND status = $4
+		 ORDER BY spent_at_utc, id LIMIT 1`, userUID, next.BalanceUID, id, string(transaction.Posted)).Scan(&first, &firstUTC)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

@@ -128,7 +128,8 @@ type BulkOutcome struct {
 	// Committed is true when the writes were kept (not a dry run and not an
 	// atomic batch with failures).
 	Committed bool
-	// Balances are the balances touched by created/valid items, as they are
+	// Balances are the balances moved by created/valid items (planned items
+	// move none), as they are
 	// (or, for a dry run / rolled-back batch, would be) after the batch, in
 	// first-touched order.
 	Balances []balance.Balance
@@ -242,8 +243,10 @@ func (s *Store) CreateBulk(ctx context.Context, userUID string, items []BulkItem
 			if opts.DryRun {
 				r.Status = BulkValid
 			}
-			for _, ef := range next.Effects() {
-				touch(string(ef.BalanceUID))
+			if next.AdjustsBalances {
+				for _, ef := range next.Effects() {
+					touch(string(ef.BalanceUID))
+				}
 			}
 		}
 		for _, uid := range touched {

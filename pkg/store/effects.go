@@ -17,7 +17,8 @@ import (
 //
 //   - old (update/delete): its effect is reversed, if it ever applied one
 //     (old.AdjustsBalances).
-//   - next (create/update): its effect is applied (if next.AdjustsBalances).
+//   - next (create/update): its effect is applied (if next.AdjustsBalances;
+//     a planned transaction is only checked).
 //     Every balance it references must exist and use the transaction's
 //     currency, else a *validate.ValidationError on balance_uid /
 //     to_balance_uid is returned. A cross-currency transfer moves the
@@ -87,7 +88,7 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 			reversedCurrency[uid] = effectCurrency(*old, ef)
 		}
 	}
-	if next != nil && next.AdjustsBalances {
+	if next != nil {
 		for _, ef := range next.Effects() {
 			uid := string(ef.BalanceUID)
 			b, ok := locked[uid]
@@ -104,7 +105,9 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 			if err := checkScale(b, *next, ef); err != nil {
 				return err
 			}
-			add(uid, ef.ValueDelta(b.Type.IsLiability()))
+			if next.AdjustsBalances {
+				add(uid, ef.ValueDelta(b.Type.IsLiability()))
+			}
 		}
 	}
 	if overflow {

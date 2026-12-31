@@ -68,7 +68,7 @@ type Transaction struct {
 	// posted transaction.
 	AutoPost bool `json:"auto_post"`
 	// AdjustsBalances is true when this transaction's effect is reflected in
-	// its balances (every posted transaction; for a balance_adjustment the manual
+	// its balances (every posted transaction, no planned one; for a balance_adjustment the manual
 	// edit that recorded it already set the value). Editing or deleting a row
 	// with false leaves balances alone.
 	AdjustsBalances bool `json:"adjusts_balances"`
