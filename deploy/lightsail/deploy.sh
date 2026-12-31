@@ -65,7 +65,8 @@ if [[ "${1:-}" == --detach ]]; then
   install -d -m 700 logs
   LOG=logs/deploy-$(date -u +%Y%m%dT%H%M%SZ)-$$.log
   # A session of its own, and no pipe to this shell: neither a hangup nor a
-  # closed connection reaches it.
+  # closed connection reaches it. Not "setsid --fork": "wait" below needs the
+  # deploy to be this shell's child to get its exit status.
   ( umask 077; : > "$LOG" )
   setsid ./deploy.sh < /dev/null >> "$LOG" 2>&1 &
   echo "==> Deploy log on the instance: $PWD/$LOG"
@@ -217,6 +218,11 @@ restore_db() {
 # Starts the last healthy image again after a failed or interrupted deploy.
 roll_back() {
   local now=
+  # Only the new container's logs: before that it is still the old one.
+  if [[ $NEW_APP == true ]]; then
+    echo "Logs of the new app container:" >&2
+    docker logs --tail 100 "$APP" >&2 || true
+  fi
   docker rm -f "$APP" >/dev/null 2>&1 || true
   if [[ -z "$PREVIOUS" ]]; then
     echo "There is no earlier image to roll back to; the app is stopped" >&2
@@ -253,6 +259,7 @@ roll_back() {
 # output nobody reads any more. Signals are ignored while it runs, so that a
 # second one cannot stop it half way.
 APP_DOWN=false
+NEW_APP=false # the new container has been started
 on_exit() {
   local status=$?
   trap '' HUP INT TERM PIPE
@@ -293,12 +300,14 @@ if [[ -n "$VERSION" ]]; then
   echo "    $PWD/$BACKUP"
 fi
 
+NEW_APP=true
 if ! run_app "$IMAGE" || ! wait_healthy "$APP" 120; then
-  echo "New app container is not healthy; logs:" >&2
-  docker logs --tail 100 "$APP" >&2 || true
+  echo "New app container is not healthy" >&2
   exit 1
 fi
 APP_DOWN=false
+# Already here, not after the HTTPS check below: if that fails, this app keeps
+# running, and it may have migrated the database.
 docker tag "$(docker inspect -f '{{.Image}}' "$APP")" "$LAST_GOOD"
 # Oldest first by name; keep the last ones.
 if [[ -d backups ]]; then

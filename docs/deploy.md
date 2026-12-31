@@ -45,7 +45,8 @@ they do not protect against losing the instance.
 When the new container does not become healthy, or the script is stopped
 before that, it starts the last healthy image again and fails. That image is
 kept on the instance under the local tag `expensetrackr:last-good`, which moves
-only when a deploy is healthy.
+when a new app container is healthy, even if Caddy or the HTTPS check fails
+afterwards: the new app then keeps running.
 
 - If the new image did not migrate the database, the database is left alone.
 - If it did, the dump is restored first. The migrated database, with anything
@@ -73,7 +74,9 @@ the first one.
 
 If the instance itself restarts during a deploy, nothing starts the app again.
 Run the workflow again. If that fails too, it goes back to the last healthy
-image.
+image. Without that image (a first install, or an app container that was
+already gone before the first deploy that sets the tag) there is nothing to go
+back to: run the workflow with a `sha-` tag that you know works.
 
 ### Restoring a dump by hand
 
