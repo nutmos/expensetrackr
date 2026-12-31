@@ -26,8 +26,8 @@
 # The Postgres password is generated on the first run and kept in .env
 # (mode 600) next to this script.
 #
-# Before the new image starts, the database is dumped to backups/ (the last
-# KEEP_BACKUPS are kept). If the new app container does not become healthy, or
+# Before the new image starts, the database is dumped to backups/ (kept by
+# number and age, see KEEP_BACKUPS; backup.sh makes the nightly ones). If the new app container does not become healthy, or
 # the script is stopped before that, the last healthy image is started again and
 # the script fails; if the new image had already migrated the database, which
 # the previous one could not open, the dump is restored first. A new Caddy
