@@ -12,9 +12,11 @@ name: Release
 # - Deploy: that image, by digest, to the Lightsail instance. deploy.yml skips
 #   it while deploys are on hold, or when there is nothing new to deploy.
 #
-# Releases publish one at a time and deploy one at a time, and a running one is
-# never cancelled. The limits are on those two jobs, not on the whole run, so
-# that a run whose CI fails never takes the place of one that is waiting.
+# Every commit that passes CI gets its `sha-` image, so that it can be deployed by
+# hand later. Moving `latest` and deploying happen one at a time, and a running
+# one is never cancelled; of several waiting, GitHub keeps only the last. The
+# limits are on those jobs, not on the whole run, so that a run whose CI fails
+# never takes the place of one that is waiting.
 on:
   push:
     branches: [main]
@@ -28,7 +30,7 @@ jobs:
     name: CI
     uses: ./.github/workflows/ci.yml
     with:
-      export-image: true
+      export-image: ${{ github.ref == 'refs/heads/main' }}
 
   publish:
     name: Publish image
@@ -36,9 +38,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    concurrency:
-      group: release-publish
-      cancel-in-progress: false
     permissions:
       contents: read
       actions: read # download the image that CI uploaded
@@ -46,14 +45,9 @@ jobs:
     outputs:
       tag: ${{ steps.push.outputs.tag }}
       digest: ${{ steps.push.outputs.digest }}
-      newest: ${{ steps.push.outputs.newest }}
     env:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0 # to tell whether `latest` is newer than this commit
-
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
@@ -87,6 +81,50 @@ jobs:
             exit 1
           fi
 
+          {
+            echo "tag=$tag"
+            echo "digest=$digest"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Published $IMAGE:$tag"
+            echo
+            echo "\`$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  latest:
+    name: Move latest
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-latest
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io with GITHUB_TOKEN
+    outputs:
+      newest: ${{ steps.move.outputs.newest }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      DIGEST: ${{ needs.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # to tell whether `latest` is newer than this commit
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Move latest
+        id: move
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
+
           # Not the newest when `latest` already holds a later commit: an old
           # run that was run again, or CI that finished out of order. Then
           # neither `latest` nor the deployment goes back to this commit.
@@ -101,26 +139,17 @@ jobs:
             exit 1
           fi
           if [[ $newest == true ]]; then
-            skopeo copy --all --preserve-digests "docker://$IMAGE@$digest" "docker://$IMAGE:latest"
+            skopeo copy --all --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:latest"
           else
             echo "::notice::Not moving latest or deploying: latest is already at the newer commit $latest"
           fi
 
-          {
-            echo "tag=$tag"
-            echo "digest=$digest"
-            echo "newest=$newest"
-          } >> "$GITHUB_OUTPUT"
-          {
-            echo "### Published $IMAGE:$tag"
-            echo
-            echo "\`$digest\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "newest=$newest" >> "$GITHUB_OUTPUT"
 
   deploy:
     name: Deploy
-    needs: publish
-    if: github.ref == 'refs/heads/main' && needs.publish.outputs.newest == 'true'
+    needs: [publish, latest]
+    if: github.ref == 'refs/heads/main' && needs.latest.outputs.newest == 'true'
     permissions:
       contents: read
       packages: read

@@ -74,9 +74,11 @@ or the recorded commit is not in the repository, the deploy job fails and
 deploys nothing: run it again, or deploy by hand. A deploy that you run on the
 instance yourself is not recorded.
 
-Releases publish and deploy one at a time and never cancel a running one. When
-several merges arrive together, GitHub keeps only the newest one waiting and
-shows the others as cancelled.
+Deploys run one at a time and never cancel a running one. When several are
+waiting, GitHub keeps only the last one that arrived and shows the others as
+cancelled, a deploy that you started by hand included: set `DEPLOY_HOLD` before
+a rollback, and check that it ran. Every commit that passes CI still gets its
+`sha-` image, also when its deploy was cancelled.
 
 ### Rolling back, and holding deploys
 
