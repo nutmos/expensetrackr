@@ -373,9 +373,10 @@ func validateForeign(in CreateInput, tt Type, cur string, fields validate.Fields
 		fields["foreign_currency"] = "is required when foreign_amount is set"
 		return
 	}
-	exponent, known := money.MinorUnits(fc)
+	_, exponent, msg := money.ParseCurrency(in.ForeignCurrency)
+	known := msg == ""
 	if !known {
-		fields["foreign_currency"] = fmt.Sprintf("%q is not a recognised ISO 4217 currency code", in.ForeignCurrency)
+		fields["foreign_currency"] = msg
 	} else if fc == cur {
 		fields["foreign_currency"] = "must differ from currency (omit foreign_amount and foreign_currency for a transaction in its own currency)"
 	}
@@ -744,12 +745,9 @@ func (e *Transaction) AttachCategory(c category.Category) error {
 // known ISO 4217 code. Otherwise it returns the currency field's problem and
 // leaves e unchanged.
 func (e *Transaction) SetCurrency(raw string) error {
-	cur := money.NormalizeCode(raw)
-	if cur == "" {
-		return errors.New("is required")
-	}
-	if !money.KnownCurrency(cur) {
-		return fmt.Errorf("%q is not a recognised ISO 4217 currency code", raw)
+	cur, _, msg := money.ParseCurrency(raw)
+	if msg != "" {
+		return errors.New(msg)
 	}
 
 	e.Currency = cur

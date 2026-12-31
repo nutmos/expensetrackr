@@ -247,7 +247,7 @@ func TestSetCurrency(t *testing.T) {
 	if err := e.SetCurrency("  "); err == nil || err.Error() != "is required" {
 		t.Errorf("blank currency: got %v, want \"is required\"", err)
 	}
-	if err := e.SetCurrency(" xyz"); err == nil || err.Error() != `" xyz" is not a recognised ISO 4217 currency code` {
+	if err := e.SetCurrency(" xyz"); err == nil || err.Error() != `" xyz" is not a supported ISO 4217 currency code (see /api/currencies)` {
 		t.Errorf("unknown currency: got %v (want the input quoted as sent)", err)
 	}
 	if e.Currency != "" {
