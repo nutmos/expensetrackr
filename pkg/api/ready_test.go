@@ -202,7 +202,8 @@ func TestReadyCallerGone(t *testing.T) {
 	checkReady(t, h, req, http.StatusOK, readyBody)
 }
 
-// Wrong credentials don't matter, and HEAD answers like GET.
+// Wrong credentials don't matter, and HEAD answers like GET. (The recorder keeps
+// the body that a real server drops from a HEAD response.)
 func TestReadyIgnoresCredentials(t *testing.T) {
 	h, _, _, _ := readyServer(t)
 	for _, method := range []string{http.MethodGet, http.MethodHead} {

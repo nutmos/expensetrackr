@@ -16,10 +16,9 @@ func buildCommit(set string, read func() (*debug.BuildInfo, bool)) string {
 	if info, ok := read(); ok {
 		var commit, dirty string
 		for _, s := range info.Settings {
-			switch {
-			case s.Key == "vcs.revision":
+			if s.Key == "vcs.revision" {
 				commit = s.Value
-			case s.Key == "vcs.modified" && s.Value == "true":
+			} else if s.Key == "vcs.modified" && s.Value == "true" {
 				dirty = "-dirty"
 			}
 		}
