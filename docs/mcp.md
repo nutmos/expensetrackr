@@ -61,7 +61,7 @@ From the container image instead of a local build:
 |---|---|---|
 | `EXPENSETRACKR_TOKEN` (env only) | — | **Required.** Personal API token (`ext_...`). Never a flag, so it stays out of process lists. |
 | `-url` / `EXPENSETRACKR_URL` | `http://127.0.0.1:8080` | Server root (no `/api`). Use `https://` for anything but localhost: the token is sent with every request. |
-| `-read-only` / `EXPENSETRACKR_MCP_READ_ONLY=1` | off | Only offer the six read tools. |
+| `-read-only` / `EXPENSETRACKR_MCP_READ_ONLY=1` | off | Only offer the seven read tools. |
 | `-version` | | Print the version and exit. |
 
 Logs and startup errors go to stderr; stdout carries only the protocol.
@@ -76,6 +76,7 @@ Logs and startup errors go to stderr; stdout carries only the protocol.
 | `update_balance` | write | **Partial** update: `uid`, optional `version`, and only the fields to change (`name`, `currency`, `description`, `balance`, `debt`, `limit`, `hidden`). The type cannot change. Setting `balance` / `debt` overrides the amount and the server records a `balance_adjustment` transaction ([balances.md §2](balances.md#2-manual-adjustment-put-on-a-balance)); `hidden` calls `/hide` or `/unhide`. |
 | `list_categories` | read | Categories with uid, name, type (`type` filter) and the monthly budget of an expense category that has one. Used to turn a category name into a `category_uid`. |
 | `get_budgets` | read | Spending against each budgeted expense category's monthly budget in one month (`month` YYYY-MM, default this month), with the month's planned expenses apart, from `GET /api/reports/budgets`. |
+| `get_investment_summary` | read | The overall gain or loss of each `other_asset` (income + sale results + value changes, also as a percentage of the money put in), from `GET /api/reports/investment-summary` ([how it is calculated](investment-summary.md#calculation)). Optional `balance_uid` (one or more, comma-separated), `include_hidden` (hidden and sold assets), `currency` of the combined figures. |
 | `list_transactions` | read | `GET /api/transactions`, newest first, posted ones unless `status` is `planned` or `all`: `from`, `to` (dates `YYYY-MM-DD` = whole days, or exact RFC 3339 date-times), `tz` (IANA name or offset; usually omitted: dates are then days in the local time zone of the machine running `expense-mcp`, i.e. the user's device, and are sent to the API as exact instants; in Docker the container's zone is UTC unless you pass `-e TZ=Asia/Bangkok` (or your zone)), `type`, `category_uid`, `balance_uid`, `q` (search words: note, balance and category names, `import_ref`, type, currency, or an exact amount), `limit` (default 50, max 500), `cursor` (the previous page's `next_cursor`). |
 | `get_transaction` | read | One transaction by `uid`, with its `version`. |
 | `create_transaction` | write | `POST /api/transactions` with the same fields (`type`, `amount`, `currency`, `balance_uid`, `to_balance_uid`, `category_uid`, `spent_at`, `note`, `to_amount`, `to_currency`, `import_ref`, `foreign_amount`, `foreign_currency`, `interest_amount`, `fee_amount`, `status`, `auto_post`). `status: planned` is for something that has not happened yet ([planned transactions](planned-transactions.md)). |

@@ -1,6 +1,6 @@
 ---
 name: expensetrackr-api
-description: Use the expensetrackr HTTP JSON API to log expenses, income, transfers (including cross-currency), asset purchases, returns on investment (dividends, interest), asset sales (with a gain or loss) and debt repayments (credit card bills, loan instalments), plan future ones and confirm them, check account balances, list or filter transactions, and manage categories in a running expensetrackr server. Use it whenever the user asks to record, look up, correct or delete their money movements or balances in expensetrackr.
+description: Use the expensetrackr HTTP JSON API to log expenses, income, transfers (including cross-currency), asset purchases, returns on investment (dividends, interest), asset sales (with a gain or loss) and debt repayments (credit card bills, loan instalments), plan future ones and confirm them, check account balances, see how investments are doing, list or filter transactions, and manage categories in a running expensetrackr server. Use it whenever the user asks to record, look up, correct or delete their money movements or balances in expensetrackr.
 ---
 
 # expensetrackr API
@@ -313,6 +313,11 @@ count a repayment's `interest_amount` + `fee_amount` as spending, and exclude
 transfers, asset purchases, debt principal and balance adjustments from
 spending/income totals. Category names are not
 on transactions; join `category_uid` with `GET /api/categories`.
+
+For how an investment or other tracked asset is doing (its overall gain or
+loss), don't add this up yourself: use
+`GET /api/reports/investment-summary[?balance_uid=<uid>[,<uid>…]]`
+([reference.md](reference.md#reports)).
 
 ## Step 4: edit (PUT = full replace + version)
 
