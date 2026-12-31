@@ -120,7 +120,7 @@ func csrfGuard(c *gin.Context) {
 // requireAuth loads the session (if any) for every /api request and rejects
 // non-public routes without one (401 JSON).
 func (s *Server) requireAuth(c *gin.Context) {
-	if c.FullPath() == readyPath {
+	if c.FullPath() == readyPath && publicAPI[c.Request.Method+" "+readyPath] {
 		c.Next()
 		return
 	}
