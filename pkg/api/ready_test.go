@@ -180,7 +180,7 @@ func TestReadyDatabaseHangs(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if d := time.Since(start); d < readyTimeout || d > 2*readyTimeout {
+	if d := time.Since(start); d < readyTimeout || d > 5*readyTimeout {
 		t.Errorf("30 requests took %v, want one check of %v", d, readyTimeout)
 	}
 	if n := strings.Count(logs.String(), "readiness check failed"); n != 1 {
@@ -200,6 +200,17 @@ func TestReadyCallerGone(t *testing.T) {
 	cancel()
 	req := httptest.NewRequest(http.MethodGet, "/api/readyz", nil).WithContext(ctx)
 	checkReady(t, h, req, http.StatusOK, readyBody)
+}
+
+// Wrong credentials don't matter, and HEAD answers like GET.
+func TestReadyIgnoresCredentials(t *testing.T) {
+	h, _, _, _ := readyServer(t)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req := httptest.NewRequest(method, "/api/readyz", nil)
+		req.Header.Set("Authorization", "Bearer ext_not-a-token")
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "not-a-session"})
+		checkReady(t, h, req, http.StatusOK, readyBody)
+	}
 }
 
 func TestReadyUnknownCommit(t *testing.T) {

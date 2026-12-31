@@ -113,7 +113,7 @@ check: fmt-check vet lint web-check test ## fmt-check + vet + lint + web-check +
 
 .PHONY: up
 up: ## Build and start the server + Postgres in Docker (compose.yaml); wait until healthy.
-	docker compose up -d --build --wait
+	REVISION=$$(git describe --always --abbrev=40 --exclude='*' --dirty 2>/dev/null) docker compose up -d --build --wait
 
 .PHONY: down
 down: ## Stop the Docker server and Postgres; data is kept.

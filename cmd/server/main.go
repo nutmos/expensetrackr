@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -80,7 +81,7 @@ func main() {
 	srv := newHTTPServer(*addr, (&api.Server{Store: st, Static: web.Static(), FX: &fx.Client{BaseURL: *fxURL, FallbackURL: *fxFallbackURL, Cache: st}, TrustedProxies: proxies, Commit: commit}).Router())
 
 	go func() {
-		log.Printf("expense-service (commit %s) listening on http://%s", commit, *addr)
+		log.Printf("expense-service (commit %s) listening on http://%s", cmp.Or(commit, "unknown"), *addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %v", err)
 		}

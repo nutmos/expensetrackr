@@ -7,17 +7,24 @@ import "runtime/debug"
 var revision string
 
 // buildCommit returns set if the build gave one, else the commit Go recorded
-// from the git checkout it built in (vcs.revision), else "" (which the API
+// from the git checkout it built in ("-dirty" if that had changes), else "" (which the API
 // reports as "unknown").
 func buildCommit(set string, read func() (*debug.BuildInfo, bool)) string {
 	if set != "" {
 		return set
 	}
 	if info, ok := read(); ok {
+		var commit, dirty string
 		for _, s := range info.Settings {
-			if s.Key == "vcs.revision" {
-				return s.Value
+			switch {
+			case s.Key == "vcs.revision":
+				commit = s.Value
+			case s.Key == "vcs.modified" && s.Value == "true":
+				dirty = "-dirty"
 			}
+		}
+		if commit != "" {
+			return commit + dirty
 		}
 	}
 	return ""

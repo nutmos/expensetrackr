@@ -32,15 +32,16 @@ var publicAPI = map[string]bool{
 	"POST /api/auth/register": true, // the handler enforces the first-run rule
 	"POST /api/auth/logout":   true, // idempotent; clears whatever cookie there is
 	"GET /api/healthz":        true,
-	readyRoute:                true,
+	"GET " + readyPath:        true,
+	"HEAD " + readyPath:       true,
 	"GET /api/openapi.yaml":   true,
 	"GET /api/openapi.json":   true,
 }
 
-// readyRoute is public and, unlike the other public routes, never looks at
+// readyPath is public and, unlike the other public routes, never looks at
 // credentials: looking one up queries the database, without the time limit and
 // the shared result that keep the readiness check cheap (ready.go).
-const readyRoute = "GET /api/readyz"
+const readyPath = "/api/readyz"
 
 type authState struct {
 	once     sync.Once
@@ -119,7 +120,7 @@ func csrfGuard(c *gin.Context) {
 // requireAuth loads the session (if any) for every /api request and rejects
 // non-public routes without one (401 JSON).
 func (s *Server) requireAuth(c *gin.Context) {
-	if c.Request.Method+" "+c.FullPath() == readyRoute {
+	if c.FullPath() == readyPath {
 		c.Next()
 		return
 	}

@@ -10,6 +10,7 @@ func TestBuildCommit(t *testing.T) {
 		return func() (*debug.BuildInfo, bool) { return info, info != nil }
 	}
 	vcs := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs", Value: "git"}, {Key: "vcs.revision", Value: "from-git"}}}
+	dirty := &debug.BuildInfo{Settings: append(vcs.Settings[:2:2], debug.BuildSetting{Key: "vcs.modified", Value: "true"})}
 	for _, tc := range []struct {
 		name, set string
 		info      *debug.BuildInfo
@@ -17,11 +18,14 @@ func TestBuildCommit(t *testing.T) {
 	}{
 		{"set by the build", "from-arg", vcs, "from-arg"},
 		{"git checkout", "", vcs, "from-git"},
+		{"changed checkout", "", dirty, "from-git-dirty"},
 		{"no vcs settings", "", &debug.BuildInfo{}, ""},
 		{"no build info", "", nil, ""},
 	} {
-		if got := buildCommit(tc.set, read(tc.info)); got != tc.want {
-			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if got := buildCommit(tc.set, read(tc.info)); got != tc.want {
+				t.Errorf("%q, want %q", got, tc.want)
+			}
+		})
 	}
 }
