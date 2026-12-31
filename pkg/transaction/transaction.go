@@ -769,6 +769,7 @@ func (e *Transaction) SetToBalanceUID(uid string, tt Type) error {
 		if toBal != "" {
 			return errors.New(errDestTypes)
 		}
+		return nil
 	}
 	if toBal == "" {
 		return errors.New("is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " "))
