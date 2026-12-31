@@ -39,8 +39,10 @@ If the dump fails, nothing is deployed and the previous image starts again.
 
 Dumps are kept in `~/expensetrackr/backups/` on the instance, readable only by
 the deploy user, as `expense-<UTC time>-v<schema version>.dump`. A successful
-deploy keeps the newest five. They are on the same disk as the database, so
-they do not protect against losing the instance.
+deploy keeps the newest five, and those of the last seven days up to 40 in all.
+They are on the same disk as the database, so they do not protect against
+losing the instance: see [Backups and restore](backups.md) for the nightly
+dumps and the copy off the instance.
 
 When the new container does not become healthy, or the script is stopped
 before that, it starts the last healthy image again and fails. That image is
