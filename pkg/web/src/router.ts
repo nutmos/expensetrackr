@@ -376,11 +376,28 @@ function clearErrors(form: HTMLElement) {
   form.querySelectorAll("input, select").forEach((el) => el.classList.remove("invalid"));
 }
 
+// Keep unfamiliar API messages intact so specific validation details survive.
+function fieldErrorText(name: string, message: string): string {
+  const field = name.replace(/^splits\[\d+\]\./, "");
+  if (field === "to_balance_uid" && message === "must differ from balance_uid") {
+    return "Choose a different account";
+  }
+  if (message === "is required" || message.startsWith("is required for ")) {
+    switch (field) {
+      case "balance_uid": return "Choose an account";
+      case "to_balance_uid": return "Choose a destination account";
+      case "category_uid": return "Choose a category";
+      case "amount": return "Enter an amount";
+    }
+  }
+  return message;
+}
+
 // Field errors from a 422 body next to the matching inputs (by name).
 function showFieldErrors(form: HTMLElement, fields: Record<string, string> | undefined) {
   for (const [name, msg] of Object.entries(fields || {})) {
     const errEl = form.querySelector(`.err[data-for="${CSS.escape(name)}"]`);
-    if (errEl) errEl.textContent = msg;
+    if (errEl) errEl.textContent = fieldErrorText(name, msg);
     const input = form.querySelector(`[name="${CSS.escape(name)}"]`);
     if (input) input.classList.add("invalid");
   }

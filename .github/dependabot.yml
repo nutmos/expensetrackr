@@ -41,6 +41,12 @@ updates:
     groups:
       docker-images:
         patterns: ["*"]
+  # The deploy test uses the same Caddy image as Lightsail. Update
+  # CADDY_IMAGE in deploy.sh in the same PR (checked by make versions-check).
+  - package-ecosystem: docker
+    directory: /deploy/lightsail/test/stub
+    schedule:
+      interval: weekly
   # The local Postgres (compose.yaml). Dependabot does not read ci.yml or
   # deploy.sh, so `make versions-check` fails its pull request until they are
   # changed to match, in the same pull request. A new major version is not

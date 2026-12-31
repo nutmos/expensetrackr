@@ -60,9 +60,11 @@ If this section disagrees with them, the files are right: say so.
   `deploy.yml` that decide whether a release deploys.
 - **Go version**: `toolchain` in `go.mod` and the `golang` image in the
   `Dockerfile` must match. `GOTOOLCHAIN=local` means neither corrects the other.
+  `make versions-check` compares them.
 - **Postgres version** is set in `compose.yaml`, in three jobs in `ci.yml` and
-  in `PG_IMAGE` in `deploy.sh`. Dependabot only updates `compose.yaml`, so
-  compare them all.
+  in `PG_IMAGE` in `deploy.sh`. Dependabot only updates `compose.yaml`
+  (never to a new major), so its pull request fails `make versions-check`
+  until you change the others in it.
 - **Postgres in production**: changing `PG_IMAGE` in `deploy.sh` makes the next
   deploy create the database container again on the same data. It refuses a new
   major version, which can't read the old data directory: that needs a planned

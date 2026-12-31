@@ -60,6 +60,8 @@ match the Go JSON shapes.
   transactions, the Beginning Balance recorded with each balance, optimistic locking (`version`, `ETag`, `If-Match`, 428/409).
 - [Reports](reports.md): the income & expense and assets & liabilities
   reports (`/api/reports`, the web page's Reports tab) and how to add one.
+- [Investment summary](investment-summary.md): design of the report
+  with the overall return of each asset, and how it is calculated.
 - [Currencies](currencies.md): supported ISO 4217 codes, `GET
   /api/currencies`, and how the display-only `flag` emoji is derived.
 - [Agent skill](../skills/expensetrackr-api/SKILL.md): `SKILL.md` for LLM

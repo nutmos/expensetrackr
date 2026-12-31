@@ -1,0 +1,68 @@
+name: Public readiness
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_alert:
+        description: Open a test issue to verify notifications
+        type: boolean
+        default: false
+
+permissions:
+  issues: write
+
+concurrency: public-readiness
+
+jobs:
+  monitor:
+    if: github.ref == 'refs/heads/main' && github.repository == 'nutmos/expensetrackr'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check HTTPS, database readiness and certificate lifetime
+        if: ${{ !inputs.test_alert }}
+        env:
+          DOMAIN: ${{ vars.LIGHTSAIL_DOMAIN || secrets.LIGHTSAIL_DOMAIN }}
+        run: |
+          set -euo pipefail
+          if [[ ! $DOMAIN =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::Set LIGHTSAIL_DOMAIN to the public hostname at repository scope"
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            if curl -sS --max-time 10 -o body -w '%{http_code}\n%{certs}' \
+                "https://$DOMAIN/api/readyz" > response &&
+              [[ $(head -1 response) == 200 ]] &&
+              jq -e '.status == "ok"' body >/dev/null; then
+              # curl lists the leaf first. Check the same connection we just used.
+              sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' response |
+                sed 's/^Cert://' > chain.pem
+              openssl x509 -in chain.pem -noout -enddate -checkend 1209600
+              exit 0
+            fi
+            echo "Attempt $attempt failed (HTTP $(head -1 response))"
+            if (( attempt < 3 )); then sleep 10; fi
+          done
+          exit 1
+
+      - name: Open one issue per incident
+        if: failure() || inputs.test_alert
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_ALERT: ${{ inputs.test_alert }}
+        run: |
+          set -euo pipefail
+          title="Public readiness or TLS certificate check failed"
+          body="Check /api/readyz, DNS, Cloudflare, the database and whether the public certificate expires within 14 days."
+          if [[ $TEST_ALERT == true ]]; then
+            title="Test alert for public readiness"
+            body="This is a notification test. Close this issue after receiving it."
+          else
+            existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+              --jq ".[] | select(.pull_request == null and .title == \"$title\") | .number")
+            if [[ -n $existing ]]; then exit 0; fi
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+            --body "$body [Workflow run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"

@@ -41,7 +41,7 @@ func Attach(ctx context.Context, st *store.Store, userUID string, e *transaction
 	e.ResolveStatus(in, prev)
 	b, err := st.GetBalanceByUID(ctx, userUID, e.BalanceUID)
 	if errors.Is(err, store.ErrNotFound) {
-		return validate.Field("balance_uid", "does not match any balance")
+		return validate.NewFieldError("balance_uid", "does not match any balance")
 	}
 	if err != nil {
 		return err
@@ -58,7 +58,7 @@ func Attach(ctx context.Context, st *store.Store, userUID string, e *transaction
 	}
 	to, err := st.GetBalanceByUID(ctx, userUID, *e.ToBalanceUID)
 	if errors.Is(err, store.ErrNotFound) {
-		return validate.Field("to_balance_uid", "does not match any balance")
+		return validate.NewFieldError("to_balance_uid", "does not match any balance")
 	}
 	if err != nil {
 		return err
@@ -91,7 +91,7 @@ func attachCategory(ctx context.Context, st *store.Store, userUID string, e *tra
 	}
 	cat, err := st.GetCategoryByUID(ctx, userUID, *e.CategoryUID)
 	if errors.Is(err, store.ErrNotFound) {
-		return validate.Field("category_uid", "does not match any category")
+		return validate.NewFieldError("category_uid", "does not match any category")
 	}
 	if err != nil {
 		return err

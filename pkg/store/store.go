@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	mathrand "math/rand/v2"
 	"time"
 
@@ -67,7 +68,11 @@ const (
 	maxOpenConns    = 10
 	maxIdleConns    = 5
 	connMaxIdleTime = 5 * time.Minute
-	openTimeout     = 10 * time.Second
+	// openTimeout bounds connecting and the small read after migrating, not
+	// the migration itself (see migrate).
+	openTimeout = 10 * time.Second
+	// migrateLogEvery is how often Open logs that it is still migrating.
+	migrateLogEvery = 10 * time.Second
 )
 
 // nowRFC3339 is the current time from s.now, in UTC, formatted for storage.
@@ -78,7 +83,16 @@ func (s *Store) nowRFC3339() string { return ts(s.now()) }
 // up to date (see migrate). A database from a newer build fails with
 // ErrUnsupportedSchema and is not modified. A search_path in url selects the
 // schema (tests use one schema each).
+//
+// Connecting is given openTimeout. Migrating has no time limit: it waits for
+// another server's migration and for table locks, and logs while it does.
 func Open(url string) (*Store, error) {
+	return open(url, openTimeout, migrateLogEvery, log.Printf)
+}
+
+// open is Open with its durations and logger, so that tests can shorten and
+// read them.
+func open(url string, timeout, logEvery time.Duration, logf logFunc) (*Store, error) {
 	cfg, err := pgx.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("database url: %w", err)
@@ -87,16 +101,19 @@ func Open(url string) (*Store, error) {
 	db.SetMaxOpenConns(maxOpenConns)
 	db.SetMaxIdleConns(maxIdleConns)
 	db.SetConnMaxIdleTime(connMaxIdleTime)
-	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
-	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
+	pingCtx, cancelPing := context.WithTimeout(context.Background(), timeout)
+	defer cancelPing()
+	if err := db.PingContext(pingCtx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("connect to %s: %w", describe(cfg), err)
 	}
-	if err := migrate(ctx, db); err != nil {
+	if err := migrate(context.Background(), db, logEvery, logf); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("database %s: %w", describe(cfg), err)
 	}
+	// A new deadline: migrating may have used up any earlier one.
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	if err := checkNotEncrypted(ctx, db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("database %s: %w", describe(cfg), err)

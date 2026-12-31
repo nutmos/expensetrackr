@@ -56,6 +56,7 @@ func Tools(c *Client, readOnly bool) []Tool {
 		updateBalanceTool(c),
 		listCategoriesTool(c),
 		getBudgetsTool(c),
+		getInvestmentSummaryTool(c),
 		listTransactionsTool(c),
 		getTransactionTool(c),
 		createTransactionTool(c),
@@ -285,6 +286,52 @@ func getBudgetsTool(c *Client) Tool {
 			q := url.Values{"tz": {a.TZ}}
 			setIf(q, "month", a.Month)
 			v, _, err := c.getJSON(ctx, "/api/reports/budgets", q)
+			return v, err
+		},
+	}
+}
+
+// ---- get_investment_summary -------------------------------------------------
+
+func getInvestmentSummaryTool(c *Client) Tool {
+	return Tool{
+		Name:  "get_investment_summary",
+		Title: "Get investment summary",
+		Description: "How the user's investments and other tracked assets (balances of type other_asset) are doing: the overall gain or loss of each over its whole life, " +
+			"per currency and combined into one currency. Use it for questions like \"how is my fund doing\" or \"what have I made or lost on my investments\". " +
+			"total_return = income (returns on investment: dividends, interest) + sale_result (gains less losses of sales) + value_change (balance adjustments, " +
+			"so manual balance edits count as value changes, corrections included). return_percent is total_return as a percentage of invested (the money put in); " +
+			"it ignores how long the money was invested, so don't present it as a yearly rate. " +
+			"other_asset can also be things like a laptop or a car: name the assets wanted in balance_uid to keep those out of the totals. " +
+			"Hidden assets, sold ones included, are left out unless asked for (include_hidden, or name them in balance_uid); hidden_count says how many were. " +
+			"A null figure is unknown, not zero: income, total_return and return_percent are null when an exchange rate for a return paid in another currency is missing " +
+			"(the asset's error says why); return_percent is also null when invested is 0 or less; " +
+			"combined and converted are null when a rate to their currency is missing (conversion.error says why), and combined when any asset's income is unknown " +
+			"or there are no assets.",
+		InputSchema: obj(map[string]any{
+			"balance_uid":    str("Only these assets: one or more other_asset uids from list_balances, separated by commas. Default: every visible other_asset."),
+			"include_hidden": map[string]any{"type": "boolean", "description": "Also include hidden and sold assets when balance_uid is omitted. Default false."},
+			"currency":       str("ISO 4217 code for the combined and converted figures, e.g. USD. Default: the user's base currency."),
+		}),
+		ReadOnly:   true,
+		Idempotent: true,
+		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var a struct {
+				BalanceUID    string `json:"balance_uid"`
+				IncludeHidden bool   `json:"include_hidden"`
+				Currency      string `json:"currency"`
+			}
+			if err := decodeArgs(raw, &a); err != nil {
+				return nil, err
+			}
+			// Today, for exchange rates, is the user's: this process runs on their device.
+			q := url.Values{"tz": {time.Now().Format("-07:00")}}
+			setIf(q, "balance_uid", a.BalanceUID)
+			if a.IncludeHidden {
+				q.Set("include_hidden", "true")
+			}
+			setIf(q, "currency", a.Currency)
+			v, _, err := c.getJSON(ctx, "/api/reports/investment-summary", q)
 			return v, err
 		},
 	}

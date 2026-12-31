@@ -194,10 +194,10 @@ func (s *Server) confirmTime(cur transaction.Transaction, in confirmInput) (*tim
 	if in.SpentAt != nil {
 		t, err := transaction.ParseTimestamp(*in.SpentAt)
 		if err != nil {
-			return nil, validate.Field("spent_at", err.Error())
+			return nil, validate.NewFieldError("spent_at", err.Error())
 		}
 		if t.After(now.Add(confirmClockSkew)) {
-			return nil, validate.Field("spent_at", "cannot be in the future: confirming means it has happened")
+			return nil, validate.NewFieldError("spent_at", "cannot be in the future: confirming means it has happened")
 		}
 		return &t, nil
 	}
@@ -302,7 +302,9 @@ func parseListFilter(c *gin.Context) (store.ListFilter, map[string]string) {
 	}
 
 	if raw := strings.TrimSpace(c.Query("q")); raw != "" {
-		if utf8.RuneCountInString(raw) > maxSearchLen {
+		if msg := validate.BadText(raw); msg != "" {
+			fields["q"] = msg
+		} else if utf8.RuneCountInString(raw) > maxSearchLen {
 			fields["q"] = fmt.Sprintf("must be at most %d characters", maxSearchLen)
 		} else if len(store.SearchTerms(raw)) > store.MaxSearchTerms {
 			fields["q"] = fmt.Sprintf("must have at most %d words", store.MaxSearchTerms)

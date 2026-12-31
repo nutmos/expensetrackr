@@ -33,22 +33,22 @@ type Input struct {
 // Validate checks the input and returns a normalized User (no IDs/times;
 // Status active). Username/email "" or null are stored as NULL.
 func (in Input) Validate() (User, error) {
-	fields := validate.Fields{}
+	fieldsErr := validate.Fields{}
 	var u User
 
-	fields.AddErr("display_name", u.SetDisplayName(in.DisplayName))
-	fields.AddErr("username", u.SetUsername(in.Username))
-	fields.AddErr("email", u.SetEmail(in.Email))
+	fieldsErr.AddErr(FieldDisplayName, u.SetDisplayName(in.DisplayName))
+	fieldsErr.AddErr(FieldUsername, u.SetUsername(in.Username))
+	fieldsErr.AddErr(FieldEmail, u.SetEmail(in.Email))
 
 	// Preference problems are reported as "preferences.<name>" (or
 	// "preferences" for the shape of the value).
-	if err := fields.Merge("preferences", u.SetPreferences(in.Preferences)); err != nil {
+	if err := fieldsErr.Merge(FieldPreferences, u.SetPreferences(in.Preferences)); err != nil {
 		return User{}, err
 	}
 
 	u.SetStatus(StatusActive)
 
-	if err := fields.Err(); err != nil {
+	if err := fieldsErr.Err(); err != nil {
 		return User{}, err
 	}
 	return u, nil
@@ -59,7 +59,7 @@ func (u User) Input() Input {
 	return Input{Username: u.Username, Email: u.Email, DisplayName: u.DisplayName, Preferences: json.RawMessage(u.Preferences.StoredJSON())}
 }
 
-var patchFields = map[string]bool{"username": true, "email": true, "display_name": true, "preferences": true}
+var patchFields = map[string]bool{FieldUsername: true, FieldEmail: true, FieldDisplayName: true, FieldPreferences: true}
 
 // readOnly fields may appear in a PATCH (round-tripping a GET response) and
 // are ignored.
@@ -75,6 +75,27 @@ func (in *Input) ApplyPatch(patch map[string]json.RawMessage) error {
 	for _, k := range readOnly {
 		delete(patch, k)
 	}
+	if err := checkPatchKeys(patch); err != nil {
+		return err
+	}
+	if err := in.patchDisplayName(patch); err != nil {
+		return err
+	}
+	if err := patchOptionalString(patch, FieldUsername, &in.Username); err != nil {
+		return err
+	}
+	if err := patchOptionalString(patch, FieldEmail, &in.Email); err != nil {
+		return err
+	}
+	if raw, ok := patch[FieldPreferences]; ok {
+		in.Preferences = raw
+	}
+	return nil
+}
+
+// checkPatchKeys checks that patch has at least one field and only fields
+// that can be edited.
+func checkPatchKeys(patch map[string]json.RawMessage) error {
 	if len(patch) == 0 {
 		return &validate.RequestError{Msg: "patch must contain at least one of: display_name, username, email, preferences"}
 	}
@@ -88,36 +109,44 @@ func (in *Input) ApplyPatch(patch map[string]json.RawMessage) error {
 		sort.Strings(unknown)
 		return &validate.RequestError{Msg: "unknown field " + strings.Join(unknown, ", ")}
 	}
-	isNull := func(raw json.RawMessage) bool { return bytes.Equal(bytes.TrimSpace(raw), []byte("null")) }
+	return nil
+}
 
-	if raw, ok := patch["display_name"]; ok {
-		if isNull(raw) {
-			return validate.Field("display_name", "cannot be null")
-		}
-		if err := json.Unmarshal(raw, &in.DisplayName); err != nil {
-			return &validate.RequestError{Msg: `field "display_name" must be a string`}
-		}
+// patchDisplayName sets in.DisplayName from patch, if present.
+func (in *Input) patchDisplayName(patch map[string]json.RawMessage) error {
+	raw, ok := patch[FieldDisplayName]
+	if !ok {
+		return nil
 	}
-	for _, f := range []struct {
-		name string
-		dst  **string
-	}{{"username", &in.Username}, {"email", &in.Email}} {
-		raw, ok := patch[f.name]
-		if !ok {
-			continue
-		}
-		if isNull(raw) {
-			*f.dst = nil
-			continue
-		}
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return &validate.RequestError{Msg: fmt.Sprintf("field %q must be a string or null", f.name)}
-		}
-		*f.dst = &s
+	if isNull(raw) {
+		return validate.NewFieldError(FieldDisplayName, "cannot be null")
 	}
-	if raw, ok := patch["preferences"]; ok {
-		in.Preferences = raw
+	if err := json.Unmarshal(raw, &in.DisplayName); err != nil {
+		return &validate.RequestError{Msg: fmt.Sprintf("field %q must be a string", FieldDisplayName)}
 	}
 	return nil
+}
+
+// patchOptionalString sets *dst from the named field of patch, if present;
+// null clears it.
+func patchOptionalString(patch map[string]json.RawMessage, name string, dst **string) error {
+	raw, ok := patch[name]
+	if !ok {
+		return nil
+	}
+	if isNull(raw) {
+		*dst = nil
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return &validate.RequestError{Msg: fmt.Sprintf("field %q must be a string or null", name)}
+	}
+	*dst = &s
+	return nil
+}
+
+// isNull reports whether raw is JSON null.
+func isNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }

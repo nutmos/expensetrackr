@@ -123,11 +123,11 @@ func setStatus(next, cur *transaction.Transaction) error {
 		}
 	}
 	if !next.Status.Valid() {
-		return validate.Field("status", fmt.Sprintf("must be one of: %s, %s", transaction.Posted, transaction.Planned))
+		return validate.NewFieldError("status", fmt.Sprintf("must be one of: %s, %s", transaction.Posted, transaction.Planned))
 	}
 	if next.Status == transaction.Planned {
 		if !next.Type.CanBePlanned() {
-			return validate.Field("status", fmt.Sprintf("a %s cannot be planned", next.Type))
+			return validate.NewFieldError("status", fmt.Sprintf("a %s cannot be planned", next.Type))
 		}
 		next.AdjustsBalances = false
 		return nil
@@ -411,7 +411,7 @@ func searchCond(term string, arg func(any) string) string {
 		`to_balance_uid IN (SELECT b.uid FROM balances b WHERE b.user_uid = $1 AND ` + like(`b.name`) + `)`,
 		`category_uid::text IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `)`,
 		// Splits: their notes and the names of their categories. The NULL
-		// check skips the subquery for the many rows that are not split.
+		// check lets Postgres skip the subquery for rows that are not split.
 		`splits IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE ` + like(`sp->>'note'`) + `
 			OR sp->>'category_uid' IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `))`,
 	}
@@ -525,7 +525,7 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if next.Type == transaction.BeginningBalance {
 			// It stays with its balance and comes before its other transactions.
 			if next.BalanceUID != cur.BalanceUID {
-				return validate.Field("balance_uid", transaction.ErrBeginningBalanceMove)
+				return validate.NewFieldError("balance_uid", transaction.ErrBeginningBalanceMove)
 			}
 			if err := checkBeginningBalanceDate(ctx, tx, userUID, id, next); err != nil {
 				return err

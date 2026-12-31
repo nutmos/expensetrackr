@@ -12,6 +12,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/auth"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/user"
+	"github.com/nutmos/expensetrackr/pkg/validate"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -145,11 +146,9 @@ func (s *Server) listTokens(c *gin.Context) {
 
 func validateTokenInput(in tokenInput) (name string, scopes []string, fields map[string]string) {
 	fields = map[string]string{}
-	name = strings.TrimSpace(in.Name)
-	if name == "" {
-		fields["name"] = "is required"
-	} else if len([]rune(name)) > MaxTokenNameLen {
-		fields["name"] = fmt.Sprintf("must be at most %d characters", MaxTokenNameLen)
+	name, msg := validate.Text(in.Name, true, MaxTokenNameLen)
+	if msg != "" {
+		fields["name"] = msg
 	}
 	for _, sc := range in.Scopes {
 		if !slices.Contains(allowedScopes, sc) {

@@ -35,9 +35,9 @@ Read the code for current facts; this file only says where to look.
   `balances.go`, `effects.go` (balance changes and locks), `bulk.go`,
   `categories.go`, `fxrates.go`.
 
-Production and CI run Postgres 18; `compose.yaml` may be on a newer major, and
-the docs say 16+ should work. Don't rely on features newer than 16 without
-saying so. The driver is pgx through `database/sql`: hand-written SQL, no ORM.
+Production, CI and `compose.yaml` run Postgres 18, and the docs say 16+ should
+work. Don't rely on features newer than 16 without saying so. The driver is pgx
+through `database/sql`: hand-written SQL, no ORM.
 
 ## Conventions to keep
 
@@ -78,8 +78,10 @@ update the version lists in `migrate.go` and `docs/data-model.md`.
 
 - All pending steps run in one transaction at startup, so
   `CREATE INDEX CONCURRENTLY` is not possible.
-- `Open` gives connecting and migrating 10 seconds together (`openTimeout`).
-  Time any table rewrite, index build or backfill on seeded data.
+- `Open` limits connecting to 10 seconds (`openTimeout`) but not migrating.
+  The server does not listen until it has migrated, and a deploy waits only so
+  long for it (`deploy/lightsail/deploy.sh`), so time any table rewrite, index
+  build or backfill on seeded data.
 - An older binary refuses a newer schema, so rolling back a release means
   restoring a backup. Say so when you propose a migration.
 

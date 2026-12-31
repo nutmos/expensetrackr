@@ -40,11 +40,11 @@ func TestRequestError(t *testing.T) {
 	}
 }
 
-func TestField(t *testing.T) {
-	err := Field("amount", "is required")
+func TestNewFieldError(t *testing.T) {
+	err := NewFieldError("amount", "is required")
 	ve, ok := err.(*ValidationError)
 	if !ok || len(ve.Fields) != 1 || ve.Fields["amount"] != "is required" {
-		t.Fatalf("Field = %#v", err)
+		t.Fatalf("NewFieldError = %#v", err)
 	}
 }
 
@@ -133,6 +133,25 @@ func TestText(t *testing.T) {
 		got, msg := Text(tc.in, tc.required, tc.max)
 		if got != tc.want || msg != tc.msg {
 			t.Errorf("Text(%q, %v, %d) = %q, %q; want %q, %q", tc.in, tc.required, tc.max, got, msg, tc.want, tc.msg)
+		}
+	}
+}
+
+func TestBadText(t *testing.T) {
+	for _, s := range []string{"", "coffee", "a\nb\tc", "\u0e01\u0e32\u0e41\u0e1f \U0001F600", "\uFFFD"} {
+		if msg := BadText(s); msg != "" {
+			t.Errorf("BadText(%q) = %q, want \"\"", s, msg)
+		}
+	}
+	for _, s := range []string{"\x00", "a\x00b", "\xff", "a\xc3", "\xed\xa0\x80"} {
+		if msg := BadText(s); msg != ErrBadText {
+			t.Errorf("BadText(%q) = %q, want ErrBadText", s, msg)
+		}
+		if msg := TooLong(s, 100); msg != ErrBadText {
+			t.Errorf("TooLong(%q) = %q, want ErrBadText", s, msg)
+		}
+		if _, msg := Text(s, true, 100); msg != ErrBadText {
+			t.Errorf("Text(%q) = %q, want ErrBadText", s, msg)
 		}
 	}
 }

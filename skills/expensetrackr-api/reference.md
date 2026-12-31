@@ -351,7 +351,7 @@ charged; use `to_amount` when the user knows the received amount.
 
 ## Reports
 
-Read-only summaries, per currency (never converted). `GET /api/reports` lists
+Read-only summaries, per currency (not converted unless stated). `GET /api/reports` lists
 them. Use these instead of paging through every transaction to answer "how
 much did I spend / earn" or "what is my net worth".
 
@@ -365,11 +365,38 @@ much did I spend / earn" or "what is my net worth".
 - `GET /api/reports/assets-liabilities` → `{"report","as_of","currencies":[{"currency",
   "assets","liabilities","net","by_type":[...],"accounts":[{"uid","name","type","kind","amount","amount_minor"}]}]}`.
   `amount` is the balance of an asset or the debt of a liability (may be negative).
+- `GET /api/reports/investment-summary[?balance_uid=<uid>[,<uid>…]&include_hidden=true&currency=<code>&tz=<zone>]` →
+  `{"report","as_of","assets":[...],"hidden_count","currencies":[...],"combined","conversion","income_rates"}`:
+  the gain or loss of each `other_asset` over its whole life. Use it for "how is
+  this investment doing" or "what have I made or lost". Unlike the reports above
+  it also converts.
+  - `balance_uid`: only these assets (hidden ones too). Omitted: every visible
+    `other_asset`, which may include things like a laptop, so name the assets
+    wanted. `include_hidden=true` adds hidden and sold ones; `hidden_count` says
+    how many were left out. `currency`: of `combined` and `converted` (default:
+    the base currency). `tz`: which day is today for exchange rates (default UTC).
+  - Each asset (`balance`, `sold`, `income_by_currency`, `converted`, `error`),
+    each entry of `currencies` and `combined` have `invested`, `value`,
+    `taken_out`, `income`, `sale_result`, `value_change`, `total_return`,
+    `return_percent`. `total_return` = `income` (returns on investment) +
+    `sale_result` (gains less losses of sales) + `value_change` (balance
+    adjustments, so manual balance edits count, corrections included).
+    `return_percent` = `total_return` / `invested`; it ignores how long the
+    money was invested.
+  - `null` means unknown, not zero. `income`, `total_return` and
+    `return_percent`: a rate for a return paid in another currency is missing
+    (the asset's `error`); `return_percent` also when `invested` is 0 or less.
+    `converted` and `combined`: a rate to their currency is missing
+    (`conversion.error`); `combined` also when an asset's income is unknown or
+    there are no assets.
+  - 400 for a bad parameter or a balance that is not an `other_asset`; 404 for
+    one that does not exist.
 
 ```bash
 curl -sS -b "$JAR" -c "$JAR" -G "$BASE/api/reports/income-expense" \
   -d from=2026-11-01 -d to=2026-11-30 -d tz=Asia/Bangkok | jq -c '.currencies[] | {currency, income, expense, net}'
 curl -sS -b "$JAR" -c "$JAR" "$BASE/api/reports/assets-liabilities" | jq -c '.currencies[] | {currency, assets, liabilities, net}'
+curl -sS -b "$JAR" -c "$JAR" "$BASE/api/reports/investment-summary" | jq -c '.assets[] | {name: .balance.name, total_return, return_percent}'
 ```
 
 ## Versions (ETag / If-Match)

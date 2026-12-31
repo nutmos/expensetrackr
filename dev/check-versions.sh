@@ -4,6 +4,7 @@
 #
 #   Postgres  compose.yaml, every use in .github/workflows/, and PG_IMAGE in
 #             deploy/lightsail/deploy.sh
+#   Caddy     deploy test Dockerfile and CADDY_IMAGE in deploy/lightsail/deploy.sh
 #   Go        `toolchain` in go.mod (else `go`) and the golang image in the Dockerfile
 #
 # Finding no version where one is expected is also a failure, so that a renamed
@@ -81,6 +82,15 @@ if [ "$(printf '%s' "$found" | awk '{ print $2 }' | sort -u | wc -l)" -gt 1 ]; t
   echo "  A new major version also needs a dump and restore of existing data; it is not a version bump." >&2
 fi
 
+# Caddy. Dependabot can read the deploy test's Dockerfile.
+stub=deploy/lightsail/test/stub/Dockerfile
+deploy=deploy/lightsail/deploy.sh
+test_caddy=$(sed -nE 's/^FROM (caddy:[^@[:space:]]+)(@[^[:space:]]+)? AS caddy$/\1/p' "$stub")
+server_caddy=$(sed -nE 's/^CADDY_IMAGE=(caddy:[^@[:space:]]+).*$/\1/p' "$deploy")
+if [[ -z $test_caddy || -z $server_caddy || $test_caddy != "$server_caddy" ]]; then
+  fail "Caddy versions must match: $stub has ${test_caddy:-no tag}, $deploy has CADDY_IMAGE=${server_caddy:-no tag}"
+fi
+
 # Go.
 toolchain=""
 [ ! -f go.mod ] || toolchain=$(sed -nE 's/^toolchain go([^[:space:]]+).*/\1/p' go.mod)
@@ -99,4 +109,4 @@ if [ -n "$toolchain" ]; then
 fi
 
 [ "$failed" = 0 ] || exit 1
-echo "versions-check: Postgres and Go versions agree"
+echo "versions-check: Postgres, Caddy and Go versions agree"

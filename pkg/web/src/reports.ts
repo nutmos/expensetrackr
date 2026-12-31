@@ -10,8 +10,8 @@
 // report.Catalog in pkg/report.
 import type {
   ApiError, AssetsLiabilitiesReport, Balance, BalanceList, BalanceMovementReport, BalanceTransactionsReport, BalanceType, BudgetsReport,
-  ExchangeRate, IncomeExpenseReport, Reply, ReportBalanceRef, ReportConversion, ReportCurrencyFlow, ReportCurrencyPosition,
-  ReportMovementPoint, ReportProjectedPoint, TransactionType,
+  ExchangeRate, IncomeExpenseReport, InvestmentSummaryReport, Reply, ReportBalanceRef, ReportConversion, ReportCurrencyFlow, ReportCurrencyPosition,
+  ReportInvestmentAsset, ReportInvestmentFigures, ReportInvestmentTotals, ReportMovementPoint, ReportProjectedPoint, TransactionType,
 } from "./api";
 import { $, $button, $form, $input, $select, errText } from "./dom";
 import { Multiselect } from "./multiselect";
@@ -20,7 +20,7 @@ import type { DateRange } from "./router";
 
 declare global {
   interface HTMLSelectElement {
-    /** Set by fillBalanceSelect: the visible balances offered. */
+    /** Set by setBalanceOptions: the balances offered. */
     _balances?: Balance[];
   }
 }
@@ -31,11 +31,11 @@ interface Report {
   enter: (query: URLSearchParams) => Promise<void>;
 }
 
-/** One bar: amount is a decimal string, cls a .bar-* class. */
+/** One bar: amount is a decimal string (null = unavailable), cls a .bar-* class. */
 interface BarRow {
   label: string;
   sub?: string;
-  amount: string;
+  amount: string | null;
   cls?: string;
   note?: string;
 }
@@ -77,6 +77,7 @@ const REPORTS: Report[] = [
   { id: "balance-transactions", title: "Balance transactions", enter: enterBalanceTransactions },
   { id: "balance-movement", title: "Balance movement", enter: enterBalanceMovement },
   { id: "budgets", title: "Budgets", enter: enterBudgets },
+  { id: "investment-summary", title: "Investments", enter: enterInvestments },
 ];
 
 const TX_TYPE_LABEL: Record<TransactionType, string> = {
@@ -127,12 +128,13 @@ const signed = (s: string) => (isNeg(s) ? "−" + fmtAmount(String(s).slice(1)) 
 
 // A horizontal bar chart. rows: [{label, sub, amount, cls, note}]; bars are
 // sized against the largest |amount| (or opts.max). A negative amount
-// (overdrawn account, card in credit) is drawn hatched.
-function barChart(rows: BarRow[], opts: { label?: string; max?: number } = {}) {
+// (overdrawn account, card in credit, loss) is drawn hatched. signed: gains
+// also get their "+".
+function barChart(rows: BarRow[], opts: { label?: string; max?: number; signed?: boolean } = {}) {
   const chart = el("div", "bar-chart");
   if (opts.label) chart.setAttribute("aria-label", opts.label);
   chart.setAttribute("role", "list");
-  const max = opts.max || Math.max(0, ...rows.map((r) => num(r.amount)));
+  const max = opts.max || Math.max(0, ...rows.map((r) => num(r.amount ?? "0")));
   for (const r of rows) {
     const row = el("div", "bar-row");
     row.setAttribute("role", "listitem");
@@ -140,14 +142,19 @@ function barChart(rows: BarRow[], opts: { label?: string; max?: number } = {}) {
     label.append(el("span", "bar-name", r.label));
     if (r.sub) label.append(el("span", "bar-sub muted", r.sub));
     const track = el("div", "bar-track");
-    const fill = el("div", "bar-fill " + (r.cls || "") + (isNeg(r.amount) ? " bar-neg" : ""));
-    const pct = max > 0 ? (num(r.amount) / max) * 100 : 0;
-    fill.style.width = (pct > 0 && pct < 0.5 ? 0.5 : pct) + "%";
-    track.append(fill);
     const value = el("div", "bar-value");
-    value.append(el("span", "bar-amount", (isNeg(r.amount) ? "−" + fmtAmount(String(r.amount).slice(1)) : fmtAmount(r.amount))));
+    if (r.amount === null) {
+      track.classList.add("bar-unknown");
+      value.append(el("span", "bar-amount", "—"));
+    } else {
+      const fill = el("div", "bar-fill " + (r.cls || "") + (isNeg(r.amount) ? " bar-neg" : ""));
+      const pct = max > 0 ? (num(r.amount) / max) * 100 : 0;
+      fill.style.width = (pct > 0 && pct < 0.5 ? 0.5 : pct) + "%";
+      track.append(fill);
+      value.append(el("span", "bar-amount", opts.signed ? signed(r.amount) : fmtNeg(r.amount)));
+    }
     if (r.note) value.append(el("span", "bar-note muted", r.note));
-    row.title = `${r.label}${r.sub ? " (" + r.sub + ")" : ""}: ${r.amount}${r.note ? " · " + r.note : ""}`;
+    row.title = `${r.label}${r.sub ? " (" + r.sub + ")" : ""}: ${r.amount ?? "—"}${r.note ? " · " + r.note : ""}`;
     row.append(label, track, value);
     chart.append(row);
   }
@@ -516,9 +523,13 @@ function balancePlaceholder(sel: HTMLSelectElement, text: string) {
   sel._msel?.sync();
 }
 
-function fillBalanceSelect(sel: HTMLSelectElement, list: Balance[], keep: Set<string>) {
+// Offers list in sel (empty: the text when there are none) and selects the
+// uids in keep. Returns how many of those are not offered (hidden or gone).
+function setBalanceOptions(sel: HTMLSelectElement, list: Balance[], keep: string[], empty: string): number {
+  const want = new Set(keep);
   sel._balances = list;
   sel.replaceChildren();
+  if (!list.length) sel.append(Object.assign(document.createElement("option"), { value: "", textContent: empty }));
   for (const [type, heading] of Object.entries(TYPE_GROUP)) {
     const items = list.filter((b) => b.type === type);
     if (!items.length) continue;
@@ -526,24 +537,22 @@ function fillBalanceSelect(sel: HTMLSelectElement, list: Balance[], keep: Set<st
     g.label = heading;
     for (const b of items) {
       const o = Object.assign(document.createElement("option"), {
-        value: b.uid, textContent: `${b.name} (${b.currency})`,
+        value: b.uid, textContent: `${b.name} (${b.currency})${b.hidden ? " · hidden" : ""}`,
       });
       o.dataset.short = b.name; // multiselect.ts summary
       g.append(o);
     }
     sel.append(g);
   }
-  for (const o of sel.options) o.selected = keep.has(o.value);
-  const dropped = keep.size - sel.selectedOptions.length;
-  if (!sel.selectedOptions.length) sel.options[0].selected = true;
+  for (const o of sel.options) o.selected = want.has(o.value);
   sel._msel?.sync();
-  return dropped;
+  return [...want].filter((uid) => !list.some((b) => b.uid === uid)).length;
 }
 
 async function enterBalanceReport(id: "rb" | "rm", query: URLSearchParams) {
   const sel = id === "rb" ? rbSel : rmSel;
   const updateQuery = id === "rb" ? rbQuery : rmQuery;
-  const keep = new Set((query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean));
+  const keep = (query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean);
 
   // The router reuses the form. Remove the previous selection immediately,
   // even if the new list takes a while or never arrives.
@@ -566,14 +575,17 @@ async function enterBalanceReport(id: "rb" | "rm", query: URLSearchParams) {
     statusEl.textContent = "Could not load balances. Reload the page to try again.";
     return; // preserve the requested IDs for a retry
   }
+  const dropped = setBalanceOptions(sel, list, keep, "No visible balances");
   if (!list.length) {
-    balancePlaceholder(sel, "No visible balances");
     updateQuery();
     statusEl.textContent = "No visible balances. Add a balance or unhide one under Balances.";
-    noteDropped(keep.size);
+    noteDropped(dropped);
     return;
   }
-  const dropped = fillBalanceSelect(sel, list, keep);
+  if (!sel.selectedOptions.length) { // none left, or none given
+    sel.options[0].selected = true;
+    sel._msel?.sync();
+  }
   updateQuery();
   if (invalidRange(id)) return;
   const loading = id === "rb" ? loadBalanceTransactions() : loadBalanceMovement();
@@ -591,11 +603,14 @@ async function enterBalanceTransactions(query: URLSearchParams) {
   return enterBalanceReport("rb", query);
 }
 
-// Explain why a link's hidden or deleted balances were omitted.
-function noteDropped(n: number) {
+// A link may name balances that are hidden (or deleted) since: say that n
+// were left out instead of silently showing others. how: what to do about it.
+function noteDropped(n: number, noun = "balance", how?: string) {
   if (!n) return;
+  const one = n === 1;
   bodyEl.prepend(el("p", "muted small",
-    `${n === 1 ? "A balance" : n + " balances"} in the link ${n === 1 ? "is" : "are"} hidden or no longer ${n === 1 ? "exists" : "exist"}, so ${n === 1 ? "it is" : "they are"} not shown. Unhide ${n === 1 ? "it" : "them"} under Balances to report on ${n === 1 ? "it" : "them"}.`));
+    `${one ? (noun === "asset" ? "An " : "A ") + noun : `${n} ${noun}s`} in the link ${one ? "is" : "are"} hidden or no longer ${one ? "exists" : "exist"}, so ${one ? "it is" : "they are"} not shown. ` +
+    (how ?? `Unhide ${one ? "it" : "them"} under Balances to report on ${one ? "it" : "them"}.`)));
 }
 
 const rbUIDs = () => [...rbSel.selectedOptions].map((o) => o.value).filter(Boolean);
@@ -1673,6 +1688,243 @@ document.querySelectorAll<HTMLElement>("#rbu-filter-form [data-month]").forEach(
     const cur = isYM($input("#rbu-month").value) ? $input("#rbu-month").value : ym(new Date());
     showMonth(by === 0 ? ym(new Date()) : shiftMonth(cur, by));
   });
+});
+
+// ---- Investments (issue #497) ------------------------------------------------
+
+// ?balance=<uid>[,<uid>…]&hidden=1: the assets picked, left out while all of
+// them are (balance= is none of them), and whether sold and hidden ones are
+// offered. The figures are explained in docs/investment-summary.md.
+
+const riSel = $select("#ri-balance");
+const riHidden = $input("#ri-hidden");
+let riAssets: Balance[] = []; // every other_asset, hidden ones included
+
+Multiselect.enhance(riSel, { noun: "asset", nouns: "assets" });
+
+const riUIDs = () => [...riSel.selectedOptions].map((o) => o.value).filter(Boolean);
+const riAll = () => riUIDs().length === (riSel._balances || []).length;
+
+// Offers the assets the checkbox allows, with those in keep selected.
+function offerAssets(keep: string[]): number {
+  return setBalanceOptions(riSel, riAssets.filter((b) => riHidden.checked || !b.hidden), keep,
+    riAssets.length ? "Only sold or hidden assets" : "No assets yet");
+}
+
+async function enterInvestments(query: URLSearchParams) {
+  const myGen = ++gen;
+  riHidden.checked = query.get("hidden") === "1";
+  riAssets = [];
+  offerAssets([]);
+  statusEl.textContent = "Loading…";
+  const { body, error } = await getReport<BalanceList>("/api/balances?include_hidden=true");
+  if (myGen !== gen || !location.pathname.endsWith("/investment-summary")) return;
+  if (!body) {
+    statusEl.textContent = error;
+    return;
+  }
+  riAssets = (body.balances || []).filter((b) => b.type === "other_asset");
+  const asked = (query.get("balance") || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const dropped = offerAssets(asked);
+  // No choice in the link, or nothing left of it: all of them.
+  if (!riUIDs().length && (asked.length || !query.has("balance"))) selectAssets(() => true);
+  riQuery();
+  const loading = loadInvestments();
+  const reportGen = gen;
+  await loading;
+  if (currentReport(reportGen) && bodyEl.childElementCount) noteDropped(dropped, "asset", riHidden.checked ? "" : "Tick “Include sold and hidden assets” to report on hidden ones.");
+}
+
+function selectAssets(pick: (uid: string) => boolean) {
+  for (const o of riSel.options) o.selected = o.value !== "" && pick(o.value);
+  riSel._msel?.sync();
+}
+
+function riQuery() {
+  const q = new URLSearchParams();
+  if (!riAll()) q.set("balance", riUIDs().join(","));
+  if (riHidden.checked) q.set("hidden", "1");
+  App.replaceQuery(q.toString());
+}
+
+async function loadInvestments() {
+  const myGen = ++gen;
+  bodyEl.replaceChildren();
+  const uids = riUIDs();
+  if (!uids.length) {
+    const hidden = riAssets.length;
+    statusEl.textContent = (riSel._balances || []).length ? "Choose at least one asset."
+      : hidden ? `${hidden === 1 ? "Your only asset is" : `All ${hidden} of your assets are`} sold or hidden. Tick “Include sold and hidden assets” to see ${hidden === 1 ? "it" : "them"}.`
+        : "No assets yet. Add what you invest in, such as a fund, shares or gold, as a balance of type “Other asset”, then record its purchases, returns and sales.";
+    if (!hidden) bodyEl.append(App.link("Add a balance", "/balances/new", "button"));
+    return;
+  }
+  await App.loadCurrencies(); // currency flags
+  const params = new URLSearchParams({ tz: deviceTZ() });
+  if (!riAll()) params.set("balance_uid", uids.join(","));
+  else if (riHidden.checked) params.set("include_hidden", "true");
+  const body = await fetchReport<InvestmentSummaryReport>("/api/reports/investment-summary?" + params, myGen);
+  if (!body) return;
+  const assets = body.assets || [];
+  if (!assets.length) {
+    statusEl.textContent = "No assets to report on.";
+    return;
+  }
+
+  // The server counts the hidden ones only when no asset is named.
+  const left = riHidden.checked ? 0 : riAssets.filter((b) => b.hidden).length;
+  if (left) bodyEl.append(el("p", "muted small", `${left} sold or hidden asset${left === 1 ? " is" : "s are"} left out.`));
+
+  // An asset's own missing rate keeps the totals from being combined too.
+  const reason = body.conversion?.error || assets.filter((a) => a.error).map(assetError).join("; ") || null;
+  const comb = combinedSection({ ...body, conversion: body.conversion && { ...body.conversion, error: reason } }, "the latest exchange rates");
+  if (comb) {
+    if (comb.data) {
+      const { currency } = comb.data;
+      fillInvestment(comb.sec, comb.data, assets.map((a) => ({
+        asset: a, figures: a.converted, own: a.balance.currency === currency ? "" : `${signed(a.total_return ?? "0")} ${a.balance.currency}`,
+      })));
+      comb.sec.append(comb.note);
+    }
+    bodyEl.append(comb.sec);
+  }
+  for (const c of body.currencies || []) {
+    bodyEl.append(currencyDetail(c.currency, !!comb?.data, [
+      ["Money put in", fmtNeg(c.invested)], ["Current value", fmtNeg(c.value)],
+      ["Total return", returnText(c), netCls(c.total_return ?? "0")],
+    ], (sec) => fillInvestment(sec, c, assets.filter((a) => a.balance.currency === c.currency).map((a) => ({ asset: a, figures: a })))));
+  }
+
+  const sec = el("section", "report-currency");
+  sec.append(el("h3", "report-cur", "Figures by asset"), el("p", "muted small", "Each asset is in its own currency."), investmentTable(assets));
+  if (body.income_rates?.length) {
+    sec.append(el("p", "muted small report-rates", `Returns paid in another currency are converted at the exchange rate of their day: ${ratesText(body.income_rates)}`));
+  }
+  bodyEl.append(sec);
+}
+
+const percentText = (p: string) => signed(p) + "%";
+const returnText = (f: ReportInvestmentFigures) => (f.total_return === null ? "unavailable"
+  : signed(f.total_return) + (f.return_percent === null ? "" : ` (${percentText(f.return_percent)})`));
+const assetError = (a: ReportInvestmentAsset) => `${a.balance.name}: ${(a.error ?? "").replace(/\.$/, "")}`;
+
+// fillInvestment draws the totals of one currency (or the combined ones) into
+// sec, and a bar per asset. own: an asset's return in its own currency, when
+// the bars are in another.
+function fillInvestment(sec: HTMLElement, t: ReportInvestmentTotals, rows: { asset: ReportInvestmentAsset; figures: ReportInvestmentFigures | null; own?: string }[]) {
+  const label = "Total return (income + sale results + value changes)";
+  if (t.total_return === null) {
+    const lead = el("p", "report-lead");
+    lead.append(el("span", "report-lead-label muted", label), " ", el("strong", "report-lead-value muted", "Unavailable"));
+    const why = el("p", "report-notice", `An exchange rate for a return is missing. ${rows.map((r) => r.asset).filter((a) => a.error).map(assetError).join("; ")}.`);
+    why.setAttribute("role", "status");
+    sec.append(lead, why);
+  } else {
+    const lead = netLine(label, t.total_return, t.currency);
+    const pct = t.return_percent;
+    lead.querySelector(".report-lead-value")?.append(" ", pct === null
+      ? el("span", "report-lead-cur muted", "no percentage, as no money was put in")
+      : el("span", "report-lead-percent " + netCls(pct), percentText(pct)));
+    sec.append(lead);
+  }
+  const money = summaryList();
+  money.item("Money put in", fmtNeg(t.invested));
+  money.item("Current value", fmtNeg(t.value));
+  money.item("Money taken out", fmtNeg(t.taken_out));
+  const from = summaryList();
+  from.item("Income", t.income === null ? "Unavailable" : signed(t.income), t.income === null ? "muted" : netCls(t.income));
+  from.item("Sale results", signed(t.sale_result), netCls(t.sale_result));
+  from.item("Value changes", signed(t.value_change), netCls(t.value_change));
+  sec.append(money.summary, el("h4", "", "Where the return came from"), from.summary);
+
+  // The largest gain first, down to the largest loss; unavailable ones last.
+  const size = (f: ReportInvestmentFigures | null) => Number(f?.total_return ?? -Infinity);
+  const bars = [...rows].sort((a, b) => size(b.figures) - size(a.figures) || 0);
+  sec.append(el("h4", "", "Total return by asset"));
+  sec.append(barChart(bars.map(({ asset, figures, own }) => ({
+    label: asset.balance.name,
+    sub: asset.sold ? "Sold" : asset.balance.hidden ? "Hidden" : "",
+    amount: figures?.total_return ?? null,
+    cls: "bar-asset", // red and hatched for a loss
+    note: figures?.total_return == null ? "unavailable"
+      : [figures.return_percent === null ? "" : percentText(figures.return_percent), own].filter(Boolean).join(" · "),
+  })), { label: `Total return by asset in ${t.currency}`, signed: true }));
+}
+
+// Every figure of every asset; on a phone a block of labelled figures each.
+function investmentTable(assets: ReportInvestmentAsset[]) {
+  const wrap = el("div", "table-wrap");
+  const table = el("table", "statement stack-table investment-table");
+  const heads = ["Asset", "Total return", "Return %", "Money put in", "Current value", "Money taken out", "Income", "Sale results", "Value changes"];
+  const hr = el("tr");
+  heads.forEach((t, i) => {
+    const th = el("th", i ? "num" : "", t);
+    th.scope = "col";
+    hr.append(th);
+  });
+  const thead = el("thead");
+  thead.append(hr);
+  const tbody = el("tbody");
+  for (const a of assets) {
+    const b = a.balance, tr = el("tr");
+    const name = el("td", "details");
+    name.append(App.link(b.name, `/balances/${encodeURIComponent(b.uid)}`, "balance-link"));
+    if (a.sold || b.hidden) name.append(el("span", "badge hidden-badge", a.sold ? "sold" : "hidden"));
+    name.append(el("span", "muted note-line", App.currencyText(b.currency)));
+    tr.append(name);
+    const cell = (value: string | null, text: (s: string) => string, cls = "", more: HTMLElement[] = []) => {
+      const td = el("td", "num"), both = el("div", value === null ? "muted" : cls, value === null ? "Unavailable" : text(value));
+      both.append(...more);
+      td.append(both);
+      tr.append(td);
+    };
+    const change = (value: string | null, text = signed, more?: HTMLElement[]) => cell(value, text, netCls(value ?? "0"), more);
+    change(a.total_return);
+    const noMoney = isNeg(a.invested) || isZero(a.invested);
+    if (noMoney) tr.append(el("td", "num muted", "None"));
+    else change(a.return_percent, percentText);
+    cell(a.invested, fmtNeg);
+    cell(a.value, fmtNeg);
+    cell(a.taken_out, fmtNeg);
+    // What it paid in each currency, when that is not just its own.
+    const paid = a.income_by_currency.some((i) => i.currency !== b.currency) ? a.income_by_currency : [];
+    change(a.income, signed, paid.map((i) => el("span", "muted own-amount", `${fmtNeg(i.amount)} ${i.currency}`)));
+    change(a.sale_result);
+    change(a.value_change);
+    tbody.append(tr);
+
+    const note = (...text: (string | Node)[]) => {
+      const row = el("tr", "investment-note"), td = el("td", "details muted small");
+      td.colSpan = heads.length;
+      td.append(...text);
+      row.append(td);
+      tbody.append(row);
+    };
+    if (a.error) note(`Income and total return are unavailable: ${a.error.replace(/\.$/, "")}.`);
+    if (noMoney) {
+      note(`There is no percentage because this asset started at ${isNeg(a.invested) ? "less than 0" : "0"} and no money was put in. ` +
+        "If it already had a value when you added it, open ",
+        App.link("its transactions", `/balances/${encodeURIComponent(b.uid)}`), " and edit its beginning balance.");
+    }
+  }
+  table.append(thead, tbody);
+  App.labelCells(table);
+  wrap.append(table);
+  return wrap;
+}
+
+$form("#ri-filter-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  riQuery();
+  loadInvestments();
+});
+riSel.addEventListener("change", () => riSel.form?.requestSubmit());
+// Ticked, the sold and hidden assets join the choice; unticked, they leave it.
+riHidden.addEventListener("change", () => {
+  const chosen = new Set(riUIDs());
+  offerAssets([]);
+  selectAssets((uid) => chosen.has(uid) || !!riAssets.find((b) => b.uid === uid)?.hidden);
+  riHidden.form?.requestSubmit();
 });
 
 // ---- Routes ----------------------------------------------------------------

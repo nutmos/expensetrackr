@@ -101,7 +101,8 @@
         <button type="button" id="filter-clear" class="link-btn">Clear filters</button>
       </form>
       <p id="flash-transactions" class="flash" role="status" tabindex="-1" hidden></p>
-      <p id="list-status" class="muted"></p>
+      <p id="list-status" class="muted" tabindex="-1"></p>
+      <button type="button" id="show-all-dates" class="secondary" hidden>Show all dates</button>
       <div class="table-wrap">
         <table id="transaction-table">
           <thead>
@@ -556,7 +557,7 @@
           </label>
           <label>New password
             <input id="p-new" name="new_password" type="password" autocomplete="new-password" required minlength="8">
-            <small class="muted">8 to 72 bytes.</small>
+            <small class="muted">At least 8 characters.</small>
             <small class="err" data-for="new_password"></small>
           </label>
           <label>Repeat new password
@@ -719,6 +720,22 @@
           <p class="muted small">Spending in the chosen month in each category with a budget. Set budgets when you <a href="/categories">add or edit a category</a>.</p>
           <details class="muted small"><summary>What’s counted</summary>
             <p>Expenses are counted like in “Income &amp; expenses”: split parts under their own category, debt interest and fees, and losses on asset sales. Expenses in another currency are converted into the budget’s currency at the exchange rate of the day they were spent. Planned expenses of the month are counted the same way, but shown apart from what is spent.</p>
+          </details>
+        </div>
+      </div>
+
+      <div id="report-investment-summary" class="report" hidden>
+        <form id="ri-filter-form" class="filters report-filters">
+          <label>Assets <select id="ri-balance" multiple></select></label>
+          <label class="inline-check"><input type="checkbox" id="ri-hidden"> Include sold and hidden assets</label>
+        </form>
+        <div class="report-help">
+          <p class="muted small">What each asset has made or lost you in total, since you added it.</p>
+          <details class="muted small"><summary>How to read it</summary>
+            <p>Total return = income (dividends, interest) + sale results (gains − losses) + value changes. The percentage is the total return ÷ the money put in; it ignores time, so 10% in a month and 10% in ten years look the same.</p>
+            <p>Money put in is the beginning balance, purchases and transfers into the asset. Money taken out is what sales paid and transfers out of it; moves between the chosen assets are left out of the totals. A sold asset has a value of 0.</p>
+            <p>Editing an asset’s balance by hand counts as a value change, also when it only corrects a mistake. Pick only the assets you hold as investments to leave out others, such as a car. Planned transactions are not counted.</p>
+            <p>A return paid in another currency is converted into the asset’s currency at the exchange rate of its day. “All currencies” adds everything up in your base currency (Settings) at the latest exchange rates, so exchange rate moves are not part of the return.</p>
           </details>
         </div>
       </div>

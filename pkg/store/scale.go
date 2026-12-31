@@ -97,7 +97,7 @@ func checkBalanceWriteScale(b balance.Balance, scale int) error {
 	if amount == nil {
 		return fmt.Errorf("balance %q has no amount", b.Name)
 	}
-	return validate.Field(field, scaleMessage(*amount, b.Currency, scale))
+	return validate.NewFieldError(field, scaleMessage(*amount, b.Currency, scale))
 }
 
 func scaleMessage(amount, currency string, scale int) string {

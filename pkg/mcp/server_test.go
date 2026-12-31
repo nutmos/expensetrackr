@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +60,7 @@ func TestProtocol(t *testing.T) {
 	for _, tl := range tools {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	if got := strings.Join(names, ","); got != "list_balances,get_balance,create_balance,update_balance,list_categories,get_budgets,list_transactions,get_transaction,create_transaction,update_transaction,confirm_transaction,delete_transaction" {
+	if got := strings.Join(names, ","); got != "list_balances,get_balance,create_balance,update_balance,list_categories,get_budgets,get_investment_summary,list_transactions,get_transaction,create_transaction,update_transaction,confirm_transaction,delete_transaction" {
 		t.Fatalf("tools: %s", got)
 	}
 	if resps[1]["id"] != "two" {
@@ -95,7 +96,7 @@ func TestReadOnlyTools(t *testing.T) {
 			t.Fatalf("%s in read-only set", tl.Name)
 		}
 	}
-	if n := len(Tools(&Client{}, true)); n != 6 {
+	if n := len(Tools(&Client{}, true)); n != 7 {
 		t.Fatalf("read-only tools: %d", n)
 	}
 }
@@ -392,6 +393,46 @@ func TestUpdateBalanceRequests(t *testing.T) {
 		if !strings.HasPrefix(c, "GET ") {
 			t.Fatalf("wrote: %q", calls)
 		}
+	}
+}
+
+func TestInvestmentSummaryRequests(t *testing.T) {
+	saved := time.Local
+	defer func() { time.Local = saved }()
+	time.Local = time.FixedZone("", 7*60*60)
+
+	var got *http.Request
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("currency") == "nope" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid query","fields":{"currency":"is not a currency code"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"report":"investment-summary","assets":[],"combined":null}`))
+	}))
+	defer api.Close()
+	s := &Server{Tools: Tools(&Client{BaseURL: api.URL, Token: "t"}, true)}
+
+	out := mustCall(t, s, "get_investment_summary", map[string]any{})
+	if got.Method != http.MethodGet || got.URL.Path != "/api/reports/investment-summary" || got.URL.RawQuery != "tz=%2B07%3A00" {
+		t.Fatalf("default request: %s %v", got.Method, got.URL)
+	}
+	if out["report"] != "investment-summary" {
+		t.Fatalf("result: %v", out)
+	}
+
+	const uids = "0190b6a0-0000-7000-8000-000000000001,0190b6a0-0000-7000-8000-000000000002"
+	mustCall(t, s, "get_investment_summary", map[string]any{"balance_uid": uids, "include_hidden": true, "currency": "USD"})
+	want := url.Values{"tz": {"+07:00"}, "balance_uid": {uids}, "include_hidden": {"true"}, "currency": {"USD"}}
+	if got.URL.RawQuery != want.Encode() {
+		t.Fatalf("query: %s", got.URL.RawQuery)
+	}
+
+	text, isErr := callTool(t, s, "get_investment_summary", map[string]any{"currency": "nope"})
+	if !isErr || !strings.Contains(text, "HTTP 400") || !strings.Contains(text, "is not a currency code") {
+		t.Fatalf("error result: %s", text)
 	}
 }
 

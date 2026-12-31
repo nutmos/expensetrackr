@@ -52,35 +52,50 @@ func (p UserPreferences) WithDefaults() UserPreferences {
 // currencies list, and checks every key. Field errors are keyed by
 // preference name (e.g. "base_currency").
 func (p UserPreferences) Normalize() (UserPreferences, error) {
-	fields := validate.Fields{}
-	base, _, msg := money.ParseCurrency(p.BaseCurrency)
-	if base != "" {
-		fields.Add("base_currency", msg)
-	}
-	p.BaseCurrency = base
-	if len(p.Currencies) > 0 {
-		codes := make([]string, 0, len(p.Currencies))
-		for _, c := range p.Currencies {
-			code, _, msg := money.ParseCurrency(c)
-			if msg != "" {
-				fields["currencies"] = msg
-				break
-			}
-			codes = append(codes, code)
-		}
-		slices.Sort(codes)
-		codes = slices.Compact(codes)
-		if len(codes) > MaxCurrencies {
-			fields["currencies"] = fmt.Sprintf("must list at most %d currencies", MaxCurrencies)
-		}
-		p.Currencies = codes
-	} else {
-		p.Currencies = nil
-	}
-	if err := fields.Err(); err != nil {
+	fieldsErr := validate.Fields{}
+	fieldsErr.AddErr(FieldBaseCurrency, p.normalizeBaseCurrency())
+	fieldsErr.AddErr(FieldCurrencies, p.normalizeCurrencies())
+	if err := fieldsErr.Err(); err != nil {
 		return UserPreferences{}, err
 	}
 	return p, nil
+}
+
+// normalizeBaseCurrency normalizes and checks p.BaseCurrency. Blank is
+// valid: it means "not set".
+func (p *UserPreferences) normalizeBaseCurrency() error {
+	base, _, msg := money.ParseCurrency(p.BaseCurrency)
+	p.BaseCurrency = base
+	if base != "" && msg != "" {
+		return errors.New(msg)
+	}
+	return nil
+}
+
+// normalizeCurrencies normalizes, sorts and de-duplicates p.Currencies and
+// checks every code. An empty list becomes nil.
+func (p *UserPreferences) normalizeCurrencies() error {
+	if len(p.Currencies) == 0 {
+		p.Currencies = nil
+		return nil
+	}
+	var invalid error
+	codes := make([]string, 0, len(p.Currencies))
+	for _, c := range p.Currencies {
+		code, _, msg := money.ParseCurrency(c)
+		if msg != "" {
+			invalid = errors.New(msg)
+			break
+		}
+		codes = append(codes, code)
+	}
+	slices.Sort(codes)
+	codes = slices.Compact(codes)
+	if len(codes) > MaxCurrencies {
+		return fmt.Errorf("must list at most %d currencies", MaxCurrencies)
+	}
+	p.Currencies = codes
+	return invalid
 }
 
 // ParseStoredPreferences decodes the stored column. Unknown keys are
@@ -117,7 +132,7 @@ func DecodePreferences(raw json.RawMessage) (UserPreferences, error) {
 	if err := dec.Decode(&p); err != nil {
 		var te *json.UnmarshalTypeError
 		if errors.As(err, &te) && te.Field != "" {
-			return UserPreferences{}, validate.Field(te.Field, "has the wrong type")
+			return UserPreferences{}, validate.NewFieldError(te.Field, "has the wrong type")
 		}
 		return UserPreferences{}, shapeErr("must be a JSON object with only known keys (" + strings.TrimPrefix(err.Error(), "json: ") + ")")
 	}
@@ -125,7 +140,7 @@ func DecodePreferences(raw json.RawMessage) (UserPreferences, error) {
 }
 
 func shapeErr(msg string) error {
-	return validate.Field("preferences", msg)
+	return validate.NewFieldError(FieldPreferences, msg)
 }
 
 // storedPreferences has Preferences' fields without its MarshalJSON, so the

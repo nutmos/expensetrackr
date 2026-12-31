@@ -68,9 +68,21 @@ test.describe("transactions", () => {
     await choose(combo(page, "balance_uid"), "Wallet", /Wallet/);
     await form(page).getByRole("button", { name: "Save transaction" }).click();
 
-    await expect(form(page).locator('.err[data-for="amount"]')).not.toBeEmpty();
+    await expect(form(page).locator('.err[data-for="amount"]')).toHaveText("Enter an amount");
+    await expect(form(page).locator('.err[data-for="category_uid"]')).toHaveText("Choose a category");
     await expect(page).toHaveURL(/\/transactions\/new/);
     expect((await api.listTransactions("?type=expense")).count).toBe(0);
+  });
+
+  test("a transfer to the same account explains how to fix it", async ({ page, api }) => {
+    await setup(api);
+    await page.goto("/transactions/new?type=transfer");
+    await choose(combo(page, "balance_uid"), "Wallet", /Wallet/);
+    await choose(combo(page, "to_balance_uid"), "Wallet", /Wallet/);
+    await page.locator("#amount").fill("10");
+    await form(page).getByRole("button", { name: "Save transaction" }).click();
+
+    await expect(form(page).locator('.err[data-for="to_balance_uid"]')).toHaveText("Choose a different account");
   });
 
   test("add income and a transfer; both balances move", async ({ page, api }) => {
@@ -241,6 +253,45 @@ test.describe("transactions", () => {
     await expect(page.locator("#filter-q")).toHaveValue("pizza");
     await expect(rowWith(table, "Pizza refund")).toBeVisible();
     await expect(rowWith(table, "Pizza night")).toHaveCount(0);
+  });
+
+  test("an empty period says so and offers all dates (issue #395)", async ({ page, api }) => {
+    const { wallet, food } = await setup(api);
+    await api.createTransaction({ type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "5.00", currency: "USD", spent_at: "2026-01-15T12:00:00Z", note: "Bagel" });
+    const status = page.locator("#list-status");
+    const allDates = page.getByRole("button", { name: "Show all dates" });
+
+    await page.goto("/transactions?from=2020-02-01&to=2020-02-29&type=expense");
+    await expect(status).toHaveText("No Expense transactions during this period.");
+    await page.locator("#filter-type").selectOption("");
+    await expect(status).toHaveText("No transactions during this period.");
+
+    // All dates: the earlier transaction shows, the type stays.
+    await page.locator("#filter-type").selectOption("expense");
+    await allDates.click();
+    await expect(rowWith(page.locator("#transaction-table"), "Bagel")).toBeVisible();
+    await expect(page).toHaveURL(/\/transactions\?type=expense$/);
+    await expect(status).toBeFocused();
+    await expect(allDates).toBeHidden();
+
+    // The choice is remembered: the list no longer opens on this month.
+    await page.goto("/transactions");
+    await expect(rowWith(page.locator("#transaction-table"), "Bagel")).toBeVisible();
+    await expect(page.locator("#filter-from")).toHaveValue("");
+    await expect(page.locator("#filter-to")).toHaveValue("");
+
+    // Only the type matches nothing: there are no dates to drop.
+    await page.locator("#filter-type").selectOption("transfer");
+    await expect(status).toHaveText("No Transfer transactions.");
+    await expect(allDates).toBeHidden();
+  });
+
+  test("an account without transactions says so, whatever the dates (issue #395)", async ({ page, account: _account }) => {
+    for (const query of ["", "?from=2020-02-01&to=2020-02-29", "?from=2020-02-01", "?type=expense"]) {
+      await page.goto("/transactions" + query);
+      await expect(page.locator("#list-status")).toHaveText("No transactions yet.");
+      await expect(page.getByRole("button", { name: "Show all dates" })).toBeHidden();
+    }
   });
 
   test("repay a debt with close account; the card is paid off and hidden", async ({ page, api }) => {

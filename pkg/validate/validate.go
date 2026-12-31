@@ -34,8 +34,9 @@ type RequestError struct{ Msg string }
 
 func (e *RequestError) Error() string { return e.Msg }
 
-// Field is a ValidationError for a single field.
-func Field(field, msg string) error {
+// NewFieldError returns a *ValidationError with one problem, msg, for field.
+// To report several problems at once, collect them in Fields instead.
+func NewFieldError(field, msg string) error {
 	return &ValidationError{Fields: map[string]string{field: msg}}
 }
 
@@ -101,9 +102,22 @@ const (
 	MaxDescriptionLen = 1000
 )
 
-// Text trims s and checks it: when required it may not be empty, and it may
-// be at most max characters (runes, not bytes). It returns the trimmed value
-// and a field message, "" when valid.
+// ErrBadText is the field message for text the database cannot store.
+const ErrBadText = "must be valid UTF-8 without NUL characters"
+
+// BadText is ErrBadText when s is not valid UTF-8 or has a NUL character,
+// else "". Postgres refuses both, so free text must be checked before it is
+// stored or searched for.
+func BadText(s string) string {
+	if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
+		return ErrBadText
+	}
+	return ""
+}
+
+// Text trims s and checks it: when required it may not be empty, and it must
+// pass TooLong. It returns the trimmed value and a field message, "" when
+// valid.
 func Text(s string, required bool, max int) (string, string) {
 	s = strings.TrimSpace(s)
 	if required && s == "" {
@@ -113,8 +127,11 @@ func Text(s string, required bool, max int) (string, string) {
 }
 
 // TooLong is the field message for s when it has more than max characters
-// (runes, not bytes), else "".
+// (runes, not bytes) or is not storable text (BadText), else "".
 func TooLong(s string, max int) string {
+	if msg := BadText(s); msg != "" {
+		return msg
+	}
 	if utf8.RuneCountInString(s) > max {
 		return fmt.Sprintf("must be at most %d characters", max)
 	}

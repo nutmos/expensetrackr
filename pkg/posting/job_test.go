@@ -52,7 +52,7 @@ func TestReason(t *testing.T) {
 		want string
 	}{
 		{&validate.ValidationError{Fields: map[string]string{"to_balance_uid": `"Savings" is closed`, "amount": "5000 is too much"}}, "validation failed: amount, to_balance_uid"},
-		{fmt.Errorf("post: %w", validate.Field("balance_uid", `"Savings"`)), "validation failed: balance_uid"},
+		{fmt.Errorf("post: %w", validate.NewFieldError("balance_uid", `"Savings"`)), "validation failed: balance_uid"},
 		{&store.DuplicateImportRefError{}, "duplicate import_ref"},
 		{fmt.Errorf("%w: THB to XYZ", fx.ErrUnsupported), fx.ErrUnsupported.Error()},
 		{ErrNoFX, ErrNoFX.Error()},
