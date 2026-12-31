@@ -63,6 +63,8 @@ func main() {
 
 	proxies, err := api.ParseTrustedProxies(*trusted)
 	if err != nil {
+		// deploy/lightsail/deploy.sh looks for the start of this message and of the
+		// ones below ("no database", "open store", "listen"): change them together.
 		log.Fatalf("-trusted-proxies: %v", err)
 	}
 
