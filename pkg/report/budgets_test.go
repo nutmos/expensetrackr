@@ -2,6 +2,7 @@ package report
 
 import (
 	"math/big"
+	"reflect"
 	"testing"
 
 	"github.com/nutmos/expensetrackr/pkg/category"
@@ -39,7 +40,7 @@ func TestBuildBudgets(t *testing.T) {
 		t.Fatalf("BudgetDays = %v", need)
 	}
 	rates := map[string]DayRates{"THB": {"USD": {"2026-03-02": big.NewRat(33615, 1000), "2026-03-03": big.NewRat(33615, 1000)}}}
-	got := BuildBudgets(cats, rows, rates)
+	got := BuildBudgets(cats, BudgetFlows{rows, rates}, BudgetFlows{})
 	if len(got) != 3 {
 		t.Fatalf("budgets: %+v", got)
 	}
@@ -83,7 +84,7 @@ func TestBuildBudgetsPartialWithoutRates(t *testing.T) {
 		{Type: transaction.Expense, Currency: "JPY", CategoryUID: &rent, Scale: 0, SumMinor: big.NewInt(900), Count: 1, Day: "2026-03-02"},
 		{Type: transaction.Expense, Currency: "SGD", CategoryUID: &rent, Scale: 2, SumMinor: big.NewInt(100), Count: 1, Day: "2026-03-02"},
 	}
-	got := BuildBudgets(cats, rows, nil)
+	got := BuildBudgets(cats, BudgetFlows{Rows: rows}, BudgetFlows{})
 	f, r := got[0], got[1]
 	if *f.Spent != "120.00" || !f.OverBudget || *f.Percent != 120 || len(f.Unconverted) != 1 ||
 		f.Unconverted[0] != (UnconvertedAmount{Currency: "THB", Amount: "350.50", AmountMinor: "35050"}) {
@@ -99,8 +100,50 @@ func TestBuildBudgetsPartialWithoutRates(t *testing.T) {
 }
 
 func TestBuildBudgetsNothingSpent(t *testing.T) {
-	got := BuildBudgets([]category.Category{budgetCat("f", "Food", category.TypeExpense, 50000, "THB")}, nil, nil)
+	got := BuildBudgets([]category.Category{budgetCat("f", "Food", category.TypeExpense, 50000, "THB")}, BudgetFlows{}, BudgetFlows{})
 	if len(got) != 1 || *got[0].Spent != "0.00" || *got[0].Remaining != "500.00" || *got[0].Percent != 0 || got[0].Count != 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// TestBuildBudgetsPlanned: planned rows are counted like spending, but only
+// into the planned fields; one without a rate leaves the spent part complete.
+func TestBuildBudgetsPlanned(t *testing.T) {
+	food, plain := common_type.UID("f"), common_type.UID("p")
+	cats := []category.Category{
+		budgetCat("f", "Food", category.TypeExpense, 50000, "THB"), // 500.00 THB
+		budgetCat("p", "Plain", category.TypeExpense, 0, ""),       // no budget
+	}
+	rates := map[string]DayRates{"THB": {"USD": {"2026-03-02": big.NewRat(33615, 1000)}}}
+	posted := BudgetFlows{Rates: rates, Rows: []FlowRow{
+		{Type: transaction.Expense, Currency: "THB", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(30000), Count: 2},
+	}}
+	planned := BudgetFlows{Rates: rates, Rows: []FlowRow{
+		{Type: transaction.Expense, Currency: "THB", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(15000), Count: 1},
+		{Type: transaction.Expense, Currency: "USD", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(1000), Count: 2, Day: "2026-03-02"}, // 336.15 THB
+		{Type: transaction.Expense, Currency: "SGD", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(700), Count: 1, Day: "2026-03-02"},  // no rate
+		{Type: transaction.Income, Currency: "THB", CategoryUID: &food, Scale: 2, SumMinor: big.NewInt(99999), Count: 1},                    // ignored
+		{Type: transaction.Expense, Currency: "THB", CategoryUID: &plain, Scale: 2, SumMinor: big.NewInt(100), Count: 1},
+	}}
+	got := BuildBudgets(cats, posted, planned)
+	if len(got) != 1 {
+		t.Fatalf("budgets: %+v", got)
+	}
+	f := got[0]
+	if f.Planned != "486.15" || f.PlannedMinor != "48615" || f.PlannedCount != 4 ||
+		len(f.PlannedUnconverted) != 1 || f.PlannedUnconverted[0] != (UnconvertedAmount{Currency: "SGD", Amount: "7.00", AmountMinor: "700"}) {
+		t.Errorf("planned: %+v", f)
+	}
+	if e := BudgetsConversionError(got); e != nil {
+		t.Errorf("conversion error = %q for a planned amount", *e)
+	}
+	// Everything else is as without the planned rows.
+	want := BuildBudgets(cats, posted, BudgetFlows{})[0]
+	if want.Planned != "0.00" || want.PlannedMinor != "0" || want.PlannedCount != 0 || want.PlannedUnconverted == nil || len(want.PlannedUnconverted) != 0 {
+		t.Errorf("nothing planned: %+v", want)
+	}
+	f.Planned, f.PlannedMinor, f.PlannedCount, f.PlannedUnconverted = want.Planned, want.PlannedMinor, want.PlannedCount, want.PlannedUnconverted
+	if !reflect.DeepEqual(f, want) {
+		t.Errorf("planned rows changed the spent part:\n got %+v\nwant %+v", f, want)
 	}
 }

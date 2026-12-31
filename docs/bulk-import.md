@@ -27,7 +27,7 @@ creates sent one by one in the same order.
 
 | field | default | meaning |
 |---|---|---|
-| `transactions` | required | 1–500 items, same fields as single POST plus optional `import_ref`. `uid` and `version` are not accepted in items. Inserted in this order. |
+| `transactions` | required | 1–500 items, same fields as single POST plus optional `import_ref`. Items may mix `posted` (the default) and `planned` ([planned transactions](planned-transactions.md)). `uid` and `version` are not accepted in items. Inserted in this order. |
 | `atomic` | `true` | All or nothing. `false` creates every valid item and reports the others. |
 | `dry_run` | `false` | Run everything (validation, balance currency checks, FX conversion, duplicate detection, balance effects), then roll back. |
 
@@ -186,17 +186,22 @@ index on `(balance_uid, import_ref) WHERE import_ref IS NOT NULL`.
 5. **Categories** are optional and per user. Map them with
    `GET /api/categories` and leave them out when unsure. Expense rows need
    expense categories and income rows need income categories.
-6. **Dry run first.** Send the batch with `"dry_run": true`. Fix every
+6. **Match what is already recorded.** A row may be a
+   [planned transaction](planned-transactions.md) (confirm it, updating the
+   amount first if it differs) or one already posted, e.g. automatically. Look
+   on the same balance for a near date and amount, and leave matched rows out:
+   the dry run only detects a repeated `import_ref`.
+7. **Dry run first.** Send the batch with `"dry_run": true`. Fix every
    `failed` item, check that `skipped` only contains rows you expect to have
    imported before, and compare `balances[].balance` / `debt` with the
    statement's closing balance. Show the user a summary.
-7. **Then import atomically** with the same body and `"dry_run": false`. If
+8. **Then import atomically** with the same body and `"dry_run": false`. If
    it returns 422/503, nothing was written: fix the items and retry. Use
    `"atomic": false` only when the user explicitly wants the good rows now
    and the bad ones reported.
-8. **Batch** more than 500 rows into several requests, in date order. Thanks
+9. **Batch** more than 500 rows into several requests, in date order. Thanks
    to `import_ref`, a retry after a timeout or crash is safe.
-9. **Cross-currency transfers** without `to_amount` use the ECB rate for the
+10. **Cross-currency transfers** without `to_amount` use the ECB rate for the
    `spent_at` date. Send the bank's actual `to_amount` when the statement
    shows it, so the rate is `manual` and exact.
 

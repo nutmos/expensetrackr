@@ -113,7 +113,7 @@ project() {
 	case $1 in
 		/api/transactions/*)
 			# PUT is a full replace: every optional input left out here is
-			# cleared. import_ref is kept when omitted; to_amount is only
+			# cleared. import_ref, status and auto_post are kept when omitted; to_amount is only
 			# sent back when it was set manually (else the rate is refetched).
 			echo '{amount, currency, type, balance_uid, to_balance_uid, category_uid, spent_at, note,
 			       foreign_amount, foreign_currency, interest_amount, fee_amount, gain_loss,

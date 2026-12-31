@@ -12,6 +12,7 @@ import (
 
 	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
+	"github.com/nutmos/expensetrackr/pkg/transaction"
 )
 
 // Categories are per user (issue #34): all of a user's categories
@@ -217,7 +218,7 @@ func (s *Store) TopExpenseCurrency(ctx context.Context, userUID string) (string,
 	var cur string
 	err := s.db.QueryRowContext(ctx,
 		`SELECT currency FROM transactions
-		 WHERE user_uid = $1 AND type = 'expense' AND status = 'posted' AND spent_at_utc > $2
+		 WHERE user_uid = $1 AND type = 'expense' AND status = '`+string(transaction.Posted)+`' AND spent_at_utc > $2
 		 GROUP BY currency ORDER BY count(*) DESC, max(spent_at_utc) DESC, currency LIMIT 1`,
 		userUID, s.now().AddDate(-1, 0, 0)).Scan(&cur)
 	if errors.Is(err, sql.ErrNoRows) {

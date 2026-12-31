@@ -15,7 +15,7 @@ import (
 
 // TestPlannedNotInReports: planned transactions before, in and after the
 // range change nothing in any report, the balances or the transaction list
-// (issue #398). Balance reports work back from the current amount, so one
+// (issue #398), except the budgets' own planned fields (issue #407). Balance reports work back from the current amount, so one
 // planned row would shift every opening and closing amount.
 func TestPlannedNotInReports(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -69,6 +69,13 @@ func TestPlannedNotInReports(t *testing.T) {
 				t.Fatalf("%s: %d %s", p, rec.Code, rec.Body)
 			}
 			delete(body, "as_of") // the time of the request
+			if budgets, ok := body["budgets"].([]any); ok {
+				for _, b := range budgets {
+					for _, f := range []string{"planned", "planned_minor", "planned_count"} {
+						delete(b.(map[string]any), f)
+					}
+				}
+			}
 			b, err := json.Marshal(body)
 			if err != nil {
 				t.Fatal(err)
@@ -81,7 +88,7 @@ func TestPlannedNotInReports(t *testing.T) {
 	before := read()
 	for _, d := range append(dates, time.Now().AddDate(1, 0, 0).Format(time.RFC3339)) {
 		for _, body := range []string{expense(cash, d), expense(card, d), repay(d)} {
-			// The API cannot plan yet, so write to the store.
+			// Written straight to the store, apart from the API under test.
 			var in transaction.CreateInput
 			if err := json.Unmarshal([]byte(body), &in); err != nil {
 				t.Fatal(err)

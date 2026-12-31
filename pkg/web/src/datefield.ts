@@ -35,3 +35,4 @@ for (const page of ["filter", "bd", "r", "rb", "rm"]) {
   enhance($input(`#${page}-from`));
   enhance($input(`#${page}-to`));
 }
+enhance($input("#confirm-date"));
