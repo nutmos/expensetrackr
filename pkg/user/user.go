@@ -93,21 +93,7 @@ func (u *User) SetDisplayName(displayName string, validators ...func(string) err
 // It does not clear a username that is already set. On error u is not
 // modified.
 func (u *User) SetUsername(username *string, validators ...func(string) error) error {
-	if username != nil {
-		v, errMsg := NormalizeUsername(*username)
-		if errMsg != "" {
-			return fmt.Errorf("%s", errMsg)
-		}
-		for _, fv := range validators {
-			if err := fv(v); err != nil {
-				return err
-			}
-		}
-		if v != "" {
-			u.Username = &v
-		}
-	}
-	return nil
+	return setOptional(&u.Username, username, NormalizeUsername, validators)
 }
 
 // SetEmail normalizes *email with NormalizeEmail (trimmed, lowercased, at
@@ -116,19 +102,27 @@ func (u *User) SetUsername(username *string, validators ...func(string) error) e
 // or blank email passes and leaves u.Email unchanged. On error u is not
 // modified.
 func (u *User) SetEmail(email *string, validators ...func(string) error) error {
-	if email != nil {
-		v, errMsg := NormalizeEmail(*email)
-		if errMsg != "" {
-			return fmt.Errorf("%s", errMsg)
+	return setOptional(&u.Email, email, NormalizeEmail, validators)
+}
+
+// setOptional sets *dst to raw, normalized, when it is valid. normalize
+// returns the value and "", or a message; validators then run in order on the
+// value. A nil raw, or one that normalizes to "", leaves *dst as it was.
+func setOptional(dst **string, raw *string, normalize func(string) (string, string), validators []func(string) error) error {
+	if raw == nil {
+		return nil
+	}
+	v, msg := normalize(*raw)
+	if msg != "" {
+		return errors.New(msg)
+	}
+	for _, check := range validators {
+		if err := check(v); err != nil {
+			return err
 		}
-		for _, fv := range validators {
-			if err := fv(v); err != nil {
-				return err
-			}
-		}
-		if v != "" {
-			u.Email = &v
-		}
+	}
+	if v != "" {
+		*dst = &v
 	}
 	return nil
 }
@@ -186,60 +180,4 @@ func NormalizeUsername(s string) (username string, errorMsg string) {
 		return "", "must be 3-32 characters: letters, digits, '.', '_' or '-', starting with a letter or digit"
 	}
 	return u, ""
-}
-
-// ---- SSO identities (for future Sign in with Apple / Google) ---------------
-
-// Provider is an SSO identity provider.
-type Provider string
-
-const (
-	ProviderApple  Provider = "apple"
-	ProviderGoogle Provider = "google"
-)
-
-// Providers are the accepted providers. The database only checks the format
-// (lowercase, non-empty) so adding one later needs no migration.
-var Providers = []Provider{ProviderApple, ProviderGoogle}
-
-// Valid reports whether p is an accepted provider.
-func (p Provider) Valid() bool {
-	for _, q := range Providers {
-		if p == q {
-			return true
-		}
-	}
-	return false
-}
-
-// Identity links a user to an external account: (provider, subject) is the
-// provider's stable user id (the OIDC "sub" claim), unique per provider.
-type Identity struct {
-	ID              int64    `json:"-"`
-	UID             string   `json:"uid"`
-	UserUID         string   `json:"user_uid"`
-	Provider        Provider `json:"provider"`
-	ProviderSubject string   `json:"provider_subject"`
-	Email           *string  `json:"email"` // as reported by the provider (may be a relay address)
-	CreatedAt       string   `json:"created_at"`
-	LastUsedAt      *string  `json:"last_used_at"`
-}
-
-// MaxSubjectLen bounds provider_subject (Apple/Google subjects are well under).
-const MaxSubjectLen = 255
-
-// Validate checks an identity before it is stored (used by the store and,
-// later, by the SSO callback).
-func (id Identity) Validate() error {
-	fields := validate.Fields{}
-	if !id.Provider.Valid() {
-		fields["provider"] = "must be one of: apple, google"
-	}
-	sub := strings.TrimSpace(id.ProviderSubject)
-	if sub == "" {
-		fields["provider_subject"] = "is required"
-	} else if len(sub) > MaxSubjectLen {
-		fields["provider_subject"] = fmt.Sprintf("must be at most %d characters", MaxSubjectLen)
-	}
-	return fields.Err()
 }
