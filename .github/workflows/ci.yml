@@ -258,11 +258,12 @@ jobs:
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.15.0
-      # Syntax and errors only; what the script does needs an instance.
-      - name: Check the deploy script
+      # Syntax and errors only; what they do needs an instance.
+      - name: Check the deploy scripts
         run: |
           bash -n deploy/lightsail/deploy.sh
-          shellcheck --severity=error deploy/lightsail/deploy.sh
+          bash -n deploy/lightsail/backup.sh
+          shellcheck --severity=error deploy/lightsail/deploy.sh deploy/lightsail/backup.sh
       - run: make caddy-check
 
   # Known vulnerabilities the code can reach (issue #81). A newly published
