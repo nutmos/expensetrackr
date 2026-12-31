@@ -17,8 +17,9 @@ ORM, or a new dependency unless the task asks for it.
 ## Rules
 
 - Never touch real data. The `expense` database may hold the user's own; use
-  only `expense_test`. Never run `make db-reset` or `run-server.sh reset`, and
-  never call the deployed site.
+  only `expense_test`. Never run `make db-reset` or
+  `skills/expensetrackr-run-server/scripts/run-server.sh reset --yes` (both
+  delete all local data), and never call the deployed site.
 - Stop only processes you started.
 - Don't commit, push or open a pull request unless you were asked to.
 - Never skip or weaken a test to make it pass. If existing behaviour has to
@@ -57,8 +58,9 @@ rounding. Sums that could overflow use the big-number helpers in
 as one that doesn't exist. New `/api` routes go in the authenticated group; a
 public one needs a reason.
 
-**Handlers.** Decode with `decodeBody` (size limit, unknown fields rejected),
-then validate in the domain package. Send errors through `writeError` and the
+**Handlers.** Update with PUT (full replace); only users have PATCH. Decode
+with `decodeBody` (size limit), passing `true` for `disallowUnknown`, then
+validate in the domain package. Send errors through `writeError` and the
 resource's error cases in `errors.go`: 400 malformed, 422 with `fields` for
 validation, 404, 409 for conflicts, 500 logged without leaking details. Match
 sentinel errors with `errors.Is`.
@@ -77,6 +79,10 @@ effect exactly. Pass values as SQL parameters, never by building strings.
 filter by `spent_at_utc`. Use the injected clock (`Store.now`,
 `Server.Clock`) where one exists, so tests can control it.
 
+**Style.** Prefer `if`/`else if` to a `switch` without a tag, named constants
+to magic values, and standard library or existing helpers to new hand-written
+ones.
+
 **Migrations.** Follow the steps at the top of `pkg/store/migrate.go`: append
 a new `migrate_vN.go`; never edit a shipped step or the baseline schema. Test
 the upgrade from the previous version with existing rows in place, and add the
@@ -86,10 +92,11 @@ version to the list in `migrate.go` and the table in `docs/data-model.md`.
 
 A change to the API or data usually touches more than the handler:
 
-- `pkg/apidoc/openapi.yaml`: written by hand; `openapi_test.go` fails when
-  routes and spec differ.
+- `pkg/apidoc/openapi.yaml`: written by hand;
+  `pkg/api/openapi_test.go` fails when routes and spec differ.
 - `pkg/web/src/api.ts`: hand-written response types matching the spec. Limit
-  web edits to this unless the task includes the page.
+  web edits to this unless the task includes the page. The page never shows
+  uids or time zone names, so don't let a new field put them there.
 - `pkg/mcp`: its tools and fields, if MCP clients should see the change.
 - Bulk import (`bulk.go`) and `pkg/report`, if a transaction field or type
   changes.
@@ -117,7 +124,9 @@ make check      # before you finish: format, vet, lint, web types, all tests
 
 Each test gets its own schema, so tests never share data. Without
 `EXPENSE_TEST_DATABASE_URL`, a plain `go test` **skips** the database tests
-and still says `ok`; that is not a pass. If Docker isn't available but
+and still says `ok`; that is not a pass. (`make` targets set it themselves.)
+`make check` includes `web-check`, which needs Node: without Node, run
+`make fmt-check vet lint test` and report `web-check` as not run. If Docker isn't available but
 Postgres is installed, start a temporary server with an `expense` role
 (password `expense`) that owns an `expense_test` database, and remove it
 afterwards.
