@@ -16,7 +16,7 @@ go.mod, go.sum   module github.com/nutmos/expensetrackr
 Makefile         build / run / test / vet / fmt / clean, up / down (Docker)
 Dockerfile       server image (multi-stage: Go build -> small Alpine, non-root)
 compose.yaml     local stack: Postgres ("db") + the server ("app")
-dev/             files for the local stack (Postgres init script)
+dev/             files for the local stack (Postgres init script) and the version check
 e2e/             end-to-end tests: Playwright (Node) drives the web page against the real server
 cmd/server/      the expense-server binary (main package)
 cmd/mcp/         the expense-mcp binary: MCP server (stdio) for LLM clients
@@ -54,6 +54,7 @@ make test         # go test ./...
 | `test-race` | `web`, then `go test -race ./...` with `CGO_ENABLED=1` (needs a C compiler) |
 | `e2e`       | `build`, then the end-to-end tests in `e2e/` (needs Node and Postgres; see below). `E2E_ARGS` passes Playwright options |
 | `vulncheck` | `govulncheck ./...`: known vulnerabilities your code can reach |
+| `versions-check` | fails if the Postgres versions (`compose.yaml`, workflows, `deploy.sh`) or the Go versions (`go.mod`, `Dockerfile`) differ |
 | `vet`       | `go vet ./...`                                              |
 | `fmt`       | `gofmt -s -w cmd pkg`                                       |
 | `fmt-check` | fails if any file needs gofmt                               |
