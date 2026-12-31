@@ -28,12 +28,15 @@ whether an account exists (`up`, `status`, `logs`, `down`, `reset --yes`).
 Copy or symlink the folders into your agent's skills directory (e.g.
 `~/.claude/skills/` or `.cursor/skills/`).
 
-In this repo, `.claude/skills/` symlinks every folder in `skills/`, so Claude
-Code loads them all as project skills. One more, `ui-reviewer`, lives directly
-in `.claude/skills/` and is not in `skills/`. When you add a skill to `skills/`,
-link it too, e.g. `ln -s ../../skills/my-skill .claude/skills/` from the repo
-root. On Windows, turn on Git's `core.symlinks` before cloning, or the links are
-checked out as plain text files.
+In this repo, `.claude/skills/` symlinks the folders in `skills/`, so Claude Code
+loads them as project skills. The exceptions are the Go skills for libraries
+this project does not use (`golang-samber-*`, `golang-spf13-*`, `golang-uber-*`,
+`golang-google-wire`, `golang-graphql`, `golang-grpc`, `golang-swagger` and
+`golang-stretchr-testify`), which are not linked. One more skill, `ui-reviewer`,
+lives directly in `.claude/skills/` and is not in `skills/`. To link another one,
+run e.g. `ln -s ../../skills/golang-grpc .claude/skills/` from the repo root. On
+Windows, turn on Git's `core.symlinks` before cloning, or the links are checked
+out as plain text files.
 
 `skills/golang-*/` are general Go-development skills vendored from
 [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang)
