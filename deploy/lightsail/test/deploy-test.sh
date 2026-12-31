@@ -25,7 +25,8 @@ STUB=etr-deploy-test-stub
 SCENARIOS=(first-install normal-deploy unhealthy unhealthy-migrated failed-backup
   latest two-deploys output-closed client-killed terminated
   bad-caddyfile broken-caddyfile caddy-unchanged
-  old-images postgres-update postgres-broken postgres-major)
+  old-images postgres-update postgres-broken postgres-major
+  postgres-interrupted postgres-leftover)
 
 if [[ ${1:-} == --list ]]; then
   printf '%s\n' "${SCENARIOS[@]}"
@@ -481,6 +482,41 @@ postgres_major() {
   expect "database and app containers" "$before" "$(ids expensetrackr-db expensetrackr-app)"
   expect_running 1
   expect_data
+}
+
+# A deploy was killed between setting the old database container aside and
+# seeing the new one work: the next deploy goes back to the old one first.
+postgres_interrupted() {
+  baseline || return 0
+  docker stop -t 60 expensetrackr-db >/dev/null
+  docker rename expensetrackr-db expensetrackr-db-previous
+  docker run -d --name expensetrackr-db --entrypoint sleep "$PG_IMAGE" 9999 >/dev/null
+  deploy v2
+  expect_ok
+  expect_running 2
+  expect_data
+  expect "database containers" expensetrackr-db "$(db_containers)"
+}
+
+# The container of an earlier replacement is in the way and cannot be removed
+# (here because it runs): a new replacement stops before it changes anything,
+# and a deploy that needs none goes on.
+postgres_leftover() {
+  baseline || return 0
+  local before
+  before=$(ids expensetrackr-db expensetrackr-app)
+  docker run -d --name expensetrackr-db-replaced --entrypoint sleep "$PG_IMAGE" 9999 >/dev/null
+  use_postgres update
+  deploy v2
+  expect_failure
+  expect "database and app containers" "$before" "$(ids expensetrackr-db expensetrackr-app)"
+  expect_running 1
+  cp "$SB/deploy.sh.short" deploy.sh
+  deploy v2
+  expect_ok
+  expect_running 2
+  expect_data
+  docker rm -f -v expensetrackr-db-replaced >/dev/null
 }
 
 # --- Run ----------------------------------------------------------------------

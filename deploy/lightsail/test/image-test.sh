@@ -7,7 +7,7 @@
 #   image-test.sh upgrade IMAGE   the published image creates an account and
 #                                 data, then IMAGE starts on that database
 #
-# `make image-test` and `make upgrade-test` build the image and run these.
+# `make image-test` builds the image and runs both.
 #
 # UPGRADE_FROM is the image to upgrade from. Unset, it is the published
 # :latest, and a failed pull fails the test: skipping would let a broken
