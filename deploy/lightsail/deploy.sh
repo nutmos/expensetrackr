@@ -66,6 +66,8 @@ PG_IMAGE=postgres:18.6-alpine
 PG_VOLUME=expensetrackr-pgdata
 # The previous database container, kept until the new one is known to work.
 DB_OLD=expensetrackr-db-previous
+# Its name from then on, until it is removed: never gone back to.
+DB_REPLACED=expensetrackr-db-replaced
 # Container logs are on the same disk as the database. The driver is named
 # because the limits are options of this one.
 LOG_OPTS=(--log-driver json-file --log-opt max-size=10m --log-opt max-file=3)
@@ -78,6 +80,7 @@ KEEP_BACKUPS=5
 KEEP_BACKUP_DAYS=7
 MAX_BACKUPS=40
 KEEP_LOGS=10
+KEEP_FAILED_LOGS=30 # one failed deploy can write several
 # Local tag of the last image that was healthy: what a rollback starts. A tag,
 # because the app container is gone after an interrupted deploy, and because
 # tags like "latest" move to the new image when it is pulled.
@@ -85,6 +88,7 @@ LAST_GOOD=expensetrackr:last-good
 # The healthy image before that one, kept to go back to by hand.
 PREVIOUS_GOOD=expensetrackr:previous
 
+# shellcheck disable=SC2032,SC2033 # "sudo docker" is the real command
 docker() { sudo docker "$@"; }
 
 if [[ "${1:-}" == --detach ]]; then
@@ -155,13 +159,13 @@ docker pull -q "$CADDY_IMAGE" >/dev/null
 
 # --- Private logs -----------------------------------------------------------
 # Prints the name of a new file, readable by the deploy user only, for output
-# that must not reach the public log. The newest KEEP_LOGS are kept.
+# that must not reach the public log. The newest KEEP_FAILED_LOGS are kept.
 private_file() { # what
   local file
   install -d -m 700 logs
   file=logs/failed-$(date -u +%Y%m%dT%H%M%SZ)-$$-$1.log
   ( umask 077; : > "$file" )
-  find logs -maxdepth 1 -name 'failed-*.log' ! -path "$file" | sort | head -n "-$((KEEP_LOGS - 1))" | xargs -r rm -f
+  find logs -maxdepth 1 -name 'failed-*.log' ! -path "$file" | sort | head -n "-$((KEEP_FAILED_LOGS - 1))" | xargs -r rm -f
   echo "$file"
 }
 
@@ -181,7 +185,11 @@ save_app_logs() {
   local line
   save_logs "$APP"
   [[ -n $SAVED ]] || return 0
-  line=$(grep -E '^[0-9/]+ [0-9:]+ (open store|listen|-trusted-proxies|no database)' "$SAVED" | tail -n 1) || return 0
+  line=$(grep -E '^[0-9/]+ [0-9:]+ (open store|listen|-trusted-proxies|no database)' "$SAVED" | tail -n 1) || line=
+  if [[ -z $line ]]; then
+    echo "    No known server startup error in it" >&2
+    return 0
+  fi
   line=$(grep -oE '^[0-9/]+ [0-9:]+ (open store|listen|-trusted-proxies|no database)|migration [0-9]+|database schema version [0-9]+ is newer than this binary supports \([0-9]+\)|\(SQLSTATE [0-9A-Z]{5}\)' <<< "$line" | tr '\n' ' ')
   echo "    Server startup error: $line" >&2
 }
@@ -237,6 +245,11 @@ swap_db_back() {
   fi
   docker start "$DB" >/dev/null && wait_healthy "$DB" 90
 }
+
+# Left over from a replacement that worked.
+if docker container inspect "$DB_REPLACED" >/dev/null 2>&1; then
+  docker rm "$DB_REPLACED" >/dev/null || echo "warning: could not remove the old database container $DB_REPLACED; remove it by hand" >&2
+fi
 
 # A deploy that was killed, or an instance that restarted, while the database
 # container was being replaced. The previous one is known to work.
@@ -321,7 +334,7 @@ cloudflare_ranges() {
   v4=$(curl -fsS --max-time 10 https://www.cloudflare.com/ips-v4 2>/dev/null) || v4=
   v6=$(curl -fsS --max-time 10 https://www.cloudflare.com/ips-v6 2>/dev/null) || v6=
   # Only accept a list that looks like CIDR ranges and nothing else.
-  if [[ -n $v4 && -n $v6 ]] && ! printf '%s\n%s\n' "$v4" "$v6" | grep -qvE '^([0-9.]+/[0-9]+|[0-9a-fA-F:]+/[0-9]+)?$'; then
+  if [[ -n $v4 && -n $v6 ]] && ! grep -qvE '^([0-9.]+/[0-9]+|[0-9a-fA-F:]+/[0-9]+)?$' <<< "$v4"$'\n'"$v6"; then
     echo $v4 $v6
   else
     echo "warning: could not fetch Cloudflare IP ranges; using the built-in list" >&2
@@ -341,10 +354,11 @@ fi
 
 # Each configuration has a directory of its own, caddy/<conf>, with everything
 # its container needs: image, env, Caddyfile and certs/. The name is a hash of
-# the content, so a directory never changes once it is complete. The link
+# the content (and of the log limit, so that changing that replaces the
+# container too), so a directory never changes once it is complete. The link
 # caddy/last-good points to the last one the site answered with.
 CADDY_CONF=$(printf '%s|' "$CADDY_IMAGE" "$SITE_ADDRESS" "$TLS_MODE" "$TRUSTED_PROXIES" "$ALLOWED_REMOTES" \
-  "$CADDYFILE" "${CF_ORIGIN_CERT:-}" "${CF_ORIGIN_KEY:-}" | sha256sum | cut -c1-16)
+  "$CADDYFILE" "${CF_ORIGIN_CERT:-}" "${CF_ORIGIN_KEY:-}" "${LOG_OPTS[*]}" | sha256sum | cut -c1-16)
 CURRENT_CONF=$(docker inspect -f '{{index .Config.Labels "conf"}}' "$CADDY" 2>/dev/null || true)
 
 # "image" is written last: a directory without it is incomplete.
@@ -578,8 +592,10 @@ swap_db() {
   docker stop -t 120 "$DB" >/dev/null || return 1
   docker rename "$DB" "$DB_OLD" || return 1
   create_db && wait_healthy "$DB" 90 && now=$(schema_version) && [[ $now == "$VERSION" ]] || return 1
+  # One step from "go back to it" to "done with it", wherever this is stopped.
+  docker rename "$DB_OLD" "$DB_REPLACED" || return 1
   DB_SWAP=false
-  docker rm "$DB_OLD" >/dev/null || echo "warning: could not remove $DB_OLD" >&2
+  docker rm "$DB_REPLACED" >/dev/null || echo "warning: could not remove $DB_REPLACED; the next deploy tries again" >&2
 }
 if [[ $RECREATE_DB == true ]]; then
   echo "==> Recreating the database container with $PG_IMAGE and a log limit (the data stays)"

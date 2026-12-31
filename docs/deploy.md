@@ -182,7 +182,7 @@ The workflow log is public, so a failed deploy does not print container logs:
 they hold visitor addresses and request URLs, and database errors can quote
 data. The script saves them, and the errors of a failed dump or restore, to
 `~/expensetrackr/logs/failed-<UTC time>-<id>-<name>.log` on the instance,
-readable only by the deploy user (the last ten are kept), and prints the path.
+readable only by the deploy user (the last thirty are kept), and prints the path.
 Of the server's own startup error it shows only the kind, the migration number
 and the Postgres error code (`SQLSTATE`); the message is in the file.
 
@@ -193,8 +193,8 @@ sudo docker logs --tail 100 expensetrackr-app   # or -db, -caddy
 ```
 
 Docker keeps at most three files of 10 MB for each container. The limit is set
-when a container is created: the app gets it on every deploy, the database once
-(see below), and Caddy the next time its settings change.
+when a container is created: the app gets it on every deploy, the database
+(see below) and Caddy are replaced once for it.
 
 ### Postgres versions
 
