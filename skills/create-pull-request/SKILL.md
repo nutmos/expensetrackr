@@ -190,7 +190,7 @@ As an agent, after creating your own PR:
 The pull requests are ready to merge when they met the following criteria:
 
 * All GitHub Actions checks, builds, linters, and tests are passed with green (success) status.
-* Every review thread is replied to or resolved. With this, you must wait at least 5 minutes for other reviewers to check your comments, in case another reviewer has further comments. If no other comments in 5 minutes, it is considered good to go.
+* Every review thread is replied to or resolved. With this, you must wait at least 5 minutes for other reviewers to check your comments, in case another reviewer has further comments. If no other comments in 5 minutes, which has to be restarted every time you post the comment or put the new commit, it is considered good to go.
 * No blockers left from the reviewer thread.
 * No merge conflicts.
 * PR is in the open status, not a draft.
