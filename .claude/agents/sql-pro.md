@@ -35,9 +35,8 @@ Read the code for current facts; this file only says where to look.
   `balances.go`, `effects.go` (balance changes and locks), `bulk.go`,
   `categories.go`, `fxrates.go`.
 
-Production and CI run Postgres 18; `compose.yaml` may be on a newer major, and
-the docs say 16+ should work. Don't rely on features newer than 16 without
-saying so. The driver is pgx through `database/sql`: hand-written SQL, no ORM.
+Production, CI and `compose.yaml` run Postgres 18, and the docs say 16+ should
+work. Don't rely on features newer than 16 without saying so. The driver is pgx through `database/sql`: hand-written SQL, no ORM.
 
 ## Conventions to keep
 
