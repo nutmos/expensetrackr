@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ import (
 //	GET /api/reports/balance-transactions  one balance's transactions (issue #160)
 //	GET /api/reports/budgets             category budgets vs spending in a month (issue #250)
 //	GET /api/reports/balance-movement    one balance over time, for a line graph (issue #246)
+//	GET /api/reports/investment-summary  the overall return of each asset (issue #497)
 func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 	api.GET("/reports", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"reports": report.Catalog, "count": len(report.Catalog)})
@@ -44,6 +46,7 @@ func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 	api.GET("/reports/"+report.BalanceTransactionsID, s.balanceTransactionsReport)
 	api.GET("/reports/"+report.BudgetsID, s.budgetsReport)
 	api.GET("/reports/"+report.BalanceMovementID, s.balanceMovementReport)
+	api.GET("/reports/"+report.InvestmentSummaryID, s.investmentSummaryReport)
 }
 
 // budgetsReport answers GET /api/reports/budgets?month=YYYY-MM&tz=: every
@@ -546,6 +549,117 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 	if projected == "true" {
 		c.JSON(http.StatusOK, report.ProjectedMovement{BalanceMovement: out, Projection: projection})
 		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// investmentSummaryReport answers
+// GET /api/reports/investment-summary?balance_uid=&include_hidden=&currency=&tz=:
+// the overall return of each other_asset over its whole life (issue #497), per
+// currency and combined into currency (the user's base currency by default) at
+// the latest rates. balance_uid is one or more uids separated by commas, hidden
+// ones included; without it every visible asset is reported, and the hidden
+// ones too with include_hidden=true. A return paid in another currency than
+// its asset's is converted at the rate of its day (tz decides which day is
+// today). A missing rate leaves the figures that need it null.
+func (s *Server) investmentSummaryReport(c *gin.Context) {
+	fields := map[string]string{}
+	var uids []common_type.UID
+	if raw := c.Query("balance_uid"); strings.TrimSpace(raw) != "" {
+		for part := range strings.SplitSeq(raw, ",") {
+			uid := common_type.NormalizeUID(part)
+			if !uid.Valid() {
+				fields["balance_uid"] = "must be UUIDs separated by commas (the uids of other_asset balances)"
+				break
+			}
+			uids = append(uids, uid)
+		}
+	}
+	includeHidden := helper.Normalize(c.Query("include_hidden"))
+	if includeHidden != "" && includeHidden != "true" && includeHidden != "false" {
+		fields["include_hidden"] = "must be true or false"
+	}
+	loc := queryZone(c, fields)
+	target := s.reportCurrency(c, fields)
+	if len(fields) > 0 {
+		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
+		return
+	}
+
+	ctx, user := c.Request.Context(), sessionUserUID(c)
+	all, err := s.Store.ListBalances(ctx, user, "")
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	hidden := 0
+	assets := []balance.Balance{}
+	if len(uids) > 0 {
+		byUID := make(map[common_type.UID]balance.Balance, len(all))
+		for _, b := range all {
+			byUID[b.UID] = b
+		}
+		slices.Sort(uids)
+		for _, uid := range slices.Compact(uids) {
+			b, ok := byUID[uid]
+			if !ok {
+				writeNotFound(c, "balance")
+				return
+			}
+			if b.Type != balance.TypeOtherAsset {
+				fields["balance_uid"] = "must be other_asset balances; " + strconv.Quote(b.Name) + " is a " + string(b.Type)
+			}
+			assets = append(assets, b)
+		}
+		if len(fields) > 0 {
+			c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
+			return
+		}
+	} else {
+		for _, b := range all {
+			switch {
+			case b.Type != balance.TypeOtherAsset:
+			case b.Hidden && includeHidden != "true":
+				hidden++
+			default:
+				assets = append(assets, b)
+			}
+		}
+	}
+
+	assetUIDs := make([]common_type.UID, len(assets))
+	for i, b := range assets {
+		assetUIDs[i] = b.UID
+	}
+	rows, err := s.Store.SumInvestmentFlows(ctx, user, assetUIDs)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+
+	defer s.reportMemo(c)() // one time limit for every lookup below
+	need := report.InvestmentIncomeDays(assets, rows)
+	income := make(map[string]report.DayRates, len(need))
+	incomeRates := []fx.Quote{}
+	for _, cur := range slices.Sorted(maps.Keys(need)) {
+		// When a lookup fails, the report leaves out only what needs it.
+		conv, rates := s.dayRates(c, need[cur], cur, loc)
+		income[cur] = rates
+		incomeRates = append(incomeRates, conv.Rates...)
+	}
+	out := report.BuildInvestmentSummary(assets, rows, income)
+	out.AsOf = s.Clock.Now().UTC().Format(time.RFC3339)
+	out.HiddenCount = hidden
+	out.IncomeRates = incomeRates
+	if len(assets) > 0 {
+		var rates map[string]*big.Rat
+		out.Conversion, rates = s.reportRates(c, report.BalanceCurrencies(assets), target, "", loc)
+		if out.Conversion.Error == nil {
+			if err := report.CombineInvestments(&out, rows, target, rates); err != nil {
+				msg := err.Error()
+				out.Conversion.Error = &msg
+			}
+		}
 	}
 	c.JSON(http.StatusOK, out)
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -193,6 +194,11 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 	check("ReportMovementExtreme", report.MovementExtreme{})
 	check("BudgetsReport", report.Budgets{})
 	check("ReportBudget", report.BudgetStatus{})
+	check("InvestmentSummaryReport", report.InvestmentSummary{})
+	check("ReportInvestmentAsset", report.InvestmentAsset{})
+	check("ReportInvestmentFigures", report.InvestmentFigures{})
+	check("ReportInvestmentTotals", report.InvestmentTotals{})
+	check("ReportInvestmentIncome", report.InvestmentIncome{})
 	check("ReportBalanceRef", report.BalanceRef{})
 	check("ReportBalanceEntry", report.BalanceEntry{})
 	// Per-item results omit fields that do not apply, so only the field set is compared.
@@ -212,6 +218,10 @@ func jsonFields(v any) map[string]bool {
 	t := reflect.TypeOf(v)
 	for i := 0; i < t.NumField(); i++ {
 		tag := t.Field(i).Tag.Get("json")
+		if t.Field(i).Anonymous && tag == "" { // its fields are the struct's own in JSON
+			maps.Copy(out, jsonFields(reflect.Zero(t.Field(i).Type).Interface()))
+			continue
+		}
 		if tag == "" || tag == "-" {
 			continue
 		}

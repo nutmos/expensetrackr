@@ -73,6 +73,12 @@ var Catalog = []Info{
 		Description: "Spending in one month against the monthly budget of each expense category that has one.",
 		Path:        "/api/reports/" + BudgetsID,
 	},
+	{
+		ID:          InvestmentSummaryID,
+		Name:        "Investments",
+		Description: "The overall return of each asset: income, sale results and value changes, also as a percentage of the money put in.",
+		Path:        "/api/reports/" + InvestmentSummaryID,
+	},
 }
 
 // Known reports whether id is a report in Catalog.

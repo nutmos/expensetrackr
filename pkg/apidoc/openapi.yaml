@@ -1304,6 +1304,60 @@ paths:
         '404': { $ref: '#/components/responses/BalanceNotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/reports/investment-summary:
+    get:
+      tags: [reports]
+      operationId: investmentSummaryReport
+      summary: Overall return of each asset
+      description: |
+        What each `other_asset` of the logged-in user has made or lost over its whole life
+        (issue #497), from posted transactions: `total_return` = `income` (returns on investment)
+        + `sale_result` (gains and losses of sales) + `value_change` (manual balance edits), and
+        that as a percentage of the money put in. The percentage ignores how long the money was
+        invested. It also equals `value` + `taken_out` + `income` − `invested`.
+
+        An asset is `sold` when it is hidden and has a posted sale of the entire asset: its value
+        is then 0, and what is left on its balance is taken off `value_change`.
+
+        A return paid in another currency is converted at the rate of its day; `converted` and
+        `combined` use the latest rates. A missing rate leaves the figures that need it null.
+      parameters:
+        - name: balance_uid
+          in: query
+          required: false
+          description: |
+            The `other_asset` balances to report on, separated by commas, hidden ones included.
+            Default: every one that is not hidden.
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/Uid' }
+        - name: include_hidden
+          in: query
+          required: false
+          description: Also report hidden assets, sold ones among them, when `balance_uid` is not given.
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/ReportCurrency'
+        - $ref: '#/components/parameters/TzFilter'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvestmentSummaryReport' }
+        '400':
+          description: Invalid `balance_uid`, `include_hidden`, `currency` or `tz`, or a balance that is not an `other_asset`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error: invalid query parameters
+                fields: { include_hidden: must be true or false }
+        '404': { $ref: '#/components/responses/BalanceNotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/currencies:
     get:
       tags: [meta]
@@ -3209,6 +3263,93 @@ components:
       properties:
         amount: { type: string, example: '10250.00' }
         date: { type: string, format: date, description: '`end_date` of the period it was first reached in.', example: '2026-11-08' }
+    InvestmentSummaryReport:
+      type: object
+      required: [report, as_of, assets, hidden_count, currencies, combined, conversion, income_rates]
+      properties:
+        report: { type: string, enum: [investment-summary] }
+        as_of: { type: string, format: date-time, description: Server time of the report., example: '2026-12-31T13:00:00Z' }
+        assets:
+          type: array
+          description: By name.
+          items: { $ref: '#/components/schemas/ReportInvestmentAsset' }
+        hidden_count: { type: integer, description: Hidden assets left out; 0 when `balance_uid` is given., example: 2 }
+        currencies:
+          type: array
+          description: The assets of each currency together, alphabetical.
+          items: { $ref: '#/components/schemas/ReportInvestmentTotals' }
+        combined:
+          description: Every asset converted into `conversion.currency`; null when there are no assets or a rate is missing.
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ReportInvestmentTotals' }]
+        conversion:
+          description: How `combined` was made (at the latest rates); null when there are no assets.
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ReportConversion' }]
+        income_rates:
+          type: array
+          description: The daily rates used for returns paid in another currency than their asset's.
+          items: { $ref: '#/components/schemas/ExchangeRate' }
+    ReportInvestmentAsset:
+      type: object
+      description: The return of one asset, in its own currency.
+      required: [balance, sold, invested, value, taken_out, income, sale_result, value_change, total_return, return_percent, income_by_currency, converted, error]
+      properties:
+        balance: { $ref: '#/components/schemas/ReportBalanceRef' }
+        sold: { type: boolean, description: The balance is hidden and has a posted sale of the entire asset. }
+        invested: { type: string, description: 'Beginning balance + asset purchases + transfers in.', example: '12000.00' }
+        value: { type: string, description: Current balance; 0 for a sold asset., example: '9500.00' }
+        taken_out: { type: string, description: 'Sale proceeds + transfers out.', example: '4600.00' }
+        income: { type: string, nullable: true, description: Returns on investment; null when an exchange rate for one is missing., example: '635.00' }
+        sale_result: { type: string, description: Gains less losses of asset sales., example: '600.00' }
+        value_change: { type: string, description: 'Balance adjustments, less what a sold asset has left on its balance.', example: '1500.00' }
+        total_return: { type: string, nullable: true, description: 'income + sale_result + value_change; null when income is.', example: '2735.00' }
+        return_percent: { type: string, nullable: true, description: 'total_return as a percentage of invested, two decimals; null when total_return is, or invested is 0 or less.', example: '22.79' }
+        income_by_currency:
+          type: array
+          description: Returns on investment as paid, by currency.
+          items: { $ref: '#/components/schemas/ReportInvestmentIncome' }
+        converted:
+          description: The same figures in `conversion.currency`; null when a rate is missing.
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ReportInvestmentFigures' }]
+        error: { type: string, nullable: true, description: Why `income` is null; null when it is not. }
+    ReportInvestmentFigures:
+      type: object
+      required: [invested, value, taken_out, income, sale_result, value_change, total_return, return_percent]
+      properties:
+        invested: { type: string, description: 'Beginning balance + asset purchases + transfers in.', example: '12000.00' }
+        value: { type: string, description: Current balance; 0 for a sold asset., example: '9500.00' }
+        taken_out: { type: string, description: 'Sale proceeds + transfers out.', example: '4600.00' }
+        income: { type: string, nullable: true, description: Returns on investment; null when an exchange rate for one is missing., example: '635.00' }
+        sale_result: { type: string, description: Gains less losses of asset sales., example: '600.00' }
+        value_change: { type: string, description: 'Balance adjustments, less what a sold asset has left on its balance.', example: '1500.00' }
+        total_return: { type: string, nullable: true, description: 'income + sale_result + value_change; null when income is.', example: '2735.00' }
+        return_percent: { type: string, nullable: true, description: 'total_return as a percentage of invested, two decimals; null when total_return is, or invested is 0 or less.', example: '22.79' }
+    ReportInvestmentTotals:
+      type: object
+      description: |
+        Several assets together. Transfers between two of them in the same currency are left out of
+        `invested` and `taken_out`; in `combined`, those between different currencies too.
+      required: [currency, count, invested, value, taken_out, income, sale_result, value_change, total_return, return_percent]
+      properties:
+        currency: { type: string, example: THB }
+        count: { type: integer, description: Number of assets., example: 3 }
+        invested: { type: string, description: 'Beginning balance + asset purchases + transfers in.', example: '12000.00' }
+        value: { type: string, description: Current balance; 0 for a sold asset., example: '9500.00' }
+        taken_out: { type: string, description: 'Sale proceeds + transfers out.', example: '4600.00' }
+        income: { type: string, nullable: true, description: Returns on investment; null when an exchange rate for one is missing., example: '635.00' }
+        sale_result: { type: string, description: Gains less losses of asset sales., example: '600.00' }
+        value_change: { type: string, description: 'Balance adjustments, less what a sold asset has left on its balance.', example: '1500.00' }
+        total_return: { type: string, nullable: true, description: 'income + sale_result + value_change; null when income is.', example: '2735.00' }
+        return_percent: { type: string, nullable: true, description: 'total_return as a percentage of invested, two decimals; null when total_return is, or invested is 0 or less.', example: '22.79' }
+    ReportInvestmentIncome:
+      type: object
+      required: [currency, amount, count]
+      properties:
+        currency: { type: string, example: USD }
+        amount: { type: string, example: '10.00' }
+        count: { type: integer, example: 1 }
     ReportBalanceRef:
       type: object
       required: [uid, name, type, kind, currency, hidden, amount]
