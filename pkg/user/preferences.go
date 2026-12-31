@@ -53,34 +53,49 @@ func (p UserPreferences) WithDefaults() UserPreferences {
 // preference name (e.g. "base_currency").
 func (p UserPreferences) Normalize() (UserPreferences, error) {
 	fieldsErr := validate.Fields{}
-	base, _, msg := money.ParseCurrency(p.BaseCurrency)
-	if base != "" {
-		fieldsErr.Add(FieldBaseCurrency, msg)
-	}
-	p.BaseCurrency = base
-	if len(p.Currencies) > 0 {
-		codes := make([]string, 0, len(p.Currencies))
-		for _, c := range p.Currencies {
-			code, _, msg := money.ParseCurrency(c)
-			if msg != "" {
-				fieldsErr.Add(FieldCurrencies, msg)
-				break
-			}
-			codes = append(codes, code)
-		}
-		slices.Sort(codes)
-		codes = slices.Compact(codes)
-		if len(codes) > MaxCurrencies {
-			fieldsErr.Add(FieldCurrencies, fmt.Sprintf("must list at most %d currencies", MaxCurrencies))
-		}
-		p.Currencies = codes
-	} else {
-		p.Currencies = nil
-	}
+	fieldsErr.AddErr(FieldBaseCurrency, p.normalizeBaseCurrency())
+	fieldsErr.AddErr(FieldCurrencies, p.normalizeCurrencies())
 	if err := fieldsErr.Err(); err != nil {
 		return UserPreferences{}, err
 	}
 	return p, nil
+}
+
+// normalizeBaseCurrency normalizes and checks p.BaseCurrency. Blank is
+// valid: it means "not set".
+func (p *UserPreferences) normalizeBaseCurrency() error {
+	base, _, msg := money.ParseCurrency(p.BaseCurrency)
+	p.BaseCurrency = base
+	if base != "" && msg != "" {
+		return errors.New(msg)
+	}
+	return nil
+}
+
+// normalizeCurrencies normalizes, sorts and de-duplicates p.Currencies and
+// checks every code. An empty list becomes nil.
+func (p *UserPreferences) normalizeCurrencies() error {
+	if len(p.Currencies) == 0 {
+		p.Currencies = nil
+		return nil
+	}
+	var invalid error
+	codes := make([]string, 0, len(p.Currencies))
+	for _, c := range p.Currencies {
+		code, _, msg := money.ParseCurrency(c)
+		if msg != "" {
+			invalid = errors.New(msg)
+			break
+		}
+		codes = append(codes, code)
+	}
+	slices.Sort(codes)
+	codes = slices.Compact(codes)
+	if len(codes) > MaxCurrencies {
+		return fmt.Errorf("must list at most %d currencies", MaxCurrencies)
+	}
+	p.Currencies = codes
+	return invalid
 }
 
 // ParseStoredPreferences decodes the stored column. Unknown keys are
