@@ -330,7 +330,7 @@ jobs:
               echo "The site answers; this image does not report its commit"
               exit 0
             fi
-            running=$(jq -r '.commit // empty' body 2>/dev/null)
+            running=$(jq -r '.commit // empty' body 2>/dev/null) || running=
             if [[ $code == 200 && $running == unknown ]]; then
               echo "::warning::The site answers, but does not know which commit it runs"
               exit 0

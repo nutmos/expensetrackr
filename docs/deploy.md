@@ -29,6 +29,9 @@ Repository variables (or secrets) used by the workflow:
 | `LIGHTSAIL_CLOUDFLARE` | no | `true` when `LIGHTSAIL_DOMAIN` is proxied by Cloudflare |
 | `CLOUDFLARE_ORIGIN_CERT` | no (secret) | Cloudflare Origin CA certificate (PEM) |
 | `CLOUDFLARE_ORIGIN_KEY` | no (secret) | Its private key (PEM) |
+| `LIGHTSAIL_KNOWN_HOSTS` | recommended (variable) | The instance's SSH host key ([Setting up GitHub](#setting-up-github)) |
+| `DEPLOY_HOLD` | no (variable) | While set, releases do not deploy ([Rolling back](#rolling-back-and-holding-deploys)) |
+| `BACKUP_*` | recommended | Copy the nightly backups to a bucket ([Backups](backups.md#3-give-the-instance-the-settings)) |
 
 ## Releases
 
