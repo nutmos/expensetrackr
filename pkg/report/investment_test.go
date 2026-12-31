@@ -23,17 +23,20 @@ func flow(assetUID common_type.UID, typ transaction.Type, cur string, scale int,
 	return InvestmentRow{AssetUID: assetUID, Type: typ, Currency: cur, Scale: scale, SumMinor: big.NewInt(sum), Count: 1}
 }
 
-func onDay(d int) time.Time { return time.Date(2026, 11, d, 12, 0, 0, 0, time.UTC) }
+// on is a place in the ledger on day d of the month (sales are on the 10th,
+// with id 100).
+func on(d int, id int64) LedgerPos {
+	return LedgerPos{SpentAtUnix: time.Date(2026, 11, d, 12, 0, 0, 0, time.UTC).Unix(), ID: id}
+}
 
-// lastOn is r with its last transaction on day d of the month sales are on
-// the 10th of.
-func lastOn(d int, r InvestmentRow) InvestmentRow { r.LastAt = onDay(d); return r }
+// lastOn is r with its last transaction on day d, recorded before the sales.
+func lastOn(d int, r InvestmentRow) InvestmentRow { r.Last = on(d, 50); return r }
 
 func sale(assetUID common_type.UID, cur string, scale int, principal, gain int64, entire bool) InvestmentRow {
 	r := flow(assetUID, transaction.AssetSale, cur, scale, principal)
-	r.GainMinor, r.LastAt = big.NewInt(gain), onDay(10)
+	r.GainMinor, r.Last = big.NewInt(gain), on(10, 100)
 	if entire {
-		r.EntireSaleAt = r.LastAt
+		r.EntireSale = r.Last
 	}
 	return r
 }
@@ -215,7 +218,20 @@ func TestBuildInvestmentSummaryAsset(t *testing.T) {
 			want: [8]string{"500.00", "0.00", "500.00", "10.00", "0.00", "0.00", "10.00", "2.00"},
 		},
 		{
-			name:  "bought at the very time of the sale",
+			name:  "bought again at the time of the sale",
+			asset: hidden(asset("a", "THB", 2, 20000)),
+			rows: []InvestmentRow{
+				func() InvestmentRow {
+					r := flow("a", transaction.AssetPurchase, "THB", 2, 70000)
+					r.Last = on(10, 101)
+					return r
+				}(),
+				sale("a", "THB", 2, 50000, 0, true),
+			},
+			want: [8]string{"700.00", "200.00", "500.00", "0.00", "0.00", "0.00", "0.00", "0.00"},
+		},
+		{
+			name:  "bought and then sold at the same time",
 			asset: hidden(asset("a", "THB", 2, 1000)),
 			rows: []InvestmentRow{
 				lastOn(10, flow("a", transaction.AssetPurchase, "THB", 2, 50000)),

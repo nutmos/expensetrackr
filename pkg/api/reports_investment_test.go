@@ -104,8 +104,8 @@ func TestInvestmentSummary(t *testing.T) {
 		t.Errorf("by uid: %v", body)
 	}
 
-	// Bought again after the sale, it is not sold any more, though still hidden.
-	mustTx(t, h, `{"type":"asset_purchase","amount":"200","currency":"THB","balance_uid":"`+cash+`","to_balance_uid":"`+gold+`","category_uid":"`+buy+`","spent_at":"2026-10-07T12:00:00+07:00"}`)
+	// Bought again, even in the minute of the sale, it is not sold any more, though still hidden.
+	mustTx(t, h, `{"type":"asset_purchase","amount":"200","currency":"THB","balance_uid":"`+cash+`","to_balance_uid":"`+gold+`","category_uid":"`+buy+`","spent_at":"2026-10-06T12:00:00+07:00"}`)
 	wantFigures(t, "gold bought again", investments(t, h, "balance_uid="+gold)["assets"].([]any)[0],
 		map[string]any{"sold": false, "invested": "700.00", "value": "200.00", "total_return": "-35.00", "return_percent": "-5.00"})
 

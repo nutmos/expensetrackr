@@ -73,7 +73,7 @@ func renderInvestmentRows(rows []report.InvestmentRow, names map[common_type.UID
 		if r.GainMinor != nil {
 			s += " gain=" + r.GainMinor.String()
 		}
-		if !r.EntireSaleAt.IsZero() {
+		if r.EntireSale != (report.LedgerPos{}) {
 			s += " entire"
 		}
 		out = append(out, s+fmt.Sprintf(" x%d", r.Count))
@@ -266,27 +266,43 @@ func TestSumInvestmentFlowsOldIncome(t *testing.T) {
 		"gold income THB 2 2500 x1")
 }
 
-// TestSumInvestmentFlowsTimes: a sale of the whole asset is dated apart from
-// later partial ones, so that the report can tell what was bought after it.
-func TestSumInvestmentFlowsTimes(t *testing.T) {
+// TestSumInvestmentFlowsLast: the last sale of the whole asset is told apart
+// from later partial ones, and equal times are ordered as recorded, so that
+// the report knows what was bought after it.
+func TestSumInvestmentFlowsLast(t *testing.T) {
 	f, _, _, _, _ := investmentFixture(t)
-	f.create(at(t, withSale(f.tx("asset_sale", "500", "THB", f.pay, &f.gold), 0, true, false), "2026-10-10T09:00:00+07:00"))
-	f.create(at(t, f.tx("asset_purchase", "20", "THB", f.pay, &f.gold), "2026-10-11T09:00:00+07:00"))
-	f.create(at(t, withSale(f.tx("asset_sale", "5", "THB", f.pay, &f.gold), 0, false, false), "2026-10-12T09:00:00+07:00"))
-	rows, err := f.st.SumInvestmentFlows(context.Background(), f.userUID, []common_type.UID{f.gold.UID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[transaction.Type]string{}
-	for _, r := range rows {
-		got[r.Type] = r.LastAt.UTC().Format("01-02 15:04")
-		if r.Type == transaction.AssetSale {
-			got[r.Type] += ", entire " + r.EntireSaleAt.UTC().Format("01-02 15:04")
-		} else if !r.EntireSaleAt.IsZero() {
-			t.Errorf("%s has an entire sale at %s", r.Type, r.EntireSaleAt)
+	const day10, day12 = "2026-10-10T09:00:00+07:00", "2026-10-12T09:00:00+07:00"
+	rows := func() (sale, bought report.InvestmentRow) {
+		t.Helper()
+		all, err := f.st.SumInvestmentFlows(context.Background(), f.userUID, []common_type.UID{f.gold.UID})
+		if err != nil {
+			t.Fatal(err)
 		}
+		for _, r := range all {
+			switch r.Type {
+			case transaction.AssetSale:
+				sale = r
+			case transaction.AssetPurchase:
+				bought = r
+			}
+			if r.Type != transaction.AssetSale && r.EntireSale != (report.LedgerPos{}) {
+				t.Errorf("%s has an entire sale: %+v", r.Type, r)
+			}
+		}
+		return sale, bought
 	}
-	if got[transaction.AssetSale] != "10-12 02:00, entire 10-10 02:00" || got[transaction.AssetPurchase] != "10-11 02:00" {
-		t.Errorf("times: %v", got)
+	f.create(at(t, f.tx("asset_purchase", "20", "THB", f.pay, &f.gold), day10))
+	f.create(at(t, withSale(f.tx("asset_sale", "520", "THB", f.pay, &f.gold), 0, true, false), day10))
+	if sale, bought := rows(); !sale.EntireSale.After(bought.Last) || sale.Last != sale.EntireSale {
+		t.Errorf("sold after buying: sale %+v, purchase %+v", sale, bought)
+	}
+	f.create(at(t, f.tx("asset_purchase", "30", "THB", f.pay, &f.gold), day10))
+	f.create(at(t, withSale(f.tx("asset_sale", "5", "THB", f.pay, &f.gold), 0, false, false), day12))
+	sale, bought := rows()
+	if !bought.Last.After(sale.EntireSale) || bought.Last.SpentAtUnix != sale.EntireSale.SpentAtUnix {
+		t.Errorf("bought again at the same time: sale %+v, purchase %+v", sale, bought)
+	}
+	if !sale.Last.After(bought.Last) {
+		t.Errorf("a partial sale later: sale %+v, purchase %+v", sale, bought)
 	}
 }

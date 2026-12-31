@@ -7,7 +7,6 @@ import (
 	"math/big"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
@@ -21,6 +20,18 @@ import (
 // The overall return of each asset over its whole life (issue #497): income +
 // sale results + value changes, also as a percentage of the money put in. The
 // formula, sold assets and the totals are in docs/investment-summary.md.
+
+// LedgerPos is a transaction's place in the order they happened: by spend
+// time, then in the order they were recorded. The zero value is before all.
+type LedgerPos struct {
+	SpentAtUnix int64
+	ID          int64
+}
+
+// After reports whether p comes after o.
+func (p LedgerPos) After(o LedgerPos) bool {
+	return p.SpentAtUnix > o.SpentAtUnix || (p.SpentAtUnix == o.SpentAtUnix && p.ID > o.ID)
+}
 
 // InvestmentRow is one aggregated group of an asset's posted transactions from
 // the store. SumMinor and GainMinor are at Scale, in Currency.
@@ -42,11 +53,11 @@ type InvestmentRow struct {
 	// SumMinor is the sum of the amounts: signed for beginning balances and
 	// adjustments (a decrease is negative), the principal for a sale, and
 	// what the asset received for a transfer in.
-	SumMinor     *big.Int
-	GainMinor    *big.Int  // asset_sale only: the signed sum of gain_loss (0 without any); nil otherwise
-	LastAt       time.Time // when the last of them was spent
-	EntireSaleAt time.Time // asset_sale only: when the last sale of the whole asset was; zero without one
-	Count        int64
+	SumMinor   *big.Int
+	GainMinor  *big.Int  // asset_sale only: the signed sum of gain_loss (0 without any); nil otherwise
+	Last       LedgerPos // the last of them
+	EntireSale LedgerPos // asset_sale only: the last sale of the whole asset; zero without one
+	Count      int64
 }
 
 // InvestmentFigures are the figures of one asset, or of several together.
@@ -267,14 +278,14 @@ func buildInvestmentAsset(b balance.Balance, rows []InvestmentRow, rates DayRate
 	scale := max(targetScale(b.Currency), b.Scale)
 	returns := map[paidOn]*big.Rat{}
 	byCurrency := map[string]*paid{}
-	var soldAt, boughtAt time.Time // the last sale of the whole asset, and the last money put in
+	var sale, bought LedgerPos // the last sale of the whole asset, and the last money put in
 	for _, r := range rows {
 		if r.Currency == b.Currency {
 			scale = max(scale, r.Scale)
 		}
 		v := minorRat(r.SumMinor, r.Scale)
-		if (r.Type == transaction.AssetPurchase || (r.Type == transaction.Transfer && !r.Out)) && r.LastAt.After(boughtAt) {
-			boughtAt = r.LastAt
+		if (r.Type == transaction.AssetPurchase || (r.Type == transaction.Transfer && !r.Out)) && r.Last.After(bought) {
+			bought = r.Last
 		}
 		switch r.Type {
 		case transaction.BeginningBalance, transaction.AssetPurchase:
@@ -295,8 +306,8 @@ func buildInvestmentAsset(b balance.Balance, rows []InvestmentRow, rates DayRate
 			sums.saleResult.Add(&sums.saleResult, gain)
 			sums.takenOut.Add(&sums.takenOut, v)
 			sums.takenOut.Add(&sums.takenOut, gain)
-			if r.EntireSaleAt.After(soldAt) {
-				soldAt = r.EntireSaleAt
+			if r.EntireSale.After(sale) {
+				sale = r.EntireSale
 			}
 		case transaction.ReturnOnInvestment:
 			k := paidOn{r.Currency, r.Day}
@@ -316,9 +327,8 @@ func buildInvestmentAsset(b balance.Balance, rows []InvestmentRow, rates DayRate
 	}
 
 	current := minorRat(currentValue(b), b.Scale)
-	// At the same time, the purchase counts as the earlier one: the sale is
-	// what hid the asset.
-	sold := b.Hidden && !soldAt.IsZero() && !boughtAt.After(soldAt)
+	// Buying it again does not show the asset again, so being hidden is not enough.
+	sold := b.Hidden && sale != (LedgerPos{}) && !bought.After(sale)
 	if sold {
 		// What is left on the balance of a sold asset is written off.
 		sums.valueChange.Sub(&sums.valueChange, current)

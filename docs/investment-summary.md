@@ -83,8 +83,8 @@ Check: 9,500 + 4,600 + 635 − 12,000 = 2,735.
 An asset is **sold** when it is hidden and has a posted `asset_sale` with
 `entire_asset_sale`, with no purchase or transfer into it dated after that sale.
 Showing the asset again, or buying it again, makes it an ordinary asset again.
-A purchase at exactly the time of the sale counts as before it: the sale is what
-hid the asset. A manual balance edit after the sale does not count as buying it
+For a purchase at the same time as the sale, the one recorded last comes last, as in
+the transaction list. A manual balance edit after the sale does not count as buying it
 again.
 
 The server does not require such a sale to bring the balance to 0. For example,
