@@ -173,7 +173,7 @@ gh pr create --title "PR_TITLE" --body-file /tmp/pr-body.md --base main --draft
 
 ## Post-Creation
 
-After creating the PR:
+As an agent, after creating your own PR:
 
 1. **Display the PR URL** so the user can review it
 2. **Remind about CI checks**: Tests and linting will run automatically
