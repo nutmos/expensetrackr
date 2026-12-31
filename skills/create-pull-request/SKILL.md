@@ -123,10 +123,10 @@ git push origin HEAD --force-with-lease
 Start with the repository's [pull request template](../../.github/pull_request_template.md). From the repository root, copy it to the temporary PR body file:
 
 ```bash
-cp .github/pull_request_template.md /tmp/pr-body.md
+body=$(mktemp) && cp .github/pull_request_template.md "$body"
 ```
 
-Edit the copy. Keep the template's headings, order, and checkbox labels. Remove the instructional comments after filling in each section.
+Keep the same shell session for the commands below. Edit the file at `$body`. Keep the template's headings, order, and checkbox labels. Remove the instructional comments after filling in each section.
 
 1. **Related Issue** — Replace `#XXXX` with a verified issue reference such as `#123`. Keep `#XXXX` if no related issue is known.
 2. **Description** — Explain the problem, what changed, and why. Mention any migration steps or effects on the API or existing financial data.
@@ -136,29 +136,13 @@ Edit the copy. Keep the template's headings, order, and checkbox labels. Remove 
 
 ### Create PR with gh CLI
 
-**Use a temporary file for the PR body** to avoid shell escaping issues, newline problems, and other command-line flakiness:
+Review the edited file and confirm that the checklist matches the reported tests. Pass it directly to GitHub CLI to preserve Markdown formatting. For a draft, append `--draft` to the command.
 
-1. Write the PR body to a temporary file:
-   ```
-   /tmp/pr-body.md
-   ```
-
-2. Create the PR using the file:
-   ```bash
-   gh pr create --title "PR_TITLE" --body-file /tmp/pr-body.md --base main
-   ```
-
-3. Clean up the temporary file:
-   ```bash
-   rm /tmp/pr-body.md
-   ```
-
-For draft PRs:
 ```bash
-gh pr create --title "PR_TITLE" --body-file /tmp/pr-body.md --base main --draft
+gh pr create --title "PR_TITLE" --body-file "$body" --base main
 ```
 
-**Why use a file?** Passing complex markdown with newlines, special characters, and checkboxes directly via `--body` is error-prone. The `--body-file` flag handles all content reliably.
+After successful creation, remove the temporary file with `rm -- "$body"`. If creation fails, keep it for the retry.
 
 ## Post-Creation
 
@@ -215,6 +199,6 @@ Before finalizing, ensure:
 - [ ] All commits are pushed
 - [ ] Branch is up-to-date with base branch
 - [ ] Related issue number is identified, or placeholder is used
-- [ ] PR description follows the template exactly
+- [ ] PR description keeps the template's headings, order, and checkbox labels
 - [ ] Appropriate type of change is selected
 - [ ] Pre-flight checklist items are addressed
