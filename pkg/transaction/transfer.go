@@ -67,15 +67,14 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 			rawTo = "" // the estimate sent back, not a manual amount
 		}
 	}
-	switch {
-	case rawTo != "":
+	if rawTo != "" {
 		return e.convertManually(rawTo, toScale)
-	case reusable && e.keepsConversion(prev, estimate):
+	}
+	if reusable && e.keepsConversion(prev, estimate) {
 		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource, e.RateDate = prev.ToAmountMinor, prev.ToAmount, prev.ExchangeRate, prev.RateSource, prev.RateDate
 		return nil
-	default:
-		return e.convertAtMarketRate(rate, toScale)
 	}
+	return e.convertAtMarketRate(rate, toScale)
 }
 
 // checkSameCurrencyAmount checks the to_amount of a transfer between

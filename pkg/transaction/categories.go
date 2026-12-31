@@ -25,25 +25,32 @@ func (v *inputValidator) checkCategory() {
 		}
 		return
 	}
-	switch {
-	case len(v.in.Splits) > 0:
+	if len(v.in.Splits) > 0 {
 		v.fieldsErr.Add(FieldCategoryUID, errSplitCategory)
-	case v.okType && tt == RepayDebt && v.txn.ChargesMinor() == 0:
+		return
+	}
+	if v.okType && tt == RepayDebt && v.txn.ChargesMinor() == 0 {
 		// Invalid charges are reported on their own fields.
 		if !v.fieldsErr.Has(FieldInterestAmount) && !v.fieldsErr.Has(FieldFeeAmount) {
 			v.fieldsErr.Add(FieldCategoryUID, errRepayCategory)
 		}
-	case v.okType && tt == AssetSale && v.txn.GainLossValue() == 0:
+		return
+	}
+	if v.okType && tt == AssetSale && v.txn.GainLossValue() == 0 {
 		if !v.fieldsErr.Has(FieldGainLoss) {
 			v.fieldsErr.Add(FieldCategoryUID, errSaleCategory)
 		}
-	case v.okType && !tt.NeedsCategory() && tt != RepayDebt && tt != AssetSale:
-		v.fieldsErr.Add(FieldCategoryUID, "is not allowed for "+withArticle(tt))
-	case !cat.Valid():
-		v.fieldsErr.Add(FieldCategoryUID, "must be a UUID (the uid of a category)")
-	default:
-		v.txn.CategoryUID = &cat
+		return
 	}
+	if v.okType && !tt.NeedsCategory() && tt != RepayDebt && tt != AssetSale {
+		v.fieldsErr.Add(FieldCategoryUID, "is not allowed for "+withArticle(tt))
+		return
+	}
+	if !cat.Valid() {
+		v.fieldsErr.Add(FieldCategoryUID, "must be a UUID (the uid of a category)")
+		return
+	}
+	v.txn.CategoryUID = &cat
 }
 
 // categoryType is the category type a transaction needs: expense for asset

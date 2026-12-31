@@ -46,12 +46,13 @@ func (v *inputValidator) checkStatus() {
 		return
 	}
 	st := Status(helper.Normalize(*v.in.Status))
-	switch {
-	case st != "" && !st.Valid():
+	if st != "" && !st.Valid() {
 		v.fieldsErr.Add(FieldStatus, fmt.Sprintf("must be one of: %s, %s", Posted, Planned))
-	case st == Planned && v.okType && !v.txn.Type.CanBePlanned():
-		v.fieldsErr.Add(FieldStatus, "cannot be planned for "+withArticle(v.txn.Type))
-	default:
-		v.txn.Status = st
+		return
 	}
+	if st == Planned && v.okType && !v.txn.Type.CanBePlanned() {
+		v.fieldsErr.Add(FieldStatus, "cannot be planned for "+withArticle(v.txn.Type))
+		return
+	}
+	v.txn.Status = st
 }
