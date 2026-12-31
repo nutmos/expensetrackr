@@ -177,8 +177,7 @@ set_aside "$PREVIOUS_GOOD" previous
 
 # --- Registry and stub images -------------------------------------------------
 PG_IMAGE=$(sed -n 's/^PG_IMAGE=//p' "$SB/app/deploy.sh")
-CADDY_IMAGE=$(sed -n 's/^CADDY_IMAGE=//p' "$SB/app/deploy.sh")
-[[ -n $PG_IMAGE && -n $CADDY_IMAGE ]] || die "no PG_IMAGE= or CADDY_IMAGE= line in deploy.sh"
+[[ -n $PG_IMAGE ]] || die "no PG_IMAGE= line in deploy.sh"
 docker run -d --name "$REGISTRY" -p 127.0.0.1::5000 "$REGISTRY_IMAGE" >/dev/null
 R=$(docker port "$REGISTRY" 5000/tcp | head -n 1)/app
 
@@ -188,7 +187,7 @@ build() { # tag, build arguments...
     -t "$R:$tag" "$HERE/stub" >/dev/null || die "cannot build the stub image $tag"
   docker push -q "$R:$tag" >/dev/null || die "cannot push the stub image $tag"
 }
-docker build -q --build-arg PG_IMAGE="$PG_IMAGE" --build-arg CADDY_IMAGE="$CADDY_IMAGE" \
+docker build -q --build-arg PG_IMAGE="$PG_IMAGE" \
   -t "$STUB:base" "$HERE/stub" >/dev/null || die "cannot build the stub base image"
 build v1 --build-arg N=1
 build v2 --build-arg N=2

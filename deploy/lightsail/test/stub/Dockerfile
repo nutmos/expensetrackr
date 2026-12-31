@@ -2,9 +2,9 @@
 # "migrate" the database and answer on :8080. FROM scratch with Postgres's
 # files copied in, so that it has psql without inheriting its VOLUME.
 ARG PG_IMAGE
-ARG CADDY_IMAGE
 FROM ${PG_IMAGE} AS pg
-FROM ${CADDY_IMAGE} AS caddy
+# Dependabot tracks this tag. Keep CADDY_IMAGE in deploy.sh in sync.
+FROM caddy:2.10.2-alpine AS caddy
 FROM scratch
 COPY --from=pg / /
 COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
