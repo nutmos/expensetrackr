@@ -4,6 +4,10 @@
 #
 #   IMAGE=ghcr.io/nutmos/expensetrackr:sha-abc1234 SITE_ADDRESS=1.2.3.4 ./deploy.sh
 #
+# With --detach (what the workflow uses) the deploy runs in the background and
+# this command only follows its log, logs/deploy-<time>.log. If the SSH
+# connection drops, the deploy still finishes.
+#
 # Optional, for a domain proxied by Cloudflare (orange cloud, docs/deploy.md):
 #
 #   CLOUDFLARE=true     trust CF-Connecting-IP from Cloudflare's IP ranges
@@ -23,10 +27,11 @@
 # (mode 600) next to this script.
 #
 # Before the new image starts, the database is dumped to backups/ (the last
-# KEEP_BACKUPS are kept). If the new app container does not become healthy, the
-# previous image is started again and the script fails; if the new image had
-# already migrated the database, which the previous one could not open, the
-# dump is restored first. See docs/deploy.md.
+# KEEP_BACKUPS are kept). If the new app container does not become healthy, or
+# the script is stopped before that, the last healthy image is started again and
+# the script fails; if the new image had already migrated the database, which
+# the previous one could not open, the dump is restored first. See
+# docs/deploy.md.
 set -euo pipefail
 
 : "${IMAGE:?IMAGE is required, e.g. ghcr.io/owner/repo:sha-abc1234}"
@@ -48,8 +53,35 @@ CADDY=expensetrackr-caddy
 PG_IMAGE=postgres:18.6-alpine
 CADDY_IMAGE=caddy:2.10-alpine
 KEEP_BACKUPS=5
+KEEP_LOGS=10
+# Local tag of the last image that was healthy: what a rollback starts. A tag,
+# because the app container is gone after an interrupted deploy, and because
+# tags like "latest" move to the new image when it is pulled.
+LAST_GOOD=expensetrackr:last-good
 
 docker() { sudo docker "$@"; }
+
+if [[ "${1:-}" == --detach ]]; then
+  install -d -m 700 logs
+  LOG=logs/deploy-$(date -u +%Y%m%dT%H%M%SZ)-$$.log
+  # A session of its own, and no pipe to this shell: neither a hangup nor a
+  # closed connection reaches it. Not "setsid --fork": "wait" below needs the
+  # deploy to be this shell's child to get its exit status.
+  ( umask 077; : > "$LOG" )
+  setsid ./deploy.sh < /dev/null >> "$LOG" 2>&1 &
+  echo "==> Deploy log on the instance: $PWD/$LOG"
+  tail -n +1 -f --pid=$! "$LOG"
+  wait $!
+  exit
+fi
+
+# One deploy at a time. The workflow's concurrency group is not enough: a
+# deploy whose connection dropped is still running when its job has ended.
+exec 9> .deploy.lock
+if ! flock -n 9; then
+  echo "==> Waiting for the running deploy to finish"
+  flock -w 900 9 || { echo "Another deploy is still running; nothing was changed" >&2; exit 1; }
+fi
 
 # --- Docker -----------------------------------------------------------------
 if ! type -P docker >/dev/null 2>&1; then
@@ -77,6 +109,12 @@ source .env
 # --- Registry login (ghcr.io, short-lived token from the workflow) ----------
 if [[ -n "${GHCR_TOKEN:-}" ]]; then
   echo "$GHCR_TOKEN" | docker login ghcr.io -u "${GHCR_USER:-github}" --password-stdin >/dev/null
+fi
+
+# The first deploy with this script, or the first install: no image is marked
+# yet, so take the running one. Before the pull, which can move its tag.
+if ! docker image inspect "$LAST_GOOD" >/dev/null 2>&1 && docker container inspect "$APP" >/dev/null 2>&1; then
+  docker tag "$(docker inspect -f '{{.Image}}' "$APP")" "$LAST_GOOD"
 fi
 
 echo "==> Pulling $IMAGE"
@@ -177,57 +215,106 @@ restore_db() {
   echo "The database of the failed deploy is kept as expense_failed_$stamp" >&2
 }
 
-start_previous() {
-  echo "==> Rolling back to $PREVIOUS" >&2
-  run_app "$PREVIOUS" && wait_healthy "$APP" 120 || echo "Rollback is not healthy either" >&2
+# Starts the last healthy image again after a failed or interrupted deploy.
+roll_back() {
+  local now=
+  # Only the new container's logs: before that it is still the old one.
+  if [[ $NEW_APP == true ]]; then
+    echo "Logs of the new app container:" >&2
+    docker logs --tail 100 "$APP" >&2 || true
+  fi
+  docker rm -f "$APP" >/dev/null 2>&1 || true
+  if [[ -z "$PREVIOUS" ]]; then
+    echo "There is no earlier image to roll back to; the app is stopped" >&2
+    return
+  fi
+  # Without a migration the previous image can use the database as it is,
+  # with anything written since the dump.
+  for _ in 1 2 3 4 5; do # a failed read may be momentary
+    now=$(schema_version) && break
+    now=
+    sleep 2
+  done
+  if [[ -n "$VERSION" && -z "$now" ]]; then
+    echo "Cannot read the schema version, so the backup is not restored. If the previous image does not start, restore ${BACKUP:+$PWD/$BACKUP }by hand (docs/deploy.md)" >&2
+    now=$VERSION
+  fi
+  if [[ -n "$BACKUP" && "$now" != "$VERSION" ]]; then
+    echo "==> The database was migrated from version $VERSION to $now; restoring $BACKUP" >&2
+    if ! restore_db; then
+      echo "Could not restore the backup; the app is stopped. Restore $PWD/$BACKUP by hand (docs/deploy.md)" >&2
+      return
+    fi
+  fi
+  echo "==> Rolling back to the last healthy image (commit $PREVIOUS)" >&2
+  if run_app "$LAST_GOOD" && wait_healthy "$APP" 120; then
+    echo "==> Rolled back" >&2
+  else
+    echo "Rollback is not healthy either" >&2
+  fi
 }
 
-PREVIOUS=$(docker inspect -f '{{.Config.Image}}' "$APP" 2>/dev/null || true)
-echo "==> Deploying $IMAGE${PREVIOUS:+ (was $PREVIOUS)}"
+# From the moment the app is stopped until the new one is healthy, every way
+# out of this script goes through roll_back: a failed command, a signal, or
+# output nobody reads any more. Signals are ignored while it runs, so that a
+# second one cannot stop it half way.
+APP_DOWN=false
+NEW_APP=false # the new container has been started
+on_exit() {
+  local status=$?
+  trap '' HUP INT TERM PIPE
+  if [[ $APP_DOWN == true ]]; then
+    set +e
+    APP_DOWN=false
+    echo "==> The deploy did not finish" >&2
+    roll_back
+    (( status != 0 )) || status=1
+  fi
+  exit "$status"
+}
+trap on_exit EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 141' PIPE
+trap 'exit 143' TERM
+
+# Commit of the last healthy image; empty when there is none.
+PREVIOUS=
+if docker image inspect "$LAST_GOOD" >/dev/null 2>&1; then
+  PREVIOUS=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$LAST_GOOD")
+  PREVIOUS=${PREVIOUS:-unknown}
+fi
+echo "==> Deploying $IMAGE${PREVIOUS:+ (last healthy: commit $PREVIOUS)}"
 VERSION=$(schema_version) || { echo "Cannot read the database's schema version; nothing was changed" >&2; exit 1; }
-# Stopped before the dump, so that no write can fall between the two.
+APP_DOWN=true
+# Stopped before the dump, so that no write can fall between the two. "stop"
+# lets the server finish the requests it is handling (it takes up to 5 seconds).
+docker stop -t 15 "$APP" >/dev/null 2>&1 || true
 docker rm -f "$APP" >/dev/null 2>&1 || true
 if [[ -n "$VERSION" ]]; then
   echo "==> Backing up the database (schema version $VERSION)"
   if ! backup_db "$VERSION"; then
     echo "Could not back up the database; not deploying" >&2
-    [[ -z "$PREVIOUS" ]] || start_previous
     exit 1
   fi
   echo "    $PWD/$BACKUP"
 fi
 
+NEW_APP=true
 if ! run_app "$IMAGE" || ! wait_healthy "$APP" 120; then
-  echo "New app container is not healthy; logs:" >&2
-  docker logs --tail 100 "$APP" >&2 || true
-  docker rm -f "$APP" >/dev/null 2>&1 || true
-  if [[ -n "$PREVIOUS" ]]; then
-    # Without a migration the previous image can use the database as it is,
-    # with anything written since the dump.
-    NOW_VERSION=
-    for _ in 1 2 3 4 5; do # a failed read may be momentary
-      NOW_VERSION=$(schema_version) && break
-      NOW_VERSION=
-      sleep 2
-    done
-    if [[ -n "$VERSION" && -z "$NOW_VERSION" ]]; then
-      echo "Cannot read the schema version, so the backup is not restored. If $PREVIOUS does not start, restore $PWD/$BACKUP by hand (docs/deploy.md)" >&2
-      NOW_VERSION=$VERSION
-    fi
-    if [[ -n "$BACKUP" && "$NOW_VERSION" != "$VERSION" ]]; then
-      echo "==> The database was migrated from version $VERSION to $NOW_VERSION; restoring $BACKUP" >&2
-      if ! restore_db; then
-        echo "Could not restore the backup; the app is stopped. Restore $PWD/$BACKUP by hand (docs/deploy.md)" >&2
-        exit 1
-      fi
-    fi
-    start_previous
-  fi
+  echo "New app container is not healthy" >&2
   exit 1
 fi
+APP_DOWN=false
+# Already here, not after the HTTPS check below: if that fails, this app keeps
+# running, and it may have migrated the database.
+docker tag "$(docker inspect -f '{{.Image}}' "$APP")" "$LAST_GOOD"
 # Oldest first by name; keep the last ones.
 if [[ -d backups ]]; then
   find backups -maxdepth 1 -name 'expense-*.dump' | sort | head -n "-$KEEP_BACKUPS" | xargs -r rm -f
+fi
+if [[ -d logs ]]; then
+  find logs -maxdepth 1 -name 'deploy-*.log' | sort | head -n "-$KEEP_LOGS" | xargs -r rm -f
 fi
 
 # --- Caddy (HTTPS on 443) ---------------------------------------------------
