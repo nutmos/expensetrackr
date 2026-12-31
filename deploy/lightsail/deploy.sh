@@ -284,6 +284,10 @@ if docker container inspect "$DB" >/dev/null 2>&1; then
   if [[ $CREATED_WITH != "$PG_IMAGE|json-file|10m|3" ]]; then
     NUM=$(psql_db postgres -c "SHOW server_version_num") || { echo "Cannot read the Postgres version; nothing was changed" >&2; exit 1; }
     refuse_major "$((NUM / 10000))"
+    if docker container inspect "$DB_REPLACED" >/dev/null 2>&1; then
+      echo "The database container has to be replaced, but $DB_REPLACED from the last time could not be removed; nothing was changed" >&2
+      exit 1
+    fi
     RECREATE_DB=true
   fi
 elif docker volume inspect "$PG_VOLUME" >/dev/null 2>&1; then
