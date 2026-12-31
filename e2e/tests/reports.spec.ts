@@ -35,6 +35,7 @@ test.describe("reports", () => {
     // A statement's Total row is as large as the rows it adds up.
     await page.goto(`/reports/balance-transactions?balance=${bills.uid}`);
     const size = (cell: string) => page.locator(`table.statement ${cell}`).first().evaluate((e) => getComputedStyle(e).fontSize);
+    await page.getByText("Show transactions", { exact: true }).click();
     await expect(page.locator("table.statement tfoot")).toBeVisible();
     expect(await size("tfoot th.num")).toBe(await size("tbody td.num"));
   });
@@ -240,6 +241,40 @@ test.describe("reports", () => {
     await page.goto(`/balances/${wallet.uid}?from=2026-02-01&to=2026-02-28`);
     await expect(label("#bd-from")).toHaveText("01 Feb 2026");
     await expect(label("#bd-to")).toHaveText("28 Feb 2026");
+  });
+
+  test("balance transactions: the table is closed until opened, and always printed (issue #508)", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const bank = await api.createBalance({ name: "Bank", currency: "USD", balance: "200.00" });
+    await page.goto(`/reports/balance-transactions?balance=${wallet.uid},${bank.uid}`);
+    const tables = page.locator("#report-body .report-statement table.statement");
+    const toggles = page.getByText("Show transactions", { exact: true });
+    await expect(tables).toHaveCount(2);
+    await expect(tables.nth(0)).toBeHidden();
+    await expect(tables.nth(1)).toBeHidden();
+    await expect(page.locator("#report-body .report-summary").first()).toBeVisible();
+
+    await toggles.first().click();
+    await expect(tables.nth(0)).toBeVisible();
+    await expect(tables.nth(1)).toBeHidden();
+
+    // Printing opens the others, then closes them again.
+    await page.emulateMedia({ media: "print" });
+    await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+    await expect(tables.nth(0)).toBeVisible();
+    await expect(tables.nth(1)).toBeVisible();
+    await expect(toggles.first()).toBeHidden();
+    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+    await page.emulateMedia({ media: "screen" });
+    await expect(tables.nth(0)).toBeVisible();
+    await expect(tables.nth(1)).toBeHidden();
+
+    // An opened table stays open when the range changes.
+    await page.locator("#rb-filter-form").getByRole("button", { name: "All time" }).click();
+    await expect(page).toHaveURL(/all=1/);
+    await expect(tables).toHaveCount(2);
+    await expect(tables.nth(0)).toBeVisible();
+    await expect(tables.nth(1)).toBeHidden();
   });
 
   test("balance transactions names asset sales (issue #321)", async ({ page, api }) => {
