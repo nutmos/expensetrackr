@@ -177,12 +177,12 @@ func (in CreateInput) ValidateBeginningBalance() (Transaction, error) {
 // transaction being edited (BalanceAdjustment, BeginningBalance).
 func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	fieldsErr := validate.Fields{}
-	var exp Transaction
+	var txn Transaction
 
 	// cur is the normalized currency even when it is invalid, so later checks
 	// (validateForeign) compare against what the user sent.
 	cur := money.NormalizeCode(in.Currency)
-	fieldsErr.AddErr(FieldCurrency, exp.SetCurrency(in.Currency))
+	fieldsErr.AddErr(FieldCurrency, txn.SetCurrency(in.Currency))
 	exponent, known := money.MinorUnits(cur)
 
 	// With splits, amount may be omitted: it is their sum (validateSplits).
@@ -202,35 +202,35 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		if err != nil {
 			fieldsErr.AddErr(FieldAmount, err)
 		} else {
-			exp.AmountMinor = minor
-			exp.Amount = money.FormatAmount(minor, exponent)
+			txn.AmountMinor = minor
+			txn.Amount = money.FormatAmount(minor, exponent)
 		}
 	} else if strings.TrimSpace(string(in.Amount)) == "" {
 		fieldsErr.Add(FieldAmount, "is required")
 	}
 
-	okType, typeErr := exp.SetType(in.Type, fixed)
+	okType, typeErr := txn.SetType(in.Type, fixed)
 	fieldsErr.AddErr(FieldType, typeErr)
-	tt := exp.Type
+	tt := txn.Type
 
-	fieldsErr.AddErr(FieldBalanceUID, exp.SetBalanceUID(in.BalanceUID))
+	fieldsErr.AddErr(FieldBalanceUID, txn.SetBalanceUID(in.BalanceUID))
 
 	// to_balance_uid is only checked once the type is known.
 	if okType {
-		fieldsErr.AddErr(FieldToBalanceUID, exp.SetToBalanceUID(in.ToBalanceUID, exp.Type))
+		fieldsErr.AddErr(FieldToBalanceUID, txn.SetToBalanceUID(in.ToBalanceUID, txn.Type))
 	}
 
 	// Splits; checked before the category, which a split transaction may
 	// not have (each split has its own).
 	if okType || len(in.Splits) > 0 {
-		validateSplits(in, tt, okType, exponent, known, splitAmount, fieldsErr, &exp)
+		validateSplits(in, tt, okType, exponent, known, splitAmount, fieldsErr, &txn)
 	}
 
 	// Interest and fees of a debt repayment; checked before the category,
 	// which a repayment may only have when it has charges.
 	if okType {
-		validateCharges(in, tt, exponent, known, fieldsErr, &exp)
-		validateSaleResult(in, tt, exponent, known, fieldsErr, &exp)
+		validateCharges(in, tt, exponent, known, fieldsErr, &txn)
+		validateSaleResult(in, tt, exponent, known, fieldsErr, &txn)
 	}
 
 	// A category is required for every type but transfer, repay_debt and
@@ -247,13 +247,13 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		if okType && tt.NeedsCategory() {
 			fieldsErr.Add(FieldCategoryUID, "is required for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
 		}
-	} else if okType && tt == RepayDebt && exp.ChargesMinor() == 0 {
+	} else if okType && tt == RepayDebt && txn.ChargesMinor() == 0 {
 		if !fieldsErr.Has(FieldInterestAmount) {
 			if !fieldsErr.Has(FieldFeeAmount) {
 				fieldsErr.Add(FieldCategoryUID, errRepayCategory)
 			}
 		}
-	} else if okType && tt == AssetSale && exp.GainLossValue() == 0 {
+	} else if okType && tt == AssetSale && txn.GainLossValue() == 0 {
 		if !fieldsErr.Has(FieldGainLoss) {
 			fieldsErr.Add(FieldCategoryUID, errSaleCategory)
 		}
@@ -262,14 +262,14 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	} else if !cat.Valid() {
 		fieldsErr.Add(FieldCategoryUID, "must be a UUID (the uid of a category)")
 	} else {
-		exp.CategoryUID = &cat
+		txn.CategoryUID = &cat
 	}
 
 	if t, err := ParseTimestamp(in.SpentAt); err != nil {
 		fieldsErr.AddErr(FieldSpentAt, err)
 	} else {
-		exp.SpentTime = t
-		exp.SpentAt = t.Truncate(time.Second).Format(time.RFC3339)
+		txn.SpentTime = t
+		txn.SpentAt = t.Truncate(time.Second).Format(time.RFC3339)
 	}
 
 	if okType && tt != Transfer {
@@ -282,7 +282,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	}
 
 	if okType {
-		validateForeign(in, tt, cur, fieldsErr, &exp)
+		validateForeign(in, tt, cur, fieldsErr, &txn)
 	}
 
 	dir := ""
@@ -299,7 +299,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		fieldsErr.Add(FieldAdjustmentDirection, "must be increase or decrease")
 	} else {
 		d := Direction(dir)
-		exp.AdjustmentDirection = &d
+		txn.AdjustmentDirection = &d
 	}
 
 	// An omitted status stays "" until ResolveStatus.
@@ -309,12 +309,12 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		} else if st == Planned && okType && !tt.CanBePlanned() {
 			fieldsErr.Add(FieldStatus, "cannot be planned for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
 		} else {
-			exp.Status = st
+			txn.Status = st
 		}
 	}
 
 	var msg string
-	exp.Note, msg = validate.Text(in.Note, false, MaxNoteLen)
+	txn.Note, msg = validate.Text(in.Note, false, MaxNoteLen)
 	fieldsErr.Add(FieldNote, msg)
 
 	// A nil ImportRef means none (create) / keep the stored ref (PUT).
@@ -327,7 +327,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 			} else if strings.ContainsFunc(ref, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 				fieldsErr.Add(FieldImportRef, "must not contain control characters")
 			} else {
-				exp.ImportRef = &ref
+				txn.ImportRef = &ref
 			}
 		}
 	}
@@ -335,7 +335,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	if err := fieldsErr.Err(); err != nil {
 		return Transaction{}, err
 	}
-	return exp, nil
+	return txn, nil
 }
 
 // ResolveStatus fills e.Status and e.AutoPost from in, a validated request, and
