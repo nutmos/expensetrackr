@@ -36,7 +36,9 @@ make db-reset                    # stop both and DELETE all local data
 Run `make up` again after changing code: it rebuilds the image and replaces
 the server container. Both ports are published on `127.0.0.1` only. The
 image runs the server as a non-root user, health-checks `GET /api/healthz`
-and creates or upgrades the schema on start. For agents, the
+and creates or upgrades the schema on start.
+`GET /api/readyz` also checks the database and reports the commit the server
+was built from ([docs/api.md](api.md#readiness-and-version)). For agents, the
 [expensetrackr-run-server](../skills/expensetrackr-run-server/SKILL.md) skill
 wraps these steps with checks.
 

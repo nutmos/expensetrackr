@@ -37,8 +37,8 @@ type Server struct {
 	FX *fx.Client
 	// Throttle overrides the failed-login throttle (tests); nil = default.
 	Throttle *auth.Throttle
-	// Clock overrides the clock for session and token expiry (tests); nil =
-	// time.Now.
+	// Clock overrides the clock for session and token expiry and the age of the
+	// readiness result (tests); nil = time.Now.
 	Clock clock.Func
 	// BulkFXTimeout overrides DefaultBulkFXTimeout (tests); 0 = default.
 	BulkFXTimeout time.Duration
@@ -47,8 +47,12 @@ type Server struct {
 	// (ParseTrustedProxies). Empty: the client is the TCP peer and only a
 	// direct TLS connection counts as HTTPS.
 	TrustedProxies []netip.Prefix
+	// Commit is the git commit this server was built from, reported by
+	// GET /api/readyz; empty means "unknown".
+	Commit string
 
-	auth authState
+	auth  authState
+	ready readyState
 }
 
 // errorBody is the JSON shape of every error response.
@@ -84,6 +88,7 @@ func (s *Server) Router() *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{"currencies": cs, "count": len(cs)})
 	})
 	api.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
+	api.GET("/readyz", s.getReady)
 	// API description (pkg/apidoc/openapi.yaml) and Swagger UI at /swagger/.
 	api.GET("/openapi.yaml", apidoc.ServeYAML)
 	api.GET("/openapi.json", apidoc.ServeJSON)

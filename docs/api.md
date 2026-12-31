@@ -9,7 +9,7 @@ live at `/swagger/` (see [the docs index](README.md#api-documentation)).
 **Authentication** ([docs/auth.md](auth.md)): every `/api` route needs a
 session cookie (from `POST /api/auth/login`) or an API token
 (`Authorization: Bearer ext_...`) except login, register (first run
-only), logout, `/api/healthz` and the OpenAPI documents; otherwise **401**
+only), logout, `/api/healthz`, `/api/readyz` and the OpenAPI documents; otherwise **401**
 `{"error":"authentication required","code":"unauthenticated"}`.
 State-changing requests must be same-origin (`Origin` / `Sec-Fetch-Site`,
 **403** otherwise) and send JSON bodies as `application/json` (**415**).
@@ -82,7 +82,8 @@ only on validation and conflict errors.
 | GET    | `/api/reports/balance-movement` | 200 `{"report","balance","from","to","interval","opening_amount","closing_amount","money_in","money_out","net","count","low","high","points":[...],"converted","conversion"}` | One balance (or debt) at the end of every day, week or month, for a line graph, also converted into the base currency (or `currency`) at the latest rate. Required `balance_uid`; optional `from`, `to`, `tz`, `interval` (`auto`, `day`, `week`, `month`), `currency`. 400 if a parameter is missing or invalid or the range has more than 1000 periods, 404 unknown balance |
 | GET    | `/api/currencies`    | 200 `{"currencies":[{"code":"THB","name":"Baht","scale":2,"flag":"🇹🇭"},...],"count":n}` | Supported ISO 4217 codes (from `pkg/money`), sorted by code, with a display-only flag emoji (see below); the web page's currency dropdowns use it |
 | GET    | `/api/exchange-rates?from=USD&to=THB&date=YYYY-MM-DD` | 200 `{"from":"USD","to":"THB","rate":"33.615","date":"2026-10-12","source":"frankfurter"}` | Rate preview (cached Frankfurter / ECB rate, or the currency-api for non-ECB currencies with `source` `currency_api`; `date` optional = latest). 400 bad query, 422 unsupported pair, 503/502 rate service down. See [docs/exchange-rates.md](exchange-rates.md) |
-| GET    | `/api/healthz`       | 200 `{"status":"ok"}` | |
+| GET    | `/api/healthz`       | 200 `{"status":"ok"}` | The process is up; does not touch the database. The container's health check |
+| GET    | `/api/readyz`        | 200 `{"status":"ok","commit":"<hash>"}` | The database answers, and the commit the server was built from. **503** `{"status":"unavailable","commit":"<hash>","error":"database unavailable"}` when it does not ([below](#readiness-and-version)) |
 | GET    | `/api/openapi.yaml`  | 200 the OpenAPI 3.0 document | Hand-written spec, embedded in the binary |
 | GET    | `/api/openapi.json`  | 200 the same document as JSON | |
 | GET    | `/swagger/`, `/swagger` | Swagger UI (HTML) | `/swagger` redirects to `/swagger/`. Assets are vendored and embedded (offline; no CDN). Own, looser CSP (inline styles, `data:` images) |
@@ -90,6 +91,23 @@ only on validation and conflict errors.
 | GET    | `/`, `/transactions`, `/balances`, `/categories`, `/settings` | HTML page (list) | Same `index.html` for every page path; the client-side router picks the view. Static assets under `/static/` |
 | GET    | `/favicon.ico` | 204 | No icon; answered so browsers do not log a 404 |
 | GET    | `/<res>/new`, `/<res>/:uid/edit` | HTML page (add / edit form) | `<res>` = `transactions`, `balances` or `categories`. `:uid` must be UUID-shaped (any case), else 404; an unknown uid is reported by the page itself. Other paths → 404 JSON |
+
+## Readiness and version
+
+`GET /api/readyz` is for a deploy or an uptime check asking through the public
+address: can the server use its database, and which commit is it running?
+It needs no login and ignores credentials.
+
+- It waits at most 2 seconds for the database, reuses the result for 1 second
+  and runs one check at a time, so calling it often costs next to nothing and
+  cannot use up the connection pool. It takes one of the pool's 10 connections,
+  so it also answers 503 while all of them stay busy for 2 seconds.
+- The database's error goes to the server's log, never into the response.
+- `Cache-Control: no-store`, so that a CDN does not answer for the server.
+- `commit` is the full git hash. The Docker image gets it from the build
+  argument `REVISION` (`docker build --build-arg REVISION=$(git rev-parse HEAD)`),
+  since `.git` is not in the build context; a `go build` in a git checkout
+  records it by itself. Otherwise it is `unknown`.
 
 ## Examples
 
