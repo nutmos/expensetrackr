@@ -337,27 +337,29 @@ func (e Transaction) ChargesMinor() int64 {
 	return n
 }
 
-// ErrAdjustmentType is the field message for an attempt to create a
-// balance_adjustment, or turn another transaction into one, through
-// POST/PUT /api/transactions.
-const ErrAdjustmentType = "balance_adjustment transactions are created automatically when a balance amount is edited (PUT /api/balances/:uid); they cannot be created here, and other transactions cannot be turned into one"
+const (
+	// ErrAdjustmentType is the field message for an attempt to create a
+	// balance_adjustment, or turn another transaction into one, through
+	// POST/PUT /api/transactions.
+	ErrAdjustmentType = "balance_adjustment transactions are created automatically when a balance amount is edited (PUT /api/balances/:uid); they cannot be created here, and other transactions cannot be turned into one"
 
-// ErrAdjustmentTypeChange is the field message for a PUT that tries to give
-// an existing balance_adjustment another type.
-const ErrAdjustmentTypeChange = "a balance adjustment keeps type balance_adjustment (omit type or send balance_adjustment); delete it and record a new transaction instead"
+	// ErrAdjustmentTypeChange is the field message for a PUT that tries to give
+	// an existing balance_adjustment another type.
+	ErrAdjustmentTypeChange = "a balance adjustment keeps type balance_adjustment (omit type or send balance_adjustment); delete it and record a new transaction instead"
 
-// ErrBeginningBalanceType is the field message for an attempt to create a
-// beginning_balance, or turn another transaction into one, through
-// POST/PUT /api/transactions.
-const ErrBeginningBalanceType = "beginning_balance transactions are created automatically when a balance is created (POST /api/balances); they cannot be created here, and other transactions cannot be turned into one"
+	// ErrBeginningBalanceType is the field message for an attempt to create a
+	// beginning_balance, or turn another transaction into one, through
+	// POST/PUT /api/transactions.
+	ErrBeginningBalanceType = "beginning_balance transactions are created automatically when a balance is created (POST /api/balances); they cannot be created here, and other transactions cannot be turned into one"
 
-// ErrBeginningBalanceTypeChange is the field message for a PUT that tries to
-// give an existing beginning_balance another type.
-const ErrBeginningBalanceTypeChange = "a beginning balance keeps type beginning_balance (omit type or send beginning_balance)"
+	// ErrBeginningBalanceTypeChange is the field message for a PUT that tries to
+	// give an existing beginning_balance another type.
+	ErrBeginningBalanceTypeChange = "a beginning balance keeps type beginning_balance (omit type or send beginning_balance)"
 
-// ErrBeginningBalanceMove is the balance_uid message for a PUT that tries to
-// move a beginning balance to another balance.
-const ErrBeginningBalanceMove = "a beginning balance belongs to the balance it was created with and cannot be moved to another balance"
+	// ErrBeginningBalanceMove is the balance_uid message for a PUT that tries to
+	// move a beginning balance to another balance.
+	ErrBeginningBalanceMove = "a beginning balance belongs to the balance it was created with and cannot be moved to another balance"
+)
 
 // ConversionRate is one direction of the conversion a cross-currency
 // transfer actually made: Rate units of To per 1 From. It has the same

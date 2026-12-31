@@ -340,25 +340,27 @@ func validateForeign(in CreateInput, tt Type, cur string, fields validate.Fields
 	}
 	if !tt.AllowsForeignAmount() {
 		if rawAmt != "" {
-			fields["foreign_amount"] = errForeignTypes
+			fields.Add("foreign_amount", errForeignTypes)
 		}
 		if fc != "" {
-			fields["foreign_currency"] = errForeignTypes
+			fields.Add("foreign_currency", errForeignTypes)
 		}
 		return
 	}
 	if fc == "" {
-		fields["foreign_currency"] = "is required when foreign_amount is set"
+		fields.Add("foreign_currency", "is required when foreign_amount is set")
 		return
 	}
 	exponent, known := money.MinorUnits(fc)
 	if !known {
-		fields["foreign_currency"] = fmt.Sprintf("%q is not a recognised ISO 4217 currency code", in.ForeignCurrency)
+		fields.Add("foreign_currency",
+			fmt.Sprintf("%q is not a recognised ISO 4217 currency code", in.ForeignCurrency))
 	} else if fc == cur {
-		fields["foreign_currency"] = "must differ from currency (omit foreign_amount and foreign_currency for a transaction in its own currency)"
+		fields.Add("foreign_currency",
+			"must differ from currency (omit foreign_amount and foreign_currency for a transaction in its own currency)")
 	}
 	if rawAmt == "" {
-		fields["foreign_amount"] = "is required when foreign_currency is set"
+		fields.Add("foreign_amount", "is required when foreign_currency is set")
 		return
 	}
 	if !known {
@@ -366,7 +368,7 @@ func validateForeign(in CreateInput, tt Type, cur string, fields validate.Fields
 	}
 	minor, err := money.ParseAmount(rawAmt, exponent)
 	if err != nil {
-		fields["foreign_amount"] = err.Error()
+		fields.AddErr("foreign_amount", err)
 		return
 	}
 	if fc == cur {
@@ -538,10 +540,10 @@ func validateSaleResult(in CreateInput, tt Type, exponent int, known bool, field
 	raw := strings.TrimSpace(string(in.GainLoss))
 	if !tt.AllowsSaleResult() {
 		if raw != "" {
-			fields["gain_loss"] = errSaleTypes
+			fields.Add("gain_loss", errSaleTypes)
 		}
 		if in.EntireAssetSale {
-			fields["entire_asset_sale"] = errSaleTypes
+			fields.Add("entire_asset_sale", errSaleTypes)
 		}
 		return
 	}
@@ -550,28 +552,29 @@ func validateSaleResult(in CreateInput, tt Type, exponent int, known bool, field
 	zeroPrincipal := !badAmount && known && strings.TrimSpace(string(in.Amount)) != "" && exp.AmountMinor == 0
 	if raw == "" || !known {
 		if zeroPrincipal {
-			fields["gain_loss"] = errSaleZeroPrincipal
+			fields.Add("gain_loss", errSaleZeroPrincipal)
 		}
 		return
 	}
 	minor, err := money.ParseSigned(raw, exponent)
 	if err != nil {
-		fields["gain_loss"] = err.Error()
+		fields.AddErr("gain_loss", err)
 		return
 	}
 	if zeroPrincipal && minor <= 0 {
-		fields["gain_loss"] = errSaleZeroPrincipal
+		fields.Add("gain_loss", errSaleZeroPrincipal)
 		return
 	}
 	if minor == 0 {
 		return
 	}
 	if !badAmount && minor < 0 && -minor > exp.AmountMinor {
-		fields["gain_loss"] = "a loss may not be larger than the principal (amount): the account cannot receive less than 0"
+		fields.Add("gain_loss",
+			"a loss may not be larger than the principal (amount): the account cannot receive less than 0")
 		return
 	}
 	if minor > 0 && exp.AmountMinor > math.MaxInt64-minor {
-		fields["gain_loss"] = "amount + gain_loss is out of range"
+		fields.Add("gain_loss", "amount + gain_loss is out of range")
 		return
 	}
 	amt := money.FormatAmount(minor, exponent)
@@ -687,9 +690,9 @@ func (e *Transaction) AttachSplitCategories(cats map[UID]category.Category) erro
 		key := fmt.Sprintf("splits[%d].category_uid", i)
 		c, ok := cats[sp.CategoryUID]
 		if !ok {
-			fields[key] = "does not match any category"
+			fields.Add(key, "does not match any category")
 		} else if string(c.Type) != want {
-			fields[key] = fmt.Sprintf("must be an %s category (this one is %s)", want, c.Type)
+			fields.Add(key, fmt.Sprintf("must be an %s category (this one is %s)", want, c.Type))
 		} else {
 			e.Splits[i].CategoryUID = c.UID
 		}
