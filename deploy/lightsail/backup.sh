@@ -33,8 +33,9 @@ umask 077
 cd "$(dirname "$0")"
 
 DB=expensetrackr-db
-# Used when the instance has no aws command.
-AWS_IMAGE=amazon/aws-cli:2.31.0
+# Used when the instance has no aws command. Pinned by digest: it is given the
+# bucket's keys.
+AWS_IMAGE=amazon/aws-cli:2.31.0@sha256:3b018ce74732c98acf6f1de59b3a89587cb7f9eb6ea0d1447d1779091b2bf057
 KEEP_DAILY=7
 KEEP_WEEKLY=4
 UNIT=expensetrackr-backup
@@ -197,7 +198,7 @@ upload() { # dump
   md5=$(openssl md5 -binary "$enc" | base64)
   etag=$(put_object "$enc" "$key" "$md5") || die "upload of $key to $BACKUP_BUCKET failed; the dump is kept in $PWD/$1"
   [[ ${etag//\"/} == "$(md5sum < "$enc" | cut -d' ' -f1)" ]] ||
-    die "the bucket's checksum of $key does not match what was sent (ETag $etag)"
+    die "the bucket's checksum of $key does not match what was sent (ETag $etag); a bucket encrypted with SSE-KMS always fails this check, use SSE-S3"
   : > backups/.last-upload
   echo "Uploaded s3://$BACKUP_BUCKET/$key ($(stat -c %s "$enc") bytes, checksum verified)"
 }
@@ -218,7 +219,7 @@ run() {
   exec 9> .deploy.lock
   flock -w "${LOCK_WAIT:-900}" 9 || die "a deploy is still running; no dump was made"
   version=$(docker exec "$DB" psql -U expense -d expense -v ON_ERROR_STOP=1 -qtAX \
-    -c "SELECT max(version) FROM schema_migrations") || die "cannot read the database; no dump was made"
+    -c "SELECT coalesce(max(version), 0) FROM schema_migrations") || die "cannot read the database; no dump was made"
   file=backups/nightly-$(date -u +%Y%m%dT%H%M%SZ)-v$version.dump
   docker exec "$DB" pg_dump -U expense -d expense -Fc > "$file.partial" || die "pg_dump failed; no dump was made"
   mv "$file.partial" "$file"
