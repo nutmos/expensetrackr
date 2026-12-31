@@ -58,6 +58,8 @@ make test         # go test ./...
 | `fmt`       | `gofmt -s -w cmd pkg`                                       |
 | `fmt-check` | fails if any file needs gofmt                               |
 | `caddy-check` | `caddy validate` on the production Caddyfile in every TLS mode (needs Docker and openssl) |
+| `image-test` | build the image (or take `TEST_IMAGE`), start it on Postgres, then upgrade from the published `latest` (see below) |
+| `deploy-test` | run `deploy.sh` against stub images (see below); `DEPLOY_SCENARIOS` picks scenarios |
 | `check`     | `fmt-check` + `vet` + `lint` + `web-check` + `test`         |
 | `up`        | build the image and start server + Postgres in Docker (`compose.yaml`); wait until healthy |
 | `down`      | stop the Docker server and Postgres; data is kept           |
@@ -163,6 +165,35 @@ page's ids over CSS details; use `choose()` from `fixtures.ts` for the
 searchable dropdowns; and assert on what a person sees (text in a row, a
 confirmation) plus, where it matters, the resulting API state.
 
+## Image and deploy tests
+
+Both live in `deploy/lightsail/test/`, need Docker, and are CI jobs of their
+own (issue #437). Neither is part of `make check`.
+
+**`make image-test`** (also needs curl and jq) starts the image on a Postgres
+of the production version and waits for its health check, fetches the page,
+and registers and logs in the first account. Then it starts the **published**
+`ghcr.io/nutmos/expensetrackr:latest` on an empty database, creates balances
+and transactions through its API, starts the new image on the same database
+and compares them. If the published image cannot be pulled the test **fails**:
+nothing is skipped. `UPGRADE_FROM=<local image>` upgrades from another image.
+
+**`make deploy-test`** runs the real `deploy.sh` in a temporary directory,
+with stub app images from a local registry and stand-ins for `sudo` and
+`systemctl`, and checks what each run leaves behind: which app runs, whether
+the data is there, the exit status and whether the site answers. It uses the
+production container names and ports 80 and 443, so it **refuses to run** if
+any container or volume named `expensetrackr-*` exists (that includes the
+`make up` / `make db-up` containers).
+
+```bash
+deploy/lightsail/test/deploy-test.sh --list      # the scenarios
+make deploy-test DEPLOY_SCENARIOS="terminated latest"
+```
+
+It shortens the script's health-check waits in its copy, and fails at once if
+`deploy.sh` no longer contains the lines it rewrites.
+
 ## Package boundaries
 
 Some packages are meant to be reusable outside the server: `money`,
@@ -177,7 +208,8 @@ add it to the rule's `files`.
 
 The **CI** workflow ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
 ends with a **CI passed** job that depends on every other job (build, Docker
-image, format check, vet, web type check, tests, race tests, end-to-end tests, lint). It runs even when one of
+image, format check, vet, web type check, tests, race tests, end-to-end tests, lint,
+image and upgrade tests, deploy script tests). It runs even when one of
 them fails and fails itself unless all of them succeeded (a failed, cancelled
 or skipped job counts as a failure).
 

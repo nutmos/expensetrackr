@@ -104,6 +104,21 @@ caddy-check: ## Check the Caddyfile in every TLS mode; needs Docker and openssl.
 			$(CADDY_IMAGE) caddy validate --config /etc/caddy/Caddyfile || exit 1; \
 	done
 
+# Tests of the image and of deploy.sh (deploy/lightsail/test, issue #437).
+# TEST_IMAGE tests an image that is already built instead of building one.
+TEST_IMAGE ?=
+
+.PHONY: image-test
+image-test: ## Start the image on Postgres and upgrade from the published one; needs Docker, curl, jq.
+	$(if $(TEST_IMAGE),,docker build -t expensetrackr:test .)
+	deploy/lightsail/test/image-test.sh smoke $(or $(TEST_IMAGE),expensetrackr:test)
+	deploy/lightsail/test/image-test.sh upgrade $(or $(TEST_IMAGE),expensetrackr:test)
+
+# DEPLOY_SCENARIOS picks scenarios (deploy-test.sh --list); empty runs all.
+.PHONY: deploy-test
+deploy-test: ## Run deploy.sh with stub images on this Docker; needs ports 80 and 443.
+	deploy/lightsail/test/deploy-test.sh $(DEPLOY_SCENARIOS)
+
 .PHONY: check
 check: fmt-check vet lint web-check test ## fmt-check + vet + lint + web-check + test.
 

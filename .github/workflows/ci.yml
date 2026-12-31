@@ -193,6 +193,28 @@ jobs:
           shellcheck --severity=error deploy/lightsail/deploy.sh
       - run: make caddy-check
 
+  # The image on a real Postgres: it gets healthy and serves, and the data an
+  # account made on the published image is still there after upgrading
+  # (deploy/lightsail/test/image-test.sh).
+  image-test:
+    name: Image and upgrade tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: make image-test
+
+  # deploy.sh itself, run on this runner's Docker with stub app images:
+  # install, deploy, rollback, interruptions and Caddy settings
+  # (deploy/lightsail/test/deploy-test.sh).
+  deploy-test:
+    name: Deploy script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: make deploy-test
+
   # The one check the `main` ruleset requires (.github/rulesets/main.json,
   # issue #210): it fails when any job above failed or was cancelled, so a
   # pull request with a failing build, test, vet, format or lint run cannot
@@ -201,7 +223,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [build, docker, fmt-check, vet, web-check, test, race, e2e, lint]
+    needs: [build, docker, fmt-check, vet, web-check, test, race, e2e, lint, image-test, deploy-test]
     runs-on: ubuntu-latest
     steps:
       - name: Check job results
