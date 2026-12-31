@@ -510,7 +510,17 @@ and applies the [migrations](../pkg/store/migrate.go) in order.
 - **Versions** are recorded in the table `schema_migrations`. On start the
   server applies every pending step in **one SQL transaction** under an
   advisory lock, so servers starting together migrate once and a failed
-  upgrade changes nothing. Logged as `store: migrated schema from version N to M`.
+  upgrade changes nothing. Logged as `store: migrating schema from version N to M`
+  and then `store: migrated schema from version N to M`.
+- **Waiting:** only connecting is limited (10 seconds). Migrating takes as long
+  as it needs, including the wait for another server's migration (logged as
+  `store: waiting for another server to finish migrating the database`) and for
+  a table an older server or a backup is using. Every 10 seconds the server
+  logs `store: still migrating after …`; `pg_stat_activity` shows what blocks
+  it. To give up on a lock instead, add `lock_timeout` to the database URL
+  (`?lock_timeout=60s`; it then applies to every query). The server does not
+  listen until it has migrated, so a health check or deploy may stop waiting
+  and stop it first; the unfinished migration is then rolled back.
 - **Database from a newer build:** startup fails with `unsupported database
   schema` and the database is not modified.
 - **Concurrency:** writes run on a small connection pool. Writes that read and

@@ -136,3 +136,22 @@ func TestText(t *testing.T) {
 		}
 	}
 }
+
+func TestBadText(t *testing.T) {
+	for _, s := range []string{"", "coffee", "a\nb\tc", "\u0e01\u0e32\u0e41\u0e1f \U0001F600", "\uFFFD"} {
+		if msg := BadText(s); msg != "" {
+			t.Errorf("BadText(%q) = %q, want \"\"", s, msg)
+		}
+	}
+	for _, s := range []string{"\x00", "a\x00b", "\xff", "a\xc3", "\xed\xa0\x80"} {
+		if msg := BadText(s); msg != ErrBadText {
+			t.Errorf("BadText(%q) = %q, want ErrBadText", s, msg)
+		}
+		if msg := TooLong(s, 100); msg != ErrBadText {
+			t.Errorf("TooLong(%q) = %q, want ErrBadText", s, msg)
+		}
+		if _, msg := Text(s, true, 100); msg != ErrBadText {
+			t.Errorf("Text(%q) = %q, want ErrBadText", s, msg)
+		}
+	}
+}

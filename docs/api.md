@@ -22,6 +22,9 @@ returned or accepted. `Location` headers on create are `/api/transactions/<uid>`
 All responses are JSON. Every error looks like
 `{"error": "message", "fields": {"field": "problem", ...}}`. `fields` appears
 only on validation and conflict errors.
+- Text (notes, names, descriptions, display name, `import_ref`) must be valid
+  UTF-8 without NUL characters (422 on that field; the same in `q` is a 400). Invalid
+  UTF-8 inside a JSON body is replaced with U+FFFD while it is decoded.
 - Some errors also carry a machine-readable `"code"`: `version_required`,
   `version_conflict` (with `"current"`, the record as it is now),
   `balance_in_use`, `balance_adjustment_readonly` (a write that would

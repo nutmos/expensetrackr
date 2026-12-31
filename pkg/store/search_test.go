@@ -80,8 +80,12 @@ func TestListSearch(t *testing.T) {
 	pay := searchTx(t, st, me, transaction.CreateInput{Type: "income", Amount: "12050", Currency: "THB", CategoryUID: string(salary.UID), ImportRef: &ref}, f.pay, nil)
 
 	// A renamed balance is found by its old (snapshot) and its new name, as
-	// the destination (gold) and as the source (card).
-	if _, err := st.db.Exec(`UPDATE balances SET name = 'Bullion' WHERE uid = $1`, f.gold.UID); err != nil {
+	// the destination (gold) and as the source (card). Both balances of the
+	// transfer match "vault"; it must still be listed once.
+	if _, err := st.db.Exec(`UPDATE balances SET name = 'Main Vault' WHERE uid = $1`, f.pay.UID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE balances SET name = 'Bullion Vault' WHERE uid = $1`, f.gold.UID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.db.Exec(`UPDATE balances SET name = 'Visa' WHERE uid = $1`, f.card.UID); err != nil {
@@ -126,6 +130,7 @@ func TestListSearch(t *testing.T) {
 		"gold":         {move},
 		"bullion":      {move},
 		"visa":         {coffee},
+		"vault":        {lunch, move, pay},
 		"transfer":     {move},
 		"stmt-2026":    {pay},
 		"salary pay":   {pay},
