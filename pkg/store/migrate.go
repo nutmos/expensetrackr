@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
+	"time"
 )
 
 // Schema versioning.
@@ -36,6 +36,15 @@ import (
 // transaction first takes an advisory lock on the current schema, so two
 // servers (or parallel tests in one schema) starting at once migrate one
 // after the other instead of racing.
+//
+// Migrating has no time limit, so that a large database can finish: a step,
+// the wait for another migrator and the wait for a table lock (an older
+// server or a backup still using the table) take as long as they take. Open
+// logs that it is waiting or migrating, and again every migrateLogEvery. To
+// give up on a lock instead, set lock_timeout in the database URL. The server
+// does not listen until Open returns, so whatever starts it may stop waiting
+// first; Postgres then notices that the client is gone (clientCheckInterval)
+// and rolls back.
 //
 // Adding a migration (v2, v3, ...):
 //
@@ -99,14 +108,81 @@ var SchemaVersion = len(migrations)
 // build (its schema version is above SchemaVersion). It is not modified.
 var ErrUnsupportedSchema = errors.New("unsupported database schema")
 
-func migrate(ctx context.Context, db *sql.DB) error {
+// clientCheckInterval is how often Postgres checks, while running or waiting
+// in the migration, that the server is still connected. Without it a killed
+// server's migration would keep waiting for, or holding, its locks, and the
+// next server to start would wait behind it.
+const clientCheckInterval = "1s"
+
+// logFunc is log.Printf, or a test's stand-in.
+type logFunc func(format string, args ...any)
+
+// logWhileRunning logs every interval that the database is not ready yet,
+// until the returned stop is called.
+func logWhileRunning(every time.Duration, logf logFunc) (stop func()) {
+	start := time.Now()
+	done, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				logf("store: still migrating after %s; if this does not end, look for a blocking lock in pg_stat_activity",
+					time.Since(start).Round(time.Second))
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+	}
+}
+
+// watchClient turns on clientCheckInterval for tx. Postgres can't check on
+// every platform; there the setting is refused and tx goes on without it.
+func watchClient(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT watch_client`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `SET LOCAL client_connection_check_interval = '`+clientCheckInterval+`'`); err != nil {
+		_, err = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT watch_client`)
+		return err
+	}
+	return nil
+}
+
+// lockMigrations waits until no other server is migrating this schema; the
+// lock is released at commit or rollback.
+func lockMigrations(ctx context.Context, tx *sql.Tx, logf logFunc) error {
+	const key = `hashtext('expensetrackr.migrate.' || current_schema())`
+	var locked bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(`+key+`)`).Scan(&locked); err != nil {
+		return err
+	}
+	if locked {
+		return nil
+	}
+	logf("store: waiting for another server to finish migrating the database")
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(`+key+`)`)
+	return err
+}
+
+func migrate(ctx context.Context, db *sql.DB, logEvery time.Duration, logf logFunc) error {
+	defer logWhileRunning(logEvery, logf)()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	// One migrator per schema at a time; released at commit or rollback.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('expensetrackr.migrate.' || current_schema()))`); err != nil {
+	if err := watchClient(ctx, tx); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	// One migrator per schema at a time.
+	if err := lockMigrations(ctx, tx, logf); err != nil {
 		return fmt.Errorf("migrate: lock: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -126,6 +202,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if version == SchemaVersion {
 		return nil // up to date; the deferred rollback releases the lock
 	}
+	logf("store: migrating schema from version %d to %d", version, SchemaVersion)
 	for v := version; v < SchemaVersion; v++ {
 		if err := migrations[v](ctx, tx); err != nil {
 			return fmt.Errorf("migration %d: %w", v+1, err)
@@ -137,7 +214,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("migrate: commit: %w", err)
 	}
-	log.Printf("store: migrated schema from version %d to %d", version, SchemaVersion)
+	logf("store: migrated schema from version %d to %d", version, SchemaVersion)
 	return nil
 }
 
