@@ -321,6 +321,18 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		exp.AdjustmentDirection = &d
 	}
 
+	// An omitted status stays "" until ResolveStatus.
+	if in.Status != nil {
+		if st := Status(helper.Normalize(*in.Status)); st == "" { // Do Nothing
+		} else if !st.Valid() {
+			fieldsErr["status"] = fmt.Sprintf("must be one of: %s, %s", Posted, Planned)
+		} else if st == Planned && okType && !tt.CanBePlanned() {
+			fieldsErr["status"] = "cannot be planned for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
+		} else {
+			exp.Status = st
+		}
+	}
+
 	var msg string
 	exp.Note, msg = validate.Text(in.Note, false, MaxNoteLen)
 	fieldsErr.Add("note", msg)
@@ -344,6 +356,25 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		return Transaction{}, err
 	}
 	return exp, nil
+}
+
+// ResolveStatus fills e.Status and e.AutoPost from in, a validated request, and
+// prev, the stored transaction on PUT (nil on create). Call it before
+// ConvertTransfer, which needs to know whether e is being posted.
+func (e *Transaction) ResolveStatus(in CreateInput, prev *Transaction) {
+	if e.Status == "" {
+		e.Status = Posted
+		if prev != nil {
+			e.Status = prev.Status
+		}
+	}
+	if e.Status != Planned {
+		e.AutoPost = false
+	} else if in.AutoPost != nil {
+		e.AutoPost = *in.AutoPost
+	} else {
+		e.AutoPost = prev == nil || prev.Status != Planned || prev.AutoPost
+	}
 }
 
 // errForeignTypes is the message for foreign_amount / foreign_currency sent

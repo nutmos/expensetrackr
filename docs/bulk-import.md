@@ -27,7 +27,7 @@ creates sent one by one in the same order.
 
 | field | default | meaning |
 |---|---|---|
-| `transactions` | required | 1–500 items, same fields as single POST plus optional `import_ref`. `uid` and `version` are not accepted in items. Inserted in this order. |
+| `transactions` | required | 1–500 items, same fields as single POST plus optional `import_ref`. Items may mix `posted` (the default) and `planned` ([planned transactions](planned-transactions.md)). `uid` and `version` are not accepted in items. Inserted in this order. |
 | `atomic` | `true` | All or nothing. `false` creates every valid item and reports the others. |
 | `dry_run` | `false` | Run everything (validation, balance currency checks, FX conversion, duplicate detection, balance effects), then roll back. |
 

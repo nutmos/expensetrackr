@@ -142,6 +142,9 @@ paths:
         `type: beginning_balance` are rejected (422). A transaction dated before the beginning balance
         of one of its balances moves that beginning balance back to its `spent_at`. The transaction currency must match the balance currency (422 on `balance_uid` /
         `to_balance_uid`). A `version` in the body is ignored.
+
+        With `status: planned` the transaction is validated the same way but moves no balance until
+        it is posted. Omitted `status` means `posted`, also for a future `spent_at`.
       requestBody:
         required: true
         content:
@@ -154,7 +157,7 @@ paths:
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '201':
-          description: Created. Balances have been moved.
+          description: Created. Balances have been moved (not for a `planned` transaction).
           headers:
             ETag: { $ref: '#/components/headers/ETag' }
             Location: { $ref: '#/components/headers/LocationTransaction' }
@@ -176,7 +179,8 @@ paths:
       summary: List transactions
       description: |
         Newest first (by the absolute instant of `spent_at`, then most recently created).
-        All filters are optional and combine with AND.
+        All filters are optional and combine with AND. Only `posted` transactions are listed unless
+        `status` asks for others.
 
         **Pagination:** a response holds at most `limit` rows. When more match, `next_cursor`
         is set: send it back as `cursor` with the same filters to get the next page, until
@@ -186,6 +190,10 @@ paths:
         - $ref: '#/components/parameters/FromFilter'
         - $ref: '#/components/parameters/ToFilter'
         - $ref: '#/components/parameters/TzFilter'
+        - name: status
+          in: query
+          description: Which transactions to list (case-insensitive); `all` is posted and planned.
+          schema: { type: string, enum: [posted, planned, all], default: posted }
         - name: type
           in: query
           description: Only transactions of this type (case-insensitive). `balance_adjustment` and `beginning_balance` are allowed here.
@@ -234,6 +242,7 @@ paths:
                 fields:
                   type: 'must be one of: expense, income, transfer, asset_purchase, return_on_investment, asset_sale, repay_debt, balance_adjustment, beginning_balance'
                   limit: must be an integer between 1 and 5000
+                  status: 'must be one of: posted, planned, all'
                   cursor: is not a cursor from this API (use next_cursor from the previous page)
         '500': { $ref: '#/components/responses/InternalError' }
 
@@ -362,6 +371,13 @@ paths:
         `beginning_balance`), except that `balance_uid` must stay the balance it belongs to (422),
         `amount` may be `0`, and `spent_at` may not be later than the balance's other transactions
         (422 on `spent_at`).
+
+        **Status.** `status` and `auto_post` are exceptions to the full replace: omitted `status`
+        keeps the stored one, and omitted `auto_post` keeps the stored value of a planned
+        transaction. Changing `planned` to `posted` moves the balances, and the reverse takes the
+        change out again. Posting a cross-currency transfer without `to_amount` looks a market rate
+        up again for the date of `spent_at` and keeps a manual `to_amount`; without a rate it is a
+        422 / 502 / 503 and stays planned.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -2102,7 +2118,7 @@ components:
           enum: [posted, planned]
           description: |
             `posted`: the transaction happened and its change is in its balances. `planned`: it has not
-            happened yet and moves no balance. Read-only for now: every transaction is `posted`.
+            happened yet and moves no balance.
           example: posted
         auto_post:
           type: boolean
@@ -2363,6 +2379,8 @@ components:
             rounded half-up to the destination currency's scale (422 if the pair is unsupported,
             503/502 if Frankfurter is unreachable — then send `to_amount`). On PUT, omitting it keeps
             the stored conversion if amount, currency, date and balances are unchanged, else refetches.
+            A planned transfer's market `to_amount` is an estimate: sent back unchanged it counts as
+            omitted, and posting it looks the rate up again (a manual `to_amount` is kept).
             Same-currency transfer: must be omitted or equal `amount`.
         to_currency:
           type: string
@@ -2493,6 +2511,22 @@ components:
           format: int64
           minimum: 1
           description: PUT only, as an alternative to `If-Match`. Ignored on POST.
+        status:
+          type: string
+          enum: [posted, planned]
+          description: |
+            `planned` for a transaction that has not happened yet: it moves no balance until posted.
+            On POST and bulk items omitted means `posted`, also for a future `spent_at`. On PUT
+            omitted keeps the stored status. `planned` is a 422 on a `balance_adjustment` or
+            `beginning_balance`.
+          example: planned
+        auto_post:
+          type: boolean
+          description: |
+            Whether the server posts a planned transaction when its `spent_at` arrives (`true`) or it
+            waits to be confirmed (`false`). Omitted means `true` when a transaction becomes planned,
+            and keeps the stored value when it already is. Ignored for a `posted` one.
+          example: true
       additionalProperties: false
     BulkTransactionRequest:
       type: object

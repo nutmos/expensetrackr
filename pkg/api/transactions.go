@@ -12,6 +12,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
+	"github.com/nutmos/expensetrackr/pkg/helper"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/timerange"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
@@ -75,9 +76,12 @@ func (s *Server) registerTransactionRoutes(api *gin.RouterGroup) {
 //   - for a transfer, the cross-currency fields (convertTransfer), which may
 //     fetch an exchange rate. prev is the stored transaction on PUT.
 //
+// It first resolves e's status and auto_post, which may depend on prev.
+//
 // A missing or unsuitable reference is a *validate.ValidationError on that
 // field.
 func (s *Server) attachPaymentBalance(c *gin.Context, e *transaction.Transaction, in transaction.CreateInput, prev *transaction.Transaction) error {
+	e.ResolveStatus(in, prev)
 	b, err := s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), e.BalanceUID)
 	if errors.Is(err, store.ErrNotFound) {
 		return validate.Field("balance_uid", "does not match any balance")
@@ -219,7 +223,14 @@ func (s *Server) listTransactions(c *gin.Context) {
 // maxSearchLen is the longest ?q= accepted, in characters.
 const maxSearchLen = 200
 
-// parseListFilter reads the GET /api/transactions query (from, to, type,
+// listStatuses are the values of GET /api/transactions?status=.
+var listStatuses = map[string]store.StatusFilter{
+	string(transaction.Posted):  store.PostedOnly,
+	string(transaction.Planned): store.PlannedOnly,
+	"all":                       store.AnyStatus,
+}
+
+// parseListFilter reads the GET /api/transactions query (from, to, status, type,
 // category_uid, balance_uid, q, limit, cursor) into a store.ListFilter. Invalid parameters are
 // returned as field messages (the handler answers 400 with them).
 func parseListFilter(c *gin.Context) (store.ListFilter, map[string]string) {
@@ -227,6 +238,14 @@ func parseListFilter(c *gin.Context) (store.ListFilter, map[string]string) {
 	var f store.ListFilter
 
 	f.From, f.To = parseTimeRange(c, fields)
+
+	if raw := helper.Normalize(c.Query("status")); raw != "" {
+		if st, ok := listStatuses[raw]; ok {
+			f.Status = st
+		} else {
+			fields["status"] = "must be one of: posted, planned, all"
+		}
+	}
 
 	if raw := c.Query("type"); raw != "" {
 		if t, ok := transaction.ParseFilterType(raw); ok {

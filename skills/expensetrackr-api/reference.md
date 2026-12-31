@@ -191,9 +191,15 @@ types. It is read-only: never send it back (400 unknown field).
 **Input fields** (POST and PUT): `type, amount, currency, balance_uid,
 to_balance_uid, category_uid, spent_at, note, to_amount, to_currency, import_ref,
 foreign_amount, foreign_currency, interest_amount, fee_amount, gain_loss,
-entire_asset_sale, close_account, splits` (+ optional `version` instead of `If-Match` on PUT). `import_ref` (≤ 200 chars) is
+entire_asset_sale, close_account, splits, status, auto_post` (+ optional `version` instead of `If-Match` on PUT). `import_ref` (≤ 200 chars) is
 unique per balance: 409 `duplicate_import_ref` on POST/PUT. On PUT, omitting it keeps it
 and `""` clears it.
+
+`status` is `posted` (default) or `planned`: not happened yet, so no balance
+moves until it is posted (PUT `"status":"posted"`). `auto_post` (default `true`)
+says whether the server posts it on its date. On PUT, omitting either keeps it.
+The list shows posted only; use `?status=planned` or `?status=all`. Not allowed
+as `planned`: balance adjustments and beginning balances (422).
 
 ### Bulk: `POST /api/transactions/bulk`
 

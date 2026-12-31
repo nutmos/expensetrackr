@@ -11,6 +11,9 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/validate"
 )
 
+// rateSourceManual is the rate_source of a to_amount the client gave.
+const rateSourceManual = "manual"
+
 // RateFunc looks up an exchange rate: Quote.Rate units of to per 1 from, for
 // date (YYYY-MM-DD) as seen in loc. The API passes a Frankfurter lookup
 // (cached, memoized per bulk request); tests pass a stub.
@@ -26,6 +29,11 @@ type RateFunc func(from, to, date string, loc *time.Location) (fx.Quote, error)
 //   - to_amount sent: a manual rate (to_amount / amount);
 //   - PUT (prev set) with nothing that affects the conversion changed and no
 //     to_amount: the stored conversion is kept (rates are never refetched);
+//   - a planned prev: its market rate is only an estimate, so sending its
+//     to_amount back counts as no to_amount;
+//   - posting a planned prev (e.Status, see ResolveStatus) with no to_amount:
+//     a market rate is looked up again, a manual to_amount is kept, also when
+//     the date moved;
 //   - otherwise rate is called for the spent_at date and the amount
 //     converted, rounded half up to dst's minor units.
 //
@@ -61,18 +69,31 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 	}
 	cur := dst.Currency
 	e.ToCurrency = &cur
+	// The stored conversion can be reused only for the same money, and only
+	// if it is at to_currency's current number of decimals (the store
+	// converts it on read when it can).
+	reusable := e.sameConversion(prev) && prev.ToAmount != nil && *prev.ToAmount == money.FormatAmount(*prev.ToAmountMinor, toScale)
+	wasPlanned := prev != nil && prev.Status == Planned
+	estimate := wasPlanned && reusable && prev.RateSource != nil && *prev.RateSource != rateSourceManual
+	if estimate && rawTo != "" {
+		if m, err := money.ParseAmount(rawTo, toScale); err == nil && m == *prev.ToAmountMinor {
+			rawTo = ""
+		}
+	}
 	if rawTo != "" {
 		m, err := money.ParseAmount(rawTo, toScale)
 		if err != nil {
 			return validate.Field("to_amount", err.Error())
 		}
-		amt, r, source := money.FormatAmount(m, toScale), fx.ManualRate(e.AmountMinor, fromScale, m, toScale), "manual"
+		amt, r, source := money.FormatAmount(m, toScale), fx.ManualRate(e.AmountMinor, fromScale, m, toScale), rateSourceManual
 		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource = &m, &amt, &r, &source
 		return nil
 	}
-	// The stored to_amount is kept only if it is at to_currency's current
-	// number of decimals (the store converts it on read when it can).
-	if e.conversionUnchanged(prev) && prev.ToAmount != nil && *prev.ToAmount == money.FormatAmount(*prev.ToAmountMinor, toScale) {
+	keep := reusable && LocalDate(prev.SpentAt) == LocalDate(e.SpentAt)
+	if wasPlanned && e.Status == Posted {
+		keep = reusable && !estimate
+	}
+	if keep {
 		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource, e.RateDate = prev.ToAmountMinor, prev.ToAmount, prev.ExchangeRate, prev.RateSource, prev.RateDate
 		return nil
 	}
@@ -89,14 +110,13 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 	return nil
 }
 
-// conversionUnchanged reports whether prev (the stored transaction on PUT)
-// has a conversion into e.ToCurrency and nothing that affects it changed:
-// type, currency, amount, both balances and the spent_at date.
-func (e *Transaction) conversionUnchanged(prev *Transaction) bool {
+// sameConversion reports whether prev (the stored transaction on PUT) has a
+// conversion into e.ToCurrency of the same money: type, currency, amount and
+// both balances are unchanged. The spent_at date may differ.
+func (e *Transaction) sameConversion(prev *Transaction) bool {
 	return prev != nil && prev.ToCurrency != nil && prev.ToAmountMinor != nil && *prev.ToCurrency == *e.ToCurrency &&
 		prev.Type == e.Type && prev.Currency == e.Currency && prev.AmountMinor == e.AmountMinor &&
-		prev.BalanceUID == e.BalanceUID && prev.ToBalanceUID != nil && e.ToBalanceUID != nil && *prev.ToBalanceUID == *e.ToBalanceUID &&
-		LocalDate(prev.SpentAt) == LocalDate(e.SpentAt)
+		prev.BalanceUID == e.BalanceUID && prev.ToBalanceUID != nil && e.ToBalanceUID != nil && *prev.ToBalanceUID == *e.ToBalanceUID
 }
 
 // LocalDate is the YYYY-MM-DD part of an RFC 3339 spent_at, i.e. the date in

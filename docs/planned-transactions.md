@@ -2,8 +2,9 @@
 
 [← Back to the README](../README.md) · [All docs](README.md)
 
-> **Status: in progress.** Steps 1 to 3 of the [work breakdown](#work-breakdown)
-> are implemented, but the API cannot create a planned transaction yet. This page is the plan for issue
+> **Status: in progress.** Steps 1 to 4 of the [work breakdown](#work-breakdown)
+> are implemented: the API can create, edit and list planned transactions, but
+> nothing posts them by itself yet. This page is the plan for issue
 > [#386](https://github.com/nutmos/expensetrackr/issues/386): transactions that
 > are planned but have not happened yet. Each part is a sub-issue of it.
 
@@ -105,7 +106,8 @@ A planned cross-currency transfer dated in the future is converted at the latest
 rate, which is only an estimate. When it is posted, a **market** rate is looked
 up again for the final date; a **manual** `to_amount` is kept. This needs care:
 `ConvertTransfer` keeps the stored conversion when amount, balances and local
-date are unchanged, which is exactly the case when the job posts a transfer. Going from planned to posted must bypass that shortcut. If no
+date are unchanged, which is exactly the case when the job posts a transfer. Going from planned to posted must bypass that shortcut.
+While planned, the estimated `to_amount` sent back unchanged counts as omitted, so a client that returns what it read does not make it manual. If no
 rate is available it stays planned: a request gets the usual 422 / 502 / 503,
 and the job tries again later.
 

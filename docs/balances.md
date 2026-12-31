@@ -64,8 +64,8 @@ The code is `transaction.Effects` (signs) and
 
 A **planned** transaction (`"status": "planned"`, see
 [planned-transactions.md](planned-transactions.md)) has not happened yet, so it
-has `"adjusts_balances": false` and moves nothing. The store supports this;
-the API does not accept `status` yet.
+has `"adjusts_balances": false` and moves nothing. Set `status` with POST, PUT or
+bulk import ([api.md](api.md)).
 
 - **Create, edit, delete while planned:** no balance changes, and no balance's
   version goes up. The balances and currencies are still checked, with the

@@ -81,7 +81,7 @@ func TestPlannedNotInReports(t *testing.T) {
 	before := read()
 	for _, d := range append(dates, time.Now().AddDate(1, 0, 0).Format(time.RFC3339)) {
 		for _, body := range []string{expense(cash, d), expense(card, d), repay(d)} {
-			// The API cannot plan yet, so write to the store.
+			// Written straight to the store, apart from the API under test.
 			var in transaction.CreateInput
 			if err := json.Unmarshal([]byte(body), &in); err != nil {
 				t.Fatal(err)

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
 )
 
@@ -39,6 +40,7 @@ func TestListStatus(t *testing.T) {
 	}{
 		{"default", ListFilter{From: &from}, []string{"lunch c", "lunch a"}},
 		{"posted", ListFilter{From: &from, Status: PostedOnly}, []string{"lunch c", "lunch a"}},
+		{"unknown", ListFilter{From: &from, Status: StatusFilter(99)}, []string{"lunch c", "lunch a"}},
 		{"planned", ListFilter{From: &from, Status: PlannedOnly}, []string{"lunch f", "salary e", "lunch d", "lunch b"}},
 		{"any", ListFilter{From: &from, Status: AnyStatus}, []string{"lunch f", "salary e", "lunch d", "lunch c", "lunch b", "lunch a"}},
 		{"planned, type", ListFilter{Status: PlannedOnly, Type: transaction.Income}, []string{"salary e"}},
@@ -98,6 +100,7 @@ func TestSumFlowsStatus(t *testing.T) {
 		expense, income int64
 	}{
 		{"posted", PostedOnly, 1000, 0},
+		{"unknown", StatusFilter(99), 1000, 0},
 		{"planned", PlannedOnly, 2300, 500},
 		{"any", AnyStatus, 3300, 500},
 	} {
@@ -128,6 +131,13 @@ func TestTopExpenseCurrencyIgnoresPlanned(t *testing.T) {
 		t.Errorf("with only a planned expense: %q, %v; want none", cur, err)
 	}
 	f.create(f.tx("expense", "10", "THB", f.pay, nil))
+	// More planned expenses in another currency than posted ones.
+	usd := mustBalance(t, balance.Input{Name: "dollars", Type: "payment_account", Currency: "USD", Balance: dec("100")})
+	if err := f.st.CreateBalance(ctx, f.userUID, &usd); err != nil {
+		t.Fatal(err)
+	}
+	f.create(planned(f.tx("expense", "1", "USD", usd, nil)))
+	f.create(planned(f.tx("expense", "2", "USD", usd, nil)))
 	if cur, err := f.st.TopExpenseCurrency(ctx, f.userUID); err != nil || cur != "THB" {
 		t.Errorf("with a posted expense: %q, %v; want THB", cur, err)
 	}

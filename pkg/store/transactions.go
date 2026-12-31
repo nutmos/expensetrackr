@@ -166,9 +166,9 @@ func (f StatusFilter) cond() string {
 	case AnyStatus:
 		return ""
 	case PlannedOnly:
-		return ` AND status = 'planned'`
+		return ` AND status = '` + string(transaction.Planned) + `'`
 	default:
-		return ` AND status = 'posted'`
+		return ` AND status = '` + string(transaction.Posted) + `'`
 	}
 }
 
