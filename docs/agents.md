@@ -27,10 +27,15 @@ checks Docker and the port, waits until the server is healthy and reports
 whether an account exists (`up`, `status`, `logs`, `down`, `reset --yes`).
 Copy or symlink the folders into your agent's skills directory (e.g.
 `~/.claude/skills/` or `.cursor/skills/`).
-In this repo, `.claude/skills/` already symlinks these three and
-`create-pull-request`, so Claude Code loads them as project skills. To enable
-another one, e.g. `golang-testing`, run
-`ln -s ../../skills/golang-testing .claude/skills/` from the repo root.
+
+In this repo, `.claude/skills/` already symlinks `expensetrackr-api`,
+`expensetrackr-log-transaction`, `expensetrackr-run-server` and
+`create-pull-request`, so Claude Code loads them as project skills. A fifth,
+`ui-reviewer`, lives directly in `.claude/skills/` and is not in `skills/`. To
+enable another one, e.g. `golang-testing`, run
+`ln -s ../../skills/golang-testing .claude/skills/` from the repo root. On
+Windows, turn on Git's `core.symlinks` before cloning, or the links are checked
+out as plain text files.
 
 `skills/golang-*/` are general Go-development skills vendored from
 [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang)
