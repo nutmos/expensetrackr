@@ -2,10 +2,9 @@
 
 [← Back to the README](../README.md) · [All docs](README.md)
 
-> **Status: proposed.** Nothing on this page is built yet. It is the plan for
-> issue [#497](https://github.com/nutmos/expensetrackr/issues/497): a report
-> with the overall return of each asset. Each part of the
-> [work breakdown](#work-breakdown) is a sub-issue of it.
+> **Status: built.** This is the design of the Investments report, issue
+> [#497](https://github.com/nutmos/expensetrackr/issues/497), and how its
+> figures are worked out. How to use it is in [reports.md](reports.md#investments).
 
 ## Summary
 
