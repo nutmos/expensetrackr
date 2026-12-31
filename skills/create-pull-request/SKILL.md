@@ -184,6 +184,9 @@ As an agent, after creating your own PR:
 5. **Suggest next steps**:
    - Add reviewers if needed: `gh pr edit --add-reviewer USERNAME`
    - Add labels if needed: `gh pr edit --add-label "bug"`
+6. **Ready to merge**: If the pull request is ready to merge, the following rule must be applied.
+   - The size M or smaller, you can merge it yourself.
+   - The size L or larger, you must ask the reviewer to review. Do not merge it yourself.
 
 ## Error Handling
 
