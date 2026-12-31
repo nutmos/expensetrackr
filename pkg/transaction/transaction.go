@@ -398,15 +398,16 @@ func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, s
 		return
 	}
 	if okType && !tt.AllowsSplits() {
-		fields["splits"] = errSplitTypes
+		fields.Add("splits", errSplitTypes)
 		return
 	}
 	if len(in.Splits) < MinSplits {
-		fields["splits"] = fmt.Sprintf("must have at least %d items (for a single amount, send amount and category_uid instead)", MinSplits)
+		fields.Add("splits",
+			fmt.Sprintf("must have at least %d items (for a single amount, send amount and category_uid instead)", MinSplits))
 		return
 	}
 	if len(in.Splits) > MaxSplits {
-		fields["splits"] = fmt.Sprintf("must have at most %d items", MaxSplits)
+		fields.Add("splits", fmt.Sprintf("must have at most %d items", MaxSplits))
 		return
 	}
 	splits := make([]Split, len(in.Splits))
@@ -417,10 +418,10 @@ func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, s
 		if known {
 			minor, err := money.ParseAmount(string(sp.Amount), exponent)
 			if err != nil {
-				fields[key("amount")] = err.Error()
+				fields.AddErr(key("amount"), err)
 				ok = false
 			} else if sum > math.MaxInt64-minor {
-				fields["splits"] = "the sum of the split amounts is out of range"
+				fields.Add("splits", "the sum of the split amounts is out of range")
 				ok = false
 			} else {
 				sum += minor
@@ -428,21 +429,21 @@ func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, s
 				splits[i].Amount = money.FormatAmount(minor, exponent)
 			}
 		} else if strings.TrimSpace(string(sp.Amount)) == "" {
-			fields[key("amount")] = "is required"
+			fields.Add(key("amount"), "is required")
 			ok = false
 		}
 		cat := common_type.NormalizeUID(sp.CategoryUID)
 		if cat == "" {
-			fields[key("category_uid")] = "is required"
+			fields.Add(key("category_uid"), "is required")
 			ok = false
 		} else if !cat.Valid() {
-			fields[key("category_uid")] = "must be a UUID (the uid of a category)"
+			fields.Add(key("category_uid"), "must be a UUID (the uid of a category)")
 			ok = false
 		}
 		splits[i].CategoryUID = cat
 		note, msg := validate.Text(sp.Note, false, MaxSplitNoteLen)
 		if msg != "" {
-			fields[key("note")] = msg
+			fields.Add(key("note"), msg)
 			ok = false
 		}
 		splits[i].Note = note
@@ -454,7 +455,8 @@ func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, s
 		exp.AmountMinor = sum
 		exp.Amount = money.FormatAmount(sum, exponent)
 	} else if !fields.Has("amount") && exp.AmountMinor != sum {
-		fields["amount"] = fmt.Sprintf("must equal the sum of the split amounts (%s), or be omitted", money.FormatAmount(sum, exponent))
+		fields.Add("amount",
+			fmt.Sprintf("must equal the sum of the split amounts (%s), or be omitted", money.FormatAmount(sum, exponent)))
 		return
 	}
 	exp.Splits = splits
@@ -479,7 +481,7 @@ func validateCharges(in CreateInput, tt Type, exponent int, known bool, fields v
 	if tt.AllowsCharges() {
 		exp.CloseAccount = in.CloseAccount
 	} else if in.CloseAccount {
-		fields["close_account"] = errChargesTypes
+		fields.Add("close_account", errChargesTypes)
 	}
 	for _, c := range []struct {
 		field  string
