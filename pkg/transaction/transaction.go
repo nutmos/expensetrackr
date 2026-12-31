@@ -744,6 +744,12 @@ func (e *Transaction) SetBalanceUID(uid string) error {
 	return nil
 }
 
+// SetType sets e.Type from the request's type string. When fixedType is
+// non-empty (an endpoint that only creates one kind of transaction), it is
+// used as is and inType is ignored. Otherwise inType is parsed; the
+// system-only balance_adjustment and beginning_balance types and unknown
+// types are rejected. The bool reports whether the type was accepted, and is
+// false whenever the returned error is non-nil.
 func (e *Transaction) SetType(inType string, fixedType Type) (bool, error) {
 	tt, okType := ParseType(inType)
 	if fixedType != "" {
@@ -763,6 +769,11 @@ func (e *Transaction) SetType(inType string, fixedType Type) (bool, error) {
 	return true, nil
 }
 
+// SetToBalanceUID validates uid as the destination balance for a
+// transaction of type tt and stores it in e.ToBalanceUID. Types without a
+// destination must leave uid empty; types with one require a valid balance
+// UUID that differs from e.BalanceUID. Call SetBalanceUID first, because the
+// "must differ" check compares against the source balance already set on e.
 func (e *Transaction) SetToBalanceUID(uid string, tt Type) error {
 	toBal := common_type.NormalizeUID(uid)
 	if !tt.HasDestination() {
