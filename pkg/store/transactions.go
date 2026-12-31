@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -358,10 +359,14 @@ func SearchTerms(q string) []string {
 // so a search word matches literally.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// searchNumber reports whether term is a plain decimal number (commas as
-// thousands separators allowed, e.g. "1,250.50") and returns it without
-// the commas.
+var groupedSearchNumber = regexp.MustCompile(`^-?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]*)?$`)
+
+// searchNumber reports whether term is a plain decimal number and returns it
+// without any thousands separators. Commas must group the whole part in threes.
 func searchNumber(term string) (string, bool) {
+	if strings.Contains(term, ",") && !groupedSearchNumber.MatchString(term) {
+		return "", false
+	}
 	n := strings.ReplaceAll(term, ",", "")
 	if n == "" || len(n) > 30 {
 		return "", false
