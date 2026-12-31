@@ -96,7 +96,7 @@ only on validation and conflict errors.
 
 `GET /api/readyz` is for a deploy or an uptime check asking through the public
 address: can the server use its database, and which commit is it running?
-It needs no login and ignores credentials.
+It needs no login and ignores credentials. `HEAD` gives the status alone.
 
 - It waits at most 2 seconds for the database, reuses the result for 1 second
   and runs one check at a time, so calling it often costs next to nothing and
@@ -106,8 +106,8 @@ It needs no login and ignores credentials.
 - `Cache-Control: no-store`, so that a CDN does not answer for the server.
 - `commit` is the full git hash. The Docker image gets it from the build
   argument `REVISION` (`docker build --build-arg REVISION=$(git rev-parse HEAD)`),
-  since `.git` is not in the build context; a `go build` in a git checkout
-  records it by itself. Otherwise it is `unknown`.
+  since `.git` is not in the build context (`make up` passes it); a `go build` in a git checkout
+  records it by itself. `-dirty` at the end means uncommitted changes. Otherwise it is `unknown`.
 
 ## Examples
 

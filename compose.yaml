@@ -34,7 +34,11 @@ services:
       retries: 30
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        # The commit GET /api/readyz reports; `make up` sets it.
+        REVISION: ${REVISION:-}
     image: expensetrackr:local
     environment:
       # "db" is the Postgres service above, on the compose network.

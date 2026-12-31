@@ -89,6 +89,7 @@ func (s *Server) Router() *gin.Engine {
 	})
 	api.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	api.GET("/readyz", s.getReady)
+	api.HEAD("/readyz", s.getReady) // some uptime services only ask for the status
 	// API description (pkg/apidoc/openapi.yaml) and Swagger UI at /swagger/.
 	api.GET("/openapi.yaml", apidoc.ServeYAML)
 	api.GET("/openapi.json", apidoc.ServeJSON)
