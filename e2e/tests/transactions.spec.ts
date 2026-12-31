@@ -274,6 +274,12 @@ test.describe("transactions", () => {
     await expect(status).toBeFocused();
     await expect(allDates).toBeHidden();
 
+    // The choice is remembered: the list no longer opens on this month.
+    await page.goto("/transactions");
+    await expect(rowWith(page.locator("#transaction-table"), "Bagel")).toBeVisible();
+    await expect(page.locator("#filter-from")).toHaveValue("");
+    await expect(page.locator("#filter-to")).toHaveValue("");
+
     // Only the type matches nothing: there are no dates to drop.
     await page.locator("#filter-type").selectOption("transfer");
     await expect(status).toHaveText("No Transfer transactions.");
@@ -281,9 +287,11 @@ test.describe("transactions", () => {
   });
 
   test("an account without transactions says so, whatever the dates (issue #395)", async ({ page, account: _account }) => {
-    await page.goto("/transactions");
-    await expect(page.locator("#list-status")).toHaveText("No transactions yet.");
-    await expect(page.getByRole("button", { name: "Show all dates" })).toBeHidden();
+    for (const query of ["", "?from=2020-02-01&to=2020-02-29", "?from=2020-02-01", "?type=expense"]) {
+      await page.goto("/transactions" + query);
+      await expect(page.locator("#list-status")).toHaveText("No transactions yet.");
+      await expect(page.getByRole("button", { name: "Show all dates" })).toBeHidden();
+    }
   });
 
   test("repay a debt with close account; the card is paid off and hidden", async ({ page, api }) => {
