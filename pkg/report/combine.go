@@ -23,7 +23,8 @@ import (
 // Income and expenses (and budgets) convert at daily rates: a group is one
 // currency, category and day, converted at the rate of that day, like the
 // rate a transfer on that day would use. Assets and liabilities are balances
-// as of now, converted at the latest rates.
+// as of now, converted at the latest rates. Balance movements use the latest
+// rate for the whole range (ConvertBalanceMovement).
 
 // Conversion methods (Conversion.Method).
 const (
@@ -116,7 +117,7 @@ func BalanceCurrencies(items []balance.Balance) []string {
 	return sortedKeys(seen)
 }
 
-func sortedKeys(m map[string]bool) []string {
+func sortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
@@ -153,9 +154,14 @@ func ParseRates(quotes []fx.Quote) (map[string]*big.Rat, error) {
 // convertMinor converts v (minor units at scale from) at rate into minor
 // units at scale to, rounding half away from zero.
 func convertMinor(v *big.Int, from int, rate *big.Rat, to int) *big.Int {
-	pow := func(n int) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil) }
-	x := new(big.Rat).SetFrac(new(big.Int).Mul(v, pow(to)), pow(from))
-	x.Mul(x, rate)
+	x := new(big.Rat).SetFrac(v, money.Pow10(from))
+	return roundToMinor(x.Mul(x, rate), to)
+}
+
+// roundToMinor is the amount x in minor units at scale, rounded half away
+// from zero.
+func roundToMinor(x *big.Rat, scale int) *big.Int {
+	x = new(big.Rat).Mul(x, new(big.Rat).SetInt(money.Pow10(scale)))
 	num, den := new(big.Int).Abs(x.Num()), x.Denom()
 	// floor(|x| + 1/2) = (2|num| + den) / (2 den)
 	q := new(big.Int).Quo(new(big.Int).Add(new(big.Int).Lsh(num, 1), den), new(big.Int).Lsh(den, 1))

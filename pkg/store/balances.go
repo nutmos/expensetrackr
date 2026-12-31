@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
@@ -20,17 +21,13 @@ var ErrBalanceInUse = errors.New("balance is used by transactions")
 
 const balanceCols = `id, uid, name, type, currency, description, amount_scale, balance_minor, debt_minor, limit_minor, hidden, created_at, updated_at, version`
 
-func nullInt(p *int64) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
 // CreateBalance inserts a validated balance owned by userUID, assigns a new
-// UUID v4 as UID, and fills in ID and CreatedAt. Any UID already on b is
+// UUID v7 as UID, and fills in ID and CreatedAt. Any UID already on b is
 // overwritten. Its beginning_balance transaction (the amount it starts with,
-// dated now) is recorded in the same database transaction.
+// dated now) is recorded in the same database transaction. A user who has
+// not chosen a base currency gets this balance's currency as theirs (issue
+// #277): the first balance says how the user's money is held far better
+// than a fixed default does.
 func (s *Store) CreateBalance(ctx context.Context, userUID string, b *balance.Balance) error {
 	scale, ok := money.MinorUnits(b.Currency)
 	if !ok {
@@ -50,8 +47,11 @@ func (s *Store) CreateBalance(ctx context.Context, userUID string, b *balance.Ba
 			`INSERT INTO balances (uid, user_uid, name, type, currency, description, amount_scale, balance_minor, debt_minor, limit_minor, created_at)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
 			next.UID, userUID, next.Name, string(next.Type), next.Currency, next.Description, scale,
-			nullInt(next.BalanceMinor), nullInt(next.DebtMinor), nullInt(next.LimitMinor), next.CreatedAt).Scan(&next.ID); err != nil {
+			nullable(next.BalanceMinor), nullable(next.DebtMinor), nullable(next.LimitMinor), next.CreatedAt).Scan(&next.ID); err != nil {
 			return fmt.Errorf("insert balance: %w", err)
+		}
+		if err := adoptBaseCurrency(ctx, tx, userUID, next.Currency); err != nil {
+			return err
 		}
 		return recordBeginningBalance(ctx, tx, userUID, next, next.CreatedAt, s.now())
 	})
@@ -59,6 +59,17 @@ func (s *Store) CreateBalance(ctx context.Context, userUID string, b *balance.Ba
 		return err
 	}
 	*b = next
+	return nil
+}
+
+// adoptBaseCurrency sets the base_currency preference of userUID to cur
+// unless the user already has one.
+func adoptBaseCurrency(ctx context.Context, tx *sql.Tx, userUID, cur string) error {
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET preferences = preferences || jsonb_build_object('base_currency', $2::text)
+		 WHERE uid = $1 AND NOT preferences ? 'base_currency'`, userUID, cur); err != nil {
+		return fmt.Errorf("set base currency: %w", err)
+	}
 	return nil
 }
 
@@ -166,6 +177,9 @@ func (s *Store) UpdateBalanceWith(ctx context.Context, userUID string, id int64,
 		if !ok {
 			return fmt.Errorf("unknown currency %q", next.Currency)
 		}
+		if err := checkBalanceWriteScale(next, scale); err != nil {
+			return err
+		}
 		now := s.nowRFC3339()
 		next.ID, next.UID, next.CreatedAt, next.UpdatedAt = cur.ID, cur.UID, cur.CreatedAt, &now
 		next.Version = cur.Version + 1
@@ -193,7 +207,7 @@ func (s *Store) UpdateBalanceWith(ctx context.Context, userUID string, id int64,
 		        balance_minor = $5, debt_minor = $6, limit_minor = $7, updated_at = $8, version = $9
 		 WHERE id = $10 AND version = $11`,
 			next.Name, next.Currency, next.Description, scale,
-			nullInt(next.BalanceMinor), nullInt(next.DebtMinor), nullInt(next.LimitMinor), now, next.Version, id, cur.Version)
+			nullable(next.BalanceMinor), nullable(next.DebtMinor), nullable(next.LimitMinor), now, next.Version, id, cur.Version)
 		if err != nil {
 			return fmt.Errorf("update balance: %w", err)
 		}
@@ -283,43 +297,17 @@ func (s *Store) DeleteBalanceWith(ctx context.Context, userUID string, id int64,
 		if err != nil {
 			return fmt.Errorf("delete balance: %w", err)
 		}
-		// Lock this balance and every balance its transactions move, in uid
-		// order like every transaction write (see applyBalanceEffects), so
-		// this waits for (or blocks) concurrent writes without deadlocking.
-		// The transactions are read again after locking: one written in
-		// between is then included, and any balance it adds is locked too.
-		locked := map[string]balance.Balance{}
-		var txs []transaction.Transaction
-		for {
-			txs, err = balanceTransactionsTx(ctx, tx, userUID, uid)
-			if err != nil {
-				return err
-			}
-			uids := []string{uid}
-			for i := range txs {
-				for _, ef := range txs[i].Effects() {
-					uids = append(uids, string(ef.BalanceUID))
-				}
-			}
-			var missing []string
-			for _, u := range uids {
-				if _, ok := locked[u]; !ok {
-					missing = append(missing, u)
-				}
-			}
-			more, err := lockBalanceUIDs(ctx, tx, userUID, missing)
-			if err != nil {
-				return err
-			}
-			grew := false
-			for u, b := range more {
-				if _, ok := locked[u]; !ok {
-					locked[u], grew = b, true
-				}
-			}
-			if !grew {
-				break
-			}
+		// Lock this balance and every balance its transactions reference, all
+		// at once and before the transactions themselves, like every other
+		// write (see inTx).
+		uids, err := linkedBalanceUIDsTx(ctx, tx, userUID, uid)
+		if err != nil {
+			return err
+		}
+		uids = append(uids, uid)
+		locked, err := lockBalanceUIDs(ctx, tx, userUID, uids)
+		if err != nil {
+			return err
 		}
 		cur, ok := locked[uid]
 		if !ok {
@@ -327,6 +315,20 @@ func (s *Store) DeleteBalanceWith(ctx context.Context, userUID string, id int64,
 		}
 		if opts.Version > 0 && cur.Version != opts.Version {
 			return ErrVersionConflict
+		}
+		// No transaction can start or stop using this balance now. One written
+		// before the lock may have linked a balance that is not locked: start
+		// over then, as locking it now would break the lock order.
+		txs, err := balanceTransactionsTx(ctx, tx, userUID, uid)
+		if err != nil {
+			return err
+		}
+		for i := range txs {
+			for _, ref := range balanceRefs(txs[i]) {
+				if !slices.Contains(uids, ref) {
+					return errStaleRead
+				}
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM balances WHERE id = $1`, cur.ID); err != nil {
 			return fmt.Errorf("delete balance: %w", err)
@@ -355,8 +357,30 @@ func (s *Store) DeleteBalanceWith(ctx context.Context, userUID string, id int64,
 	return removed, nil
 }
 
+// linkedBalanceUIDsTx returns the uids of the balances referenced by
+// userUID's transactions that reference balance uid (uid itself included, if
+// there are any). It locks nothing.
+func linkedBalanceUIDsTx(ctx context.Context, tx *sql.Tx, userUID, uid string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT balance_uid FROM transactions WHERE user_uid = $1 AND (balance_uid = $2 OR to_balance_uid = $2)
+		UNION SELECT to_balance_uid FROM transactions WHERE user_uid = $1 AND balance_uid = $2 AND to_balance_uid IS NOT NULL`, userUID, uid)
+	if err != nil {
+		return nil, fmt.Errorf("linked balances: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			return nil, fmt.Errorf("linked balances: %w", err)
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 // balanceTransactionsTx returns userUID's transactions that reference balance
-// uid as balance_uid or to_balance_uid, locked FOR UPDATE.
+// uid as balance_uid or to_balance_uid, locked FOR UPDATE. The caller must
+// hold the lock on that balance (see inTx).
 func balanceTransactionsTx(ctx context.Context, tx *sql.Tx, userUID, uid string) ([]transaction.Transaction, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+selectCols+` FROM transactions
 		WHERE user_uid = $1 AND (balance_uid = $2 OR to_balance_uid = $2) ORDER BY id FOR UPDATE`, userUID, uid)
@@ -390,14 +414,9 @@ func scanBalance(r scanner) (balance.Balance, error) {
 		return b, fmt.Errorf("scan balance: %w", err)
 	}
 	b.Type = balance.Type(typ)
-	ptr := func(n sql.NullInt64) *int64 {
-		if !n.Valid {
-			return nil
-		}
-		v := n.Int64
-		return &v
-	}
-	b.SetAmounts(scale, ptr(bal), ptr(debt), ptr(limit))
+	balP, debtP, limitP := int64Ptr(bal), int64Ptr(debt), int64Ptr(limit)
+	scale = currentScale(b.Currency, scale, balP, debtP, limitP)
+	b.SetAmounts(scale, balP, debtP, limitP)
 	b.CreatedAt, b.UpdatedAt = ts(created), nullTS(updated)
 	return b, nil
 }

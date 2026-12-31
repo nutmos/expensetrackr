@@ -3,10 +3,16 @@ import { test, expect, choose, comboIn, rowWith } from "./fixtures";
 test.describe("balances", () => {
   test("add a payment account and a credit card through the form", async ({ page, account: _ }) => {
     await page.goto("/balances");
-    await expect(page.locator("#b-groups")).toContainText("Payment accounts (0)");
+    // No balances yet: no empty group headings (issue #285).
+    await expect(page.locator("#b-list-status")).toContainText("No balances to show. Add one with “+ Add balance”");
+    await expect(page.locator("#b-groups h3")).toHaveCount(0);
 
     await page.getByRole("link", { name: "+ Add balance" }).click();
     await expect(page).toHaveURL(/\/balances\/new$/);
+    // No base currency chosen yet: the first balance's currency starts
+    // unpicked, since it becomes the base currency (issue #277).
+    await expect(page.locator("#b-currency-hint")).toBeVisible();
+    await expect(page.locator("#b-currency")).toHaveValue("");
     await page.getByRole("textbox", { name: "Name" }).fill("Everyday account");
     await choose(comboIn(page.locator("#balance-form"), "Base currency"), "THB", /THB/);
     await page.getByRole("textbox", { name: /^Balance/ }).fill("1500.25");
@@ -18,8 +24,14 @@ test.describe("balances", () => {
     await expect(page.locator("#flash-balances")).toBeVisible();
     const row = rowWith(page.locator('table[data-type="payment_account"]'), "Everyday account");
     await expect(row).toContainText("THB");
+    const me = await (await page.request.get("/api/auth/me")).json();
+    expect(me.preferences.base_currency).toBe("THB");
     await expect(row).toContainText("1,500.25");
-    await expect(row).toContainText("Salary goes here");
+    // The description sits under the name; there is no Description column,
+    // and groups without balances are left out (issue #285).
+    await expect(row.locator("td").first()).toContainText("Salary goes here");
+    await expect(page.locator("#b-groups th", { hasText: "Description" })).toHaveCount(0);
+    await expect(page.locator("#b-groups h3")).toHaveText(["Payment accounts (1)"]);
 
     // A credit card shows debt, limit and available credit.
     await page.getByRole("link", { name: "+ Add balance" }).click();
@@ -53,7 +65,8 @@ test.describe("balances", () => {
     const b = await api.createBalance({ name: "Wallet", currency: "USD", balance: "100.00" });
 
     await page.goto("/balances");
-    await rowWith(page, "Wallet").getByRole("link", { name: "Edit" }).click();
+    await rowWith(page, "Wallet").getByRole("button", { name: "Actions for Wallet" }).click();
+    await page.getByRole("menu").getByRole("menuitem", { name: "Edit" }).click();
     await expect(page.getByRole("heading", { name: "Edit balance “Wallet”" })).toBeVisible();
     await expect(page.getByRole("textbox", { name: /^Balance/ })).toHaveValue("100.00");
     await page.getByRole("textbox", { name: /^Balance/ }).fill("80.00");

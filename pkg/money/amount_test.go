@@ -90,3 +90,11 @@ func TestParseSigned(t *testing.T) {
 		t.Errorf("FormatAmount(-3500,2) = %q", got)
 	}
 }
+
+func TestNormalizeCode(t *testing.T) {
+	for in, want := range map[string]string{"usd": "USD", "  Thb\t": "THB", "": "", "EUR": "EUR"} {
+		if got := NormalizeCode(in); got != want {
+			t.Errorf("NormalizeCode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

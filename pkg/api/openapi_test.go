@@ -185,6 +185,7 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 	check("ReportConversion", report.Conversion{})
 	check("BalanceTransactionsReport", report.BalanceTransactions{})
 	check("BalanceMovementReport", report.BalanceMovement{})
+	check("ReportMovementAmounts", report.MovementAmounts{})
 	check("ReportMovementPoint", report.MovementPoint{})
 	check("ReportMovementExtreme", report.MovementExtreme{})
 	check("BudgetsReport", report.Budgets{})
@@ -299,6 +300,13 @@ func TestOpenAPIServed(t *testing.T) {
 	}
 	if !bytes.Contains(body(res), []byte("SwaggerUIBundle")) {
 		t.Error("bundle does not define SwaggerUIBundle")
+	}
+
+	// Ours, built from pkg/web/src by `make web`.
+	res = get("/swagger/swagger-initializer.js")
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || !bytes.Contains(body(res), []byte("/api/openapi.yaml")) {
+		t.Errorf("swagger-initializer.js: %d; run `make web`", res.StatusCode)
 	}
 
 	res = get("/swagger/nope.js")

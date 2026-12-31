@@ -67,6 +67,18 @@ func TestFields(t *testing.T) {
 	}
 }
 
+func TestFieldsAddErr(t *testing.T) {
+	f := Fields{}
+	f.AddErr("email", nil)
+	if len(f) != 0 {
+		t.Fatalf("AddErr(nil) recorded a field: %v", f)
+	}
+	f.AddErr("email", errors.New("must be a valid email address"))
+	if f["email"] != "must be a valid email address" {
+		t.Fatalf("AddErr: %v", f)
+	}
+}
+
 func TestFieldsMerge(t *testing.T) {
 	f := Fields{"name": "is required"}
 	if err := f.Merge("preferences", nil); err != nil || len(f) != 1 {

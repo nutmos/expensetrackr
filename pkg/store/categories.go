@@ -163,7 +163,7 @@ func indexOfCategory(cats []category.Category, uid common_type.UID) int {
 }
 
 // CreateCategory adds a validated category to the user's set with a new
-// UUID v4 uid.
+// UUID v7 uid.
 func (s *Store) CreateCategory(ctx context.Context, userUID string, c *category.Category) error {
 	uid, err := common_type.NewUID()
 	if err != nil {
@@ -207,6 +207,26 @@ func sortCategories(cats []category.Category) {
 		}
 		return a.CreatedAt < b.CreatedAt
 	})
+}
+
+// TopExpenseCurrency is the currency userUID has the most expenses in over
+// the year before now (ties: the most recent, then by code), or "" if they
+// have none. A new budget defaults to it (issue #277): the currency a user
+// spends in is what they budget in, whatever their base currency.
+func (s *Store) TopExpenseCurrency(ctx context.Context, userUID string) (string, error) {
+	var cur string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT currency FROM transactions
+		 WHERE user_uid = $1 AND type = 'expense' AND spent_at_utc > $2
+		 GROUP BY currency ORDER BY count(*) DESC, max(spent_at_utc) DESC, currency LIMIT 1`,
+		userUID, s.now().AddDate(-1, 0, 0)).Scan(&cur)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("top expense currency: %w", err)
+	}
+	return strings.TrimSpace(cur), nil
 }
 
 // ListCategories returns the user's categories (expense first, then income),

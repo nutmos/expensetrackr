@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +44,9 @@ func (s *Store) Create(ctx context.Context, userUID string, e *transaction.Trans
 	}
 	var next transaction.Transaction
 	err := s.inTx(ctx, "insert transaction", func(tx *sql.Tx) error {
+		if _, err := lockBalances(ctx, tx, userUID, e); err != nil {
+			return err
+		}
 		var err error
 		next, err = insertTx(ctx, tx, userUID, *e, s.nowRFC3339())
 		return err
@@ -56,7 +60,8 @@ func (s *Store) Create(ctx context.Context, userUID string, e *transaction.Trans
 
 // insertTx inserts e (already validated, not a server-recorded type) inside
 // tx, applies its balance effects and moves the beginning balances of its
-// balances back to its date when it is earlier. A duplicate (balance_uid, import_ref) is a
+// balances back to its date when it is earlier. The caller must hold the
+// locks on e's balances (lockBalances). A duplicate (balance_uid, import_ref) is a
 // *DuplicateImportRefError.
 func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) (transaction.Transaction, error) {
 	scale, ok := money.MinorUnits(e.Currency)
@@ -69,6 +74,8 @@ func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Tra
 	}
 	next := e
 	next.UID, next.CreatedAt, next.UpdatedAt, next.Version, next.AdjustsBalances = uid, now, nil, 1, true
+	next.Status, next.AutoPost = transaction.Posted, false // the column defaults
+	next.Scale, next.ToScale = scale, toScale(next)
 	var id int64
 	err = writeChecked(ctx, tx, next, "insert transaction", func() error {
 		return tx.QueryRowContext(ctx,
@@ -161,7 +168,7 @@ func cursorOf(e transaction.Transaction) ListCursor {
 const selectCols = `id, uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, note, created_at, updated_at, version, balance_applied, adjustment_direction,
 	to_amount_minor, to_amount_scale, to_currency, exchange_rate, rate_source, rate_date, import_ref,
 	foreign_amount_minor, foreign_amount_scale, foreign_currency, interest_amount_minor, fee_amount_minor,
-	gain_loss_minor, entire_asset_sale, splits, close_account`
+	gain_loss_minor, entire_asset_sale, splits, close_account, status, auto_post`
 
 // List returns rows from transactions owned by userUID, newest first (by spend
 // time, then ID).
@@ -336,7 +343,8 @@ func (s *Store) GetByUID(ctx context.Context, userUID string, uid common_type.UI
 // transaction fn returns, all inside one database transaction (so a PUT's
 // read-modify-write is atomic). fn receives the current row and returns the
 // new, already validated values; an error from fn aborts the update and is
-// returned unchanged. ID, UID and CreatedAt are preserved, UpdatedAt is set
+// returned unchanged. fn may be called more than once (see inTx). ID, UID and
+// CreatedAt are preserved, UpdatedAt is set
 // to now (UTC) and Version is incremented.
 //
 // If opts.Version > 0 and differs from the stored version, ErrVersionConflict
@@ -347,22 +355,10 @@ func (s *Store) GetByUID(ctx context.Context, userUID string, uid common_type.UI
 func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts WriteOptions, fn func(cur transaction.Transaction) (transaction.Transaction, error)) (transaction.Transaction, error) {
 	var saved transaction.Transaction
 	err := s.inTx(ctx, "update transaction", func(tx *sql.Tx) error {
-		// Other writes lock a balance before moving its beginning balance
-		// (pullBeginningBalances); an edit of the beginning balance itself
-		// takes the same order (its balance never changes), so the two
-		// cannot deadlock.
-		var typ, buid string
-		if err := tx.QueryRowContext(ctx, `SELECT type, balance_uid FROM transactions WHERE id = $1 AND user_uid = $2`, id, userUID).Scan(&typ, &buid); err == nil &&
-			typ == string(transaction.BeginningBalance) {
-			if _, err := lockBalanceUIDs(ctx, tx, userUID, []string{buid}); err != nil {
-				return err
-			}
-		}
-
-		cur, err := scan(tx.QueryRowContext(ctx, `SELECT `+selectCols+` FROM transactions WHERE id = $1 AND user_uid = $2 FOR UPDATE`, id, userUID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
+		// The balances are locked before the transaction row (see inTx), so
+		// read the row without a lock first to learn which balances these
+		// are, then lock it and check that it is still the same.
+		cur, err := transactionTx(ctx, tx, userUID, id, false)
 		if err != nil {
 			return err
 		}
@@ -372,6 +368,16 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		next, err := fn(cur)
 		if err != nil {
 			return err
+		}
+		if _, err := lockBalances(ctx, tx, userUID, &cur, &next); err != nil {
+			return err
+		}
+		locked, err := transactionTx(ctx, tx, userUID, id, true)
+		if err != nil {
+			return err
+		}
+		if locked.Version != cur.Version {
+			return errStaleRead
 		}
 		// A server-recorded transaction (balance adjustment, beginning
 		// balance) keeps its type, and nothing else becomes one.
@@ -407,6 +413,9 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if err := checkSplits(next); err != nil {
 			return err
 		}
+		if err := checkWriteScales(next); err != nil {
+			return err
+		}
 		scale, ok := money.MinorUnits(next.Currency)
 		if !ok {
 			return fmt.Errorf("unknown currency %q", next.Currency)
@@ -414,6 +423,8 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		now := s.nowRFC3339()
 		next.ID, next.UID, next.CreatedAt, next.UpdatedAt = cur.ID, cur.UID, cur.CreatedAt, &now
 		next.Version, next.AdjustsBalances = cur.Version+1, cur.AdjustsBalances
+		next.Status, next.AutoPost = cur.Status, cur.AutoPost
+		next.Scale, next.ToScale = scale, toScale(next)
 
 		var n int64
 		err = writeChecked(ctx, tx, next, "update transaction", func() error {
@@ -465,16 +476,23 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 // beginning balance.
 func (s *Store) DeleteWith(ctx context.Context, userUID string, id int64, opts WriteOptions) error {
 	return s.inTx(ctx, "delete transaction", func(tx *sql.Tx) error {
-
-		cur, err := scan(tx.QueryRowContext(ctx, `SELECT `+selectCols+` FROM transactions WHERE id = $1 AND user_uid = $2 FOR UPDATE`, id, userUID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
+		// Balances first, then the row, as in UpdateWith.
+		seen, err := transactionTx(ctx, tx, userUID, id, false)
+		if err != nil {
+			return err
 		}
+		if _, err := lockBalances(ctx, tx, userUID, &seen); err != nil {
+			return err
+		}
+		cur, err := transactionTx(ctx, tx, userUID, id, true)
 		if err != nil {
 			return err
 		}
 		if opts.Version > 0 && cur.Version != opts.Version {
 			return ErrVersionConflict
+		}
+		if !slices.Equal(balanceRefs(cur), balanceRefs(seen)) {
+			return errStaleRead
 		}
 		if cur.Type == transaction.BeginningBalance {
 			return ErrUndeletable
@@ -487,6 +505,21 @@ func (s *Store) DeleteWith(ctx context.Context, userUID string, id int64, opts W
 		}
 		return nil
 	})
+}
+
+// transactionTx returns userUID's transaction id inside tx, or ErrNotFound.
+// With lock the row is locked FOR UPDATE; take the locks on its balances
+// first (see inTx).
+func transactionTx(ctx context.Context, tx *sql.Tx, userUID string, id int64, lock bool) (transaction.Transaction, error) {
+	query := `SELECT ` + selectCols + ` FROM transactions WHERE id = $1 AND user_uid = $2`
+	if lock {
+		query += ` FOR UPDATE`
+	}
+	e, err := scan(tx.QueryRowContext(ctx, query, id, userUID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return transaction.Transaction{}, ErrNotFound
+	}
+	return e, err
 }
 
 // directionArg is the adjustment_direction column value (NULL unless next is
@@ -517,13 +550,22 @@ func checkFX(e transaction.Transaction) error {
 	return nil
 }
 
+// toScale is the scale to_amount_minor is written with: that of to_currency,
+// or 0 when there is none.
+func toScale(e transaction.Transaction) int {
+	if e.ToCurrency == nil {
+		return 0
+	}
+	scale, _ := money.MinorUnits(*e.ToCurrency)
+	return scale
+}
+
 // fxArgs are the values of the to_amount_minor ... rate_date columns.
 func fxArgs(e transaction.Transaction) []any {
 	if e.ToCurrency == nil {
 		return []any{nil, nil, nil, nil, nil, nil}
 	}
-	scale, _ := money.MinorUnits(*e.ToCurrency)
-	return []any{*e.ToAmountMinor, scale, *e.ToCurrency, *e.ExchangeRate, *e.RateSource, e.RateDate}
+	return []any{*e.ToAmountMinor, toScale(e), *e.ToCurrency, *e.ExchangeRate, *e.RateSource, e.RateDate}
 }
 
 // checkForeign enforces the foreign-amount invariants: the fields are set
@@ -633,12 +675,26 @@ func scan(r scanner) (transaction.Transaction, error) {
 	var splits []byte
 	if err := r.Scan(&e.ID, &e.UID, &typ, &e.AmountMinor, &scale, &e.Currency, &e.BalanceUID, &e.Account, &toUID, &toName, &catUID, &e.SpentAt, &e.Note, &created, &updated,
 		&e.Version, &e.AdjustsBalances, &dir, &toMinor, &toScale, &toCur, &rate, &rateSrc, &rateDate, &importRef,
-		&fMinor, &fScale, &fCur, &interest, &fee, &gainLoss, &e.EntireAssetSale, &splits, &e.CloseAccount); err != nil {
+		&fMinor, &fScale, &fCur, &interest, &fee, &gainLoss, &e.EntireAssetSale, &splits, &e.CloseAccount, &e.Status, &e.AutoPost); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return e, err
 		}
 		return e, fmt.Errorf("scan transaction: %w", err)
 	}
+	// Every amount in the transaction currency is at amount_scale: convert
+	// them together.
+	var stored []storedSplit
+	if splits != nil {
+		if err := json.Unmarshal(splits, &stored); err != nil {
+			return e, fmt.Errorf("scan transaction splits: %w", err)
+		}
+	}
+	amounts := []*int64{&e.AmountMinor, &interest.Int64, &fee.Int64, &gainLoss.Int64} // NULL is 0
+	for i := range stored {
+		amounts = append(amounts, &stored[i].AmountMinor)
+	}
+	scale = currentScale(e.Currency, scale, amounts...)
+	e.Scale = scale
 	e.Amount = money.FormatAmount(e.AmountMinor, scale)
 	e.CreatedAt, e.UpdatedAt = ts(created), nullTS(updated)
 	e.Type = transaction.Type(typ)
@@ -658,7 +714,9 @@ func scan(r scanner) (transaction.Transaction, error) {
 		e.AdjustmentDirection = &d
 	}
 	if toMinor.Valid && toCur.Valid {
-		m, a, c := toMinor.Int64, money.FormatAmount(toMinor.Int64, int(toScale.Int64)), toCur.String
+		m, c := toMinor.Int64, toCur.String
+		e.ToScale = currentScale(c, int(toScale.Int64), &m)
+		a := money.FormatAmount(m, e.ToScale)
 		e.ToAmountMinor, e.ToAmount, e.ToCurrency = &m, &a, &c
 		if rate.Valid {
 			e.ExchangeRate = &rate.String
@@ -675,7 +733,8 @@ func scan(r scanner) (transaction.Transaction, error) {
 		e.ImportRef = &importRef.String
 	}
 	if fMinor.Valid && fCur.Valid {
-		m, a, c := fMinor.Int64, money.FormatAmount(fMinor.Int64, int(fScale.Int64)), fCur.String
+		m, c := fMinor.Int64, fCur.String
+		a := money.FormatAmount(m, currentScale(c, int(fScale.Int64), &m))
 		e.ForeignAmountMinor, e.ForeignAmount, e.ForeignCurrency = &m, &a, &c
 	}
 	// Interest and fees are in the transaction currency, at amount_scale.
@@ -692,10 +751,6 @@ func scan(r scanner) (transaction.Transaction, error) {
 		e.GainLossMinor, e.GainLoss = &m, &a
 	}
 	if splits != nil {
-		var stored []storedSplit
-		if err := json.Unmarshal(splits, &stored); err != nil {
-			return e, fmt.Errorf("scan transaction splits: %w", err)
-		}
 		e.Splits = make([]transaction.Split, len(stored))
 		for i, sp := range stored {
 			e.Splits[i] = transaction.Split{

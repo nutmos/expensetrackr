@@ -57,7 +57,8 @@ matter to browsers; API clients can ignore them.
 
 ## Conventions
 
-- **uids**: lowercase UUID v4, server-assigned. Path uids that are not
+- **uids**: lowercase UUID (v7 for new records, v4 for older ones; treat as
+  opaque), server-assigned. Path uids that are not
   UUID-shaped are 400; unknown ones 404. A `uid` in a POST/PUT body is ignored.
 - **Amounts**: send decimal strings. Responses carry the decimal string and
   integer minor units (`amount` + `amount_minor`, `balance` + `balance_minor`, …).
@@ -162,7 +163,7 @@ or change `category_uid` on those transactions first (ask the user).
 
 Response fields: `uid, type, amount, amount_minor, currency, balance_uid,
 account (source name snapshot), to_balance_uid, to_account, category_uid,
-spent_at, note, created_at, updated_at, version, adjusts_balances,
+spent_at, note, created_at, updated_at, version, status, auto_post, adjusts_balances,
 adjustment_direction, to_amount, to_amount_minor, to_currency,
 exchange_rate, rate_source, rate_date, import_ref, foreign_amount,
 foreign_amount_minor, foreign_currency, interest_amount, interest_amount_minor,

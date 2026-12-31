@@ -1,9 +1,7 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -13,6 +11,7 @@ const (
 	pgUniqueViolation     = "23505"
 	pgForeignKeyViolation = "23503"
 	pgInvalidText         = "22P02" // e.g. a malformed uuid
+	pgDeadlockDetected    = "40P01" // Postgres aborted this transaction to break a deadlock
 )
 
 // pgError returns the Postgres error inside err, if any.
@@ -37,22 +36,16 @@ func isForeignKeyViolation(err error) bool {
 	return ok && pe.Code == pgForeignKeyViolation
 }
 
+// isDeadlock reports whether Postgres aborted the transaction to break a
+// deadlock. Nothing was written, so it can run again.
+func isDeadlock(err error) bool {
+	pe, ok := pgError(err)
+	return ok && pe.Code == pgDeadlockDetected
+}
+
 // isInvalidText reports a value Postgres could not parse for its column
 // type, such as a uid that is not a UUID.
 func isInvalidText(err error) bool {
 	pe, ok := pgError(err)
 	return ok && pe.Code == pgInvalidText
 }
-
-// nullTS formats a nullable timestamptz like ts (RFC 3339, UTC, seconds);
-// nil when NULL.
-func nullTS(t sql.NullTime) *string {
-	if !t.Valid {
-		return nil
-	}
-	s := ts(t.Time)
-	return &s
-}
-
-// dateOnly formats a date column as YYYY-MM-DD.
-func dateOnly(t time.Time) string { return t.UTC().Format(time.DateOnly) }

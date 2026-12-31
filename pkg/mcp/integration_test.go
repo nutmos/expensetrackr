@@ -40,7 +40,7 @@ func liveAPI(t *testing.T) (baseURL, writeTok, readTok string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := st.CreateAPIToken(ctx, &store.APIToken{UserUID: u.UID, Name: "mcp " + scopes[0], Prefix: prefix, TokenHash: auth.HashToken(plain), Scopes: scopes}); err != nil {
+		if err := st.CreateAPIToken(ctx, &store.APIToken{UserUID: u.UID.String(), Name: "mcp " + scopes[0], Prefix: prefix, TokenHash: auth.HashToken(plain), Scopes: scopes}); err != nil {
 			t.Fatal(err)
 		}
 		return plain

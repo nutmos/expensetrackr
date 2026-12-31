@@ -9,9 +9,9 @@ Signed out, the page shows only a **Log in** card (or **Create your account**
 on first run); signed in, the header shows the display name and a **Log out**
 button. See [docs/auth.md](auth.md).
 
-A small single-page app (vanilla JS, no build step) with real,
+A small single-page app (TypeScript without a framework, bundled into one `app.js`; see [Web page code](development.md#web-page-code)) with real,
 history-friendly URLs. Gin serves the same embedded `index.html` for every page
-path, and `router.js` shows the view for `location.pathname`:
+path, and `router.ts` shows the view for `location.pathname`:
 
 | URL                          | Page |
 |------------------------------|------|
@@ -22,7 +22,7 @@ path, and `router.js` shows the view for `location.pathname`:
 | `/balances`, `/balances/new`, `/balances/<uid>/edit` | Balances list / add / edit. `/balances?hidden=1` also lists hidden balances (the **Show hidden** box) |
 | `/balances/<uid>`, `/balances/<uid>?from=…&to=…` | One balance's transactions (opened by clicking its name in the list); the only filter is a date range, defaulting like the transactions list |
 | `/categories`, `/categories/new`, `/categories/<uid>/edit` | Categories list / add / edit |
-| `/reports`, `/reports/income-expense?from=…&to=…`, `/reports/assets-liabilities`, `/reports/balance-transactions?balance=…&from=…&to=…`, `/reports/balance-movement?balance=…&from=…&to=…&interval=…`, `/reports/budgets?month=…` | Reports with bar and line charts (see [docs/reports.md](reports.md)); `/reports` opens Income & expenses |
+| `/reports`, `/reports/income-expense?from=…&to=…`, `/reports/assets-liabilities`, `/reports/balance-transactions?balance=<uid>[,<uid>…]&from=…&to=…`, `/reports/balance-movement?balance=<uid>[,<uid>…]&from=…&to=…&interval=…`, `/reports/budgets?month=…` | Reports with bar and line charts (see [docs/reports.md](reports.md)); `/reports` opens Income & expenses |
 | `/swagger/`                  | API documentation (Swagger UI; opens in a new tab from the header) |
 
 **Default date range (issue #183).** The transactions list and a balance's
@@ -46,13 +46,13 @@ spec, or a spec operation has no route.
 **Content Security Policy.** Every response carries a strict CSP
 (`default-src 'self'`, no inline script or style, no framing) plus
 `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy` (see
-[auth.md](auth.md#security-headers)). Keep page code in `/static/*.js` and
-`style.css`: inline `<script>`, `<style>`, `style=""` and `on…=""` attributes
+[auth.md](auth.md#security-headers)). Keep page code in `pkg/web/src/*.ts`
+and `style.css`: inline `<script>`, `<style>`, `style=""` and `on…=""` attributes
 are blocked. `el.style.x = …` from JS is fine. Swagger UI has its own, looser
 CSP (inline styles and `data:` images).
 
 **Currency dropdowns.** The transaction and balance forms pick the currency
-from a searchable dropdown (the shared `combobox.js`) filled from
+from a searchable dropdown (the shared `combobox.ts`) filled from
 `GET /api/currencies`, so the page offers exactly the codes the server accepts
 (`pkg/money`). Options read "🇹🇭 THB · Baht"; search matches code or name, and
 the submitted value is always the plain code. On the
@@ -78,13 +78,15 @@ show the two letters instead. Details: [docs/currencies.md](currencies.md).
 
 **Phones and narrow screens** (issue #171). Below 640px wide the page
 reflows instead of scrolling sideways: the header shows only the display name
-(shortened) and **Log out**; the section tabs become a 3-column grid of
-buttons so every section, API docs included, stays visible; and the lists
+(shortened) and **Log out**; the section tabs become a fixed bar at the bottom
+with Transactions, Balances, Reports and Settings, while **Categories** and
+**API docs** are links at the top of the Settings page (issue #278); the
+transactions list's **+ Add transaction** floats above that bar; and the lists
 become one card per row: transactions, balances, categories, the balance
 totals, the balance transactions report and API tokens. Tables that use the
 generic `.stack-table` layout show each cell as a "Label value" line, the
 labels copied from the column headers by `App.labelCells(table)`
-(`router.js`); call it after rendering the rows of any new such table. Form
+(`router.ts`); call it after rendering the rows of any new such table. Form
 fields use 16px text there so iOS Safari does not zoom in on focus. The rules
 apply to the screen only, so printing (Export PDF) keeps the full table.
 
@@ -95,8 +97,8 @@ confirmations use human labels instead. For example, an edit page is titled
 "Edit transaction: 120.50 THB, 2026-10-08 12:30:00" or "Edit balance “Wallet”".
 
 **Share** (issue #247). Transaction rows (on the transactions list and on a
-balance's page) and balance rows have a **Share** icon button (a tray with an
-arrow), and a balance's page has a **Share** button next to **Edit balance**,
+balance's page) have **Share** in their actions menu, balance rows have a
+**Share** icon button (a tray with an arrow), and a balance's page has a **Share** button next to **Edit balance**,
 for pointing an AI agent (or a person) at that record. It shares a short text:
 a human summary, the record's uid, how to fetch it (`GET /api/transactions/<uid>`
 or MCP `get_transaction`; `GET /api/balances/<uid>` or MCP `get_balance`) and a
@@ -111,16 +113,24 @@ Link: https://expenses.example.com/transactions/0f8c…/edit
 
 On phones and tablets (coarse pointer) it opens the system share sheet; elsewhere
 it copies the text to the clipboard and the button briefly shows a check mark
-("Copied ✓" on the balance page).
+("Copied ✓" on the balance page and in a row's actions menu, which then closes).
 Without clipboard access (e.g. plain http on another host) the text is shown in
 a prompt to copy by hand. This shared text is the only place a uid is given
 to the user; it is still never rendered on the page.
 
 **Navigation**
 
-- List pages are browse-only: list, filters, totals, and per-row **Edit** /
-  **Delete** actions (balances: **Edit** only; Delete is on the balance's
-  edit page, issue #226). There is no inline form.
+- List pages are browse-only: list, filters, totals, and per-row actions
+  (balances: **Edit** only; Delete is on the balance's edit page, issue #226).
+  There is no inline form.
+- **Transaction row actions** (issue #276): on the transactions list and on a
+  balance's page each row has one "⋯" button that opens a small menu with
+  **Edit** and **Share**, so the actions take a single narrow column and
+  Account and Note keep the room. It opens on click or tap; from the keyboard
+  Enter, Space or ↓ open it on the first item, ↑/↓ move, Escape closes it and
+  returns focus to the button. Clicking elsewhere closes it, and it follows
+  its row while the page scrolls. **Delete** is on the transaction's edit
+  page only, which keeps it a deliberate step.
 - The **+ Add …** button at the top right of each list opens its add page.
   **Edit** on a row opens the edit page. Both are real links, so they can also
   open in a new tab.
@@ -149,16 +159,24 @@ to the user; it is still never rendered on the page.
   repayment as spent); transfers, asset purchases, debt principal and balance
   adjustments are excluded from both. A repayment's interest and fees are shown
   under its amount.
-- **Balance Adjustment** rows (recorded by manual balance edits) have their
-  own style and label, a signed amount (+/−), and Edit/Delete like other
-  rows. Their edit form keeps the type (shown but disabled), lets you pick
+- Amounts follow one rule (issue #280): money out has a minus sign in the text
+  colour, money in a plus sign in green, and transfers, asset purchases, asset
+  sales and debt repayments have no sign. Zero has no sign either. The
+  totals use the same signs. A balance's transactions page shows the effect on
+  that balance instead: everything under In has a plus and everything under Out
+  a minus, transfers and debt repayments included; only beginning balances and
+  balance adjustments have no sign there.
+- **Balance Adjustment** rows (recorded by manual balance edits) are
+  muted (issue #281), with their own label, a signed amount (+/−), and the same actions menu and
+  edit-page Delete as other rows. Their edit form keeps the type (shown but disabled), lets you pick
   any balance, and adds a **Direction** select (Increase / Decrease) with a
   hint saying whether it raises or lowers the balance or the debt. Saving
   moves the balance(s) by the difference; deleting (after a confirmation
   that says so) reverts the change.
 - **Beginning Balance** rows (one per balance, recorded when it is created)
-  look like balance adjustments, with a signed amount, but have **Edit only**
-  (no Delete). Their edit form keeps the type and the balance (both shown,
+  look like balance adjustments, but their amount has a sign only when the
+  balance started below zero, and their edit page
+  has no Delete. Their edit form keeps the type and the balance (both shown,
   disabled), has the **Direction** select (Increase = started at the amount,
   Decrease = started below zero), and accepts an amount of 0. A transaction
   dated before it moves it back to that date. The new-balance form says that
@@ -229,6 +247,10 @@ to the user; it is still never rendered on the page.
   the amount, and it is not part of the totals or balances.
 - Time is entered in the device's local time zone. A preview shows the exact
   RFC 3339 value that will be saved, with the device's offset for that date.
+  The fields read "06 Oct 2026" and "21:06" (or "9:06 PM"). On a desktop
+  (mouse or trackpad) they are typed, with no pop-up picker, and show the
+  browser's own format while being edited; on touch devices a tap opens the
+  picker.
 - The add page remembers the last expense currency and account. Picking a
   balance fills in its currency (they must match).
 - Saving moves the balance(s); a note under the form explains the rules. Edits

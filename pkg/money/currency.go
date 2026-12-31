@@ -49,16 +49,17 @@ func init() {
 	}
 }
 
+// NormalizeCode trims surrounding whitespace and upper-cases a currency code
+// as sent by a client ("  usd " -> "USD"), the form in which codes are stored
+// and looked up. It does not check that the code is known; see ParseCurrency.
+func NormalizeCode(code string) string { return strings.ToUpper(strings.TrimSpace(code)) }
+
 // MinorUnits returns the number of decimal places for an ISO 4217 code and
 // whether the code is known.
 func MinorUnits(code string) (int, bool) {
 	n, ok := currencyMinorUnits[code]
 	return n, ok
 }
-
-// NormalizeCurrency trims and upper-cases an ISO 4217 code as sent by a
-// client. It does not check the code; see ParseCurrency.
-func NormalizeCurrency(s string) string { return strings.ToUpper(strings.TrimSpace(s)) }
 
 // UnsupportedCurrency is the field message for raw, a code (as the client
 // sent it) that is not a supported ISO 4217 currency.
@@ -72,7 +73,7 @@ func UnsupportedCurrency(raw string) string {
 // for which a blank code is allowed, or needs a different message, check
 // code == "" first.
 func ParseCurrency(s string) (code string, exponent int, msg string) {
-	code = NormalizeCurrency(s)
+	code = NormalizeCode(s)
 	if code == "" {
 		return "", 0, "is required"
 	}

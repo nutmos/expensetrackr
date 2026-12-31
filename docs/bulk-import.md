@@ -105,8 +105,8 @@ Status codes:
 3. **Finish.** Dry run, or atomic with any failure: roll back. Otherwise
    commit.
 
-The batch runs in one Postgres transaction. Each item locks the balances it
-moves (`SELECT … FOR UPDATE`, in a fixed order), so concurrent writes to the
+The batch runs in one Postgres transaction. It starts by locking every
+balance its items use (`SELECT … FOR UPDATE`, in a fixed order), so concurrent writes to the
 same balances wait for the batch instead of losing updates, and nothing
 deadlocks. 500 items take about 1.5 s against a local Postgres in Docker
 (`TestBulk500Performance` requires under 3 s).

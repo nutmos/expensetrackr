@@ -72,7 +72,7 @@ func TestManualEditRecordsAdjustment(t *testing.T) {
 		a := got[0]
 		if a.Type != transaction.BalanceAdjustment || a.Amount != c.amount || a.AdjustmentDirection == nil || *a.AdjustmentDirection != c.dir ||
 			a.Currency != "THB" || a.Account != c.b.Name || a.Note != c.note || a.SpentAt != "2026-10-08T21:30:00+08:00" ||
-			a.CategoryUID != nil || a.ToBalanceUID != nil || !a.AdjustsBalances || a.Version != 1 || !isUUIDv4(string(a.UID)) {
+			a.CategoryUID != nil || a.ToBalanceUID != nil || !a.AdjustsBalances || a.Version != 1 || !isUUIDv7(string(a.UID)) {
 			t.Errorf("%s adjustment: %+v (dir %v)", c.b.Name, a, a.AdjustmentDirection)
 		}
 		if ef := a.Effects(); len(ef) != 1 || !ef[0].ByAmount || ef[0].BalanceUID != c.b.UID {

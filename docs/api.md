@@ -14,9 +14,10 @@ only), logout, `/api/healthz` and the OpenAPI documents; otherwise **401**
 State-changing requests must be same-origin (`Origin` / `Sec-Fetch-Site`,
 **403** otherwise) and send JSON bodies as `application/json` (**415**).
 
-Resources are identified **only by `uid`** (UUID v4) in URLs and JSON;
-the internal integer row id is never returned or accepted. `Location`
-headers on create are `/api/transactions/<uid>` and `/api/balances/<uid>`.
+Resources are identified **only by `uid`** in URLs and JSON: a UUID, v7 for
+new records (they sort by creation time) and v4 for records created before
+the switch, so treat uids as opaque. The internal integer row id is never
+returned or accepted. `Location` headers on create are `/api/transactions/<uid>` and `/api/balances/<uid>`.
 
 All responses are JSON. Every error looks like
 `{"error": "message", "fields": {"field": "problem", ...}}`. `fields` appears
@@ -52,7 +53,7 @@ only on validation and conflict errors.
 | DELETE | `/api/balances/:uid`  | 200 `{"deleted_transactions":n}` | Deletes the balance **and every transaction that references it**, reversing their effect on your other balances ([balances.md §5](balances.md#5-hiding-and-deleting-a-balance)). Optional `If-Match` (409 if stale). 404 if missing |
 | POST   | `/api/balances/:uid/hide`, `/api/balances/:uid/unhide` | 200 + balance | Hide a balance (kept with its transactions, left out of the list) or show it again. No body; optional `If-Match` (409 if stale) |
 | POST   | `/api/categories`      | 201 + category, `Location: /api/categories/<uid>` | Adds to the logged-in user's categories. Optional monthly `budget` / `budget_currency` for expense categories ([Budgets](categories.md#budgets)). 422 on validation errors, 409 duplicate name within the type or 500-category limit reached, 400 malformed JSON / unknown fields |
-| GET    | `/api/categories`      | 200 `{"categories":[...],"count":n}` | The logged-in user's categories. Expense first, then income, by name. Optional `type=expense\|income` (400 if invalid) |
+| GET    | `/api/categories`      | 200 `{"categories":[...],"count":n,"default_budget_currency":"THB"}` | The logged-in user's categories. Expense first, then income, by name. Optional `type=expense\|income` (400 if invalid). `default_budget_currency` is what a budget sent without a currency gets ([Budgets](categories.md#budgets)) |
 | GET    | `/api/categories/:uid` | 200 + category | 400 if not UUID-shaped, 404 if missing or another user's |
 | PUT    | `/api/categories/:uid` | 200 + updated category | Full replace (omitted description clears it). `type` must be the category's current type: the type is fixed at creation, so a different type is a 422 `category_type_immutable` (create a new category and delete this one instead). 409 duplicate name |
 | DELETE | `/api/categories/:uid` | 204 | 409 if any transaction references it; 404 if missing |
@@ -76,9 +77,9 @@ only on validation and conflict errors.
 | GET    | `/api/reports`         | 200 `{"reports":[{"id","name","description","path"}],"count":n}` | The available report types ([docs/reports.md](reports.md)) |
 | GET    | `/api/reports/income-expense` | 200 `{"report","from","to","currencies":[...]}` | Income (incl. returns on investment) and expenses per currency and by category. Optional `from`, `to`, `tz` (as for `/api/transactions`: dates or RFC 3339 date-times, inclusive); 400 if invalid or `to` < `from` |
 | GET    | `/api/reports/assets-liabilities` | 200 `{"report","as_of","currencies":[...]}` | Current assets, liabilities and net per currency, by balance type and by account |
-| GET    | `/api/reports/budgets` | 200 `{"report","month","from","to","budgets":[...],"rates":[...]}` | Spending in one month against each expense category's monthly budget (issue #250). Optional `month=YYYY-MM` (default this month) and `tz`. 400 if invalid. See [Reports → Budgets](reports.md#budgets) |
+| GET    | `/api/reports/budgets` | 200 `{"report","month","from","to","budgets":[...],"rates":[...],"conversion_error"}` | Spending in one month against each expense category's monthly budget (issue #250). Optional `month=YYYY-MM` (default this month) and `tz`. 400 if invalid. See [Reports → Budgets](reports.md#budgets) |
 | GET    | `/api/reports/balance-transactions` | 200 `{"report","balance","from","to","opening_amount","closing_amount","money_in","money_out","net","count","transactions":[...]}` | One balance's transactions, oldest first, with money in / out and the amount after each. Required `balance_uid`; optional `from`, `to`, `tz` (as for `/api/transactions`). 400 if a parameter is missing or invalid, 404 unknown balance |
-| GET    | `/api/reports/balance-movement` | 200 `{"report","balance","from","to","interval","opening_amount","closing_amount","money_in","money_out","net","count","low","high","points":[...]}` | One balance (or debt) at the end of every day, week or month, for a line graph. Required `balance_uid`; optional `from`, `to`, `tz`, `interval` (`auto`, `day`, `week`, `month`). 400 if a parameter is missing or invalid or the range has more than 1000 periods, 404 unknown balance |
+| GET    | `/api/reports/balance-movement` | 200 `{"report","balance","from","to","interval","opening_amount","closing_amount","money_in","money_out","net","count","low","high","points":[...],"converted","conversion"}` | One balance (or debt) at the end of every day, week or month, for a line graph, also converted into the base currency (or `currency`) at the latest rate. Required `balance_uid`; optional `from`, `to`, `tz`, `interval` (`auto`, `day`, `week`, `month`), `currency`. 400 if a parameter is missing or invalid or the range has more than 1000 periods, 404 unknown balance |
 | GET    | `/api/currencies`    | 200 `{"currencies":[{"code":"THB","name":"Baht","scale":2,"flag":"🇹🇭"},...],"count":n}` | Supported ISO 4217 codes (from `pkg/money`), sorted by code, with a display-only flag emoji (see below); the web page's currency dropdowns use it |
 | GET    | `/api/exchange-rates?from=USD&to=THB&date=YYYY-MM-DD` | 200 `{"from":"USD","to":"THB","rate":"33.615","date":"2026-10-12","source":"frankfurter"}` | Rate preview (cached Frankfurter / ECB rate, or the currency-api for non-ECB currencies with `source` `currency_api`; `date` optional = latest). 400 bad query, 422 unsupported pair, 503/502 rate service down. See [docs/exchange-rates.md](exchange-rates.md) |
 | GET    | `/api/healthz`       | 200 `{"status":"ok"}` | |
@@ -113,6 +114,9 @@ Create a payable balance first (or use an existing `uid`), then log a transactio
 with `balance_uid` and a `category_uid` (`$CAT_UID` from the Categories example
 above; required for every type but transfer, repay_debt and asset_sale; on a repay_debt only allowed with `interest_amount` / `fee_amount`, on an asset_sale only with a `gain_loss`). The free-text `account` field is **not** accepted on write
 (unknown field → 400); responses still include `account` as the name snapshot.
+Responses also have `status` and `auto_post` for
+[planned transactions](planned-transactions.md); they are always `"posted"` and
+`false` for now, and requests may not send them (400).
 
 ```bash
 BAL_UID=$(curl -s -X POST http://127.0.0.1:8080/api/balances \

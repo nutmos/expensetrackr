@@ -9,9 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nutmos/expensetrackr/pkg/helper"
 )
 
 // maxResponseSize bounds an API response body read by the client.
@@ -112,10 +113,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if ifMatch != "" {
 		req.Header.Set("If-Match", ifMatch)
 	}
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 2 * time.Minute}
-	}
+	hc := helper.HTTPClient(c.HTTP, 2*time.Minute)
 	res, err := hc.Do(req)
 	if err != nil {
 		return response{}, fmt.Errorf("cannot reach the expensetrackr server at %s: %w", c.BaseURL, err)
@@ -159,9 +157,6 @@ func decode(b []byte) (any, error) {
 	}
 	return v, nil
 }
-
-// etag formats a version as the API's entity tag.
-func etag(version int64) string { return strconv.Quote(strconv.FormatInt(version, 10)) }
 
 // errNotObject is returned when an API answer is not the expected object.
 var errNotObject = errors.New("unexpected API response (not a JSON object)")

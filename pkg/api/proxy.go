@@ -81,7 +81,7 @@ func (s *Server) fromTrustedProxy(c *gin.Context) bool {
 // isHTTPS reports whether the browser reached the service over HTTPS:
 // directly, or through a trusted proxy that says so in X-Forwarded-Proto
 // (Caddy terminating TLS, possibly behind Cloudflare). It decides the
-// session cookie's Secure flag.
+// session cookie's Secure flag and the Strict-Transport-Security header.
 func (s *Server) isHTTPS(c *gin.Context) bool {
 	if c.Request.TLS != nil {
 		return true

@@ -50,8 +50,33 @@ test.describe("categories", () => {
     await expect(page).toHaveURL(/month=\d{4}-\d{2}/);
     const body = page.locator("#report-body");
     await expect(body).toContainText("Dining");
+    // Red is kept for an overspent budget (issue #329).
+    await expect(body.locator(".bar-fill")).toHaveCSS("background-color", "rgb(220, 38, 38)");
     await expect(body).toContainText("120.00 · 120%");
     await expect(body).toContainText("20.00 over");
+  });
+
+  test("the budgets report puts overspent categories first (issue #330)", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "1000.00" });
+    for (const [name, spent] of [["Art", "50.00"], ["Books", "90.00"], ["Coffee", "150.00"]]) {
+      const category = await api.createCategory({ name, budget: "100", budget_currency: "USD" });
+      await api.createTransaction({
+        type: "expense", balance_uid: wallet.uid, category_uid: category.uid, amount: spent, currency: "USD", spent_at: new Date().toISOString(),
+      });
+    }
+
+    await page.goto("/reports/budgets");
+    const body = page.locator("#report-body");
+    await expect(body.locator(".bar-name")).toHaveText(["Coffee", "Books", "Art"]);
+    await expect(body.locator(":scope > p").nth(1)).toHaveText("1 category is over budget.");
+    await expect(body.locator(".bar-sub").first()).toHaveText("Budget 100.00");
+    // The overspent bar runs past the mark; the others end before it.
+    const right = async (row: number, cls: string) => {
+      const box = await body.locator(".bar-row").nth(row).locator(cls).boundingBox();
+      return box!.x + box!.width;
+    };
+    expect(await right(0, ".bar-fill")).toBeGreaterThan(await right(0, ".bar-limit") + 10);
+    expect(await right(1, ".bar-fill")).toBeLessThan(await right(1, ".bar-limit"));
   });
 
   test("a duplicate name within the type is refused", async ({ page, api }) => {

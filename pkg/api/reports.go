@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"maps"
 	"math/big"
 	"net/http"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/fx"
@@ -51,10 +52,7 @@ func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 func (s *Server) budgetsReport(c *gin.Context) {
 	fields := map[string]string{}
 	loc := queryZone(c, fields)
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
-	}
+	now := s.Clock.Now
 	start := timerange.StartOfMonth(now().In(loc))
 	if raw := strings.TrimSpace(c.Query("month")); raw != "" {
 		m, err := timerange.ParseMonth(raw, loc)
@@ -107,6 +105,7 @@ func (s *Server) budgetsReport(c *gin.Context) {
 		return strings.Compare(a.To+" "+a.From, b.To+" "+b.From)
 	})
 	out.Budgets = report.BuildBudgets(cats, rows, rates)
+	out.ConversionError = report.BudgetsConversionError(out.Budgets)
 	c.JSON(http.StatusOK, out)
 }
 
@@ -204,7 +203,7 @@ func (s *Server) reportRates(c *gin.Context, curs []string, target, date string,
 		q, err := s.rate(c, cur, target, date, loc)
 		if err != nil {
 			if !errors.Is(err, fx.ErrUnsupported) && !errors.Is(err, errNoFX) {
-				log.Printf("report exchange rate %s->%s: %v", cur, target, err)
+				logReportRateFailure(c, cur, target, err)
 			}
 			missing = append(missing, cur)
 			continue
@@ -220,6 +219,12 @@ func (s *Server) reportRates(c *gin.Context, curs []string, target, date string,
 		conv.Error = &msg
 	}
 	return conv, rates
+}
+
+// logReportRateFailure logs a failed lookup of the rate(s) from -> to.
+func logReportRateFailure(c *gin.Context, from, to string, err error) {
+	requestLogger(c).WarnContext(c.Request.Context(), "report exchange rate lookup failed",
+		slog.String("from", from), slog.String("to", to), slog.Any("error", err))
 }
 
 // reportMemo gives the request the rate memo of s.rate, bounded by
@@ -256,7 +261,7 @@ func (s *Server) dayRates(c *gin.Context, need map[string][]string, target strin
 				if memo.down == nil {
 					memo.down = err
 				}
-				log.Printf("report exchange rates %s->%s: %v", cur, target, err)
+				logReportRateFailure(c, cur, target, err)
 			}
 			missing = append(missing, cur)
 			continue
@@ -348,8 +353,9 @@ func (s *Server) balanceTransactionsReport(c *gin.Context) {
 }
 
 // assetsLiabilitiesReport answers GET /api/reports/assets-liabilities?currency=:
-// the current balances, per currency, by type and by account, and combined
-// into currency (the user's base currency by default) at the latest rates.
+// the current balances (hidden ones left out), per currency, by type and by
+// account, and combined into currency (the user's base currency by default)
+// at the latest rates.
 func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 	fields := map[string]string{}
 	target := s.reportCurrency(c, fields)
@@ -357,15 +363,14 @@ func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
 		return
 	}
-	items, err := s.Store.ListBalances(c.Request.Context(), sessionUserUID(c), "")
+	all, err := s.Store.ListBalances(c.Request.Context(), sessionUserUID(c), "")
 	if err != nil {
 		internalError(c, err)
 		return
 	}
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
-	}
+	// Hidden balances are left out of the report.
+	items := slices.DeleteFunc(all, func(b balance.Balance) bool { return b.Hidden })
+	now := s.Clock.Now
 	out := report.AssetsLiabilities{
 		Report:     report.AssetsLiabilitiesID,
 		AsOf:       now().UTC().Format(time.RFC3339),
@@ -385,12 +390,14 @@ func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 }
 
 // balanceMovementReport answers
-// GET /api/reports/balance-movement?balance_uid=&from=&to=&tz=&interval=:
+// GET /api/reports/balance-movement?balance_uid=&from=&to=&tz=&interval=&currency=:
 // one balance (hidden ones included) at the end of every day, week or month
 // of the range, for a line graph (issue #246). from defaults to the day of
 // the balance's first transaction, to to the end of today (both in tz, UTC
 // by default, or the offset of an RFC 3339 from / to without tz). interval
-// is day, week, month or auto (the default: see report.AutoInterval).
+// is day, week, month or auto (the default: see report.AutoInterval). The
+// amounts are also converted into currency (the user's base currency by
+// default) at the latest rate.
 func (s *Server) balanceMovementReport(c *gin.Context) {
 	fields := map[string]string{}
 	uid := common_type.NormalizeUID(c.Query("balance_uid"))
@@ -406,6 +413,7 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 	} else if !slices.Contains(report.Intervals, interval) {
 		fields["interval"] = "must be one of " + strings.Join(report.Intervals, ", ")
 	}
+	target := s.reportCurrency(c, fields)
 	if len(fields) > 0 {
 		c.JSON(http.StatusBadRequest, errorBody{Error: "invalid query parameters", Fields: fields})
 		return
@@ -429,10 +437,7 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
-	}
+	now := s.Clock.Now
 	var end time.Time
 	if to != nil {
 		end = to.In(loc)
@@ -482,6 +487,18 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 	if err != nil {
 		internalError(c, err)
 		return
+	}
+	var rates map[string]*big.Rat
+	out.Conversion, rates = s.reportRates(c, []string{b.Currency}, target, "", loc)
+	if out.Conversion.Error == nil {
+		rate := rates[b.Currency]
+		if b.Currency == target {
+			rate = big.NewRat(1, 1)
+		}
+		if out.Converted, err = report.ConvertBalanceMovement(out, target, rate); err != nil {
+			internalError(c, err)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, out)
 }

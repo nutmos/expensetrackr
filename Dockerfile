@@ -11,15 +11,18 @@
 # for the target (TARGETOS/TARGETARCH, set by BuildKit), so a multi-platform
 # build (.github/workflows/publish-image.yml: linux/amd64 + linux/arm64)
 # compiles natively instead of under emulation.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 # Dependencies first, so code changes don't re-download modules.
 COPY go.mod go.sum ./
 RUN go mod download
+COPY Makefile ./
 COPY cmd ./cmd
 COPY pkg ./pkg
+# The web page's scripts (TypeScript), bundled with esbuild (a Go tool).
+RUN apk add --no-cache make && make web
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/expense-server ./cmd/server \
  && GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/expense-mcp ./cmd/mcp
 

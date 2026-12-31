@@ -45,7 +45,27 @@ func TestCombinedReports(t *testing.T) {
 		t.Errorf("rate: %v", r)
 	}
 
-	// Assets & liabilities in the default base currency (USD), latest rates.
+	// Assets & liabilities in the base currency, which the first balance
+	// set (THB, issue #277), at the latest rates.
+	_, body = do(t, h, "GET", "/api/reports/assets-liabilities", "")
+	if comb, _ := body["combined"].(map[string]any); comb == nil || comb["currency"] != "THB" || comb["assets"] != "345713.85" {
+		t.Errorf("combined in the first balance's currency: %v", body["combined"])
+	}
+
+	// The base currency preference is the default target.
+	rec, me := do(t, h, "GET", "/api/auth/me", "")
+	if rec.Code != 200 {
+		t.Fatalf("me: %d %v", rec.Code, me)
+	}
+	uidv, _ := me["uid"].(string)
+	if uidv == "" {
+		if u, ok := me["user"].(map[string]any); ok {
+			uidv, _ = u["uid"].(string)
+		}
+	}
+	if rec, b := do(t, h, "PUT", "/api/users/"+uidv+"/preferences", `{"base_currency":"USD"}`); rec.Code != 200 {
+		t.Fatalf("set base currency: %d %v", rec.Code, b)
+	}
 	rec, body = do(t, h, "GET", "/api/reports/assets-liabilities", "")
 	if rec.Code != 200 {
 		t.Fatalf("assets-liabilities: %d %v", rec.Code, body)
@@ -69,25 +89,6 @@ func TestCombinedReports(t *testing.T) {
 	// The per-currency sections are unchanged.
 	if curs := body["currencies"].([]any); len(curs) != 2 || curs[0].(map[string]any)["assets"] != "9900.00" {
 		t.Errorf("per-currency: %v", curs)
-	}
-
-	// The base currency preference is the default target.
-	rec, me := do(t, h, "GET", "/api/auth/me", "")
-	if rec.Code != 200 {
-		t.Fatalf("me: %d %v", rec.Code, me)
-	}
-	uidv, _ := me["uid"].(string)
-	if uidv == "" {
-		if u, ok := me["user"].(map[string]any); ok {
-			uidv, _ = u["uid"].(string)
-		}
-	}
-	if rec, b := do(t, h, "PUT", "/api/users/"+uidv+"/preferences", `{"base_currency":"THB"}`); rec.Code != 200 {
-		t.Fatalf("set base currency: %d %v", rec.Code, b)
-	}
-	_, body = do(t, h, "GET", "/api/reports/assets-liabilities", "")
-	if comb, _ := body["combined"].(map[string]any); comb == nil || comb["currency"] != "THB" || comb["assets"] != "345713.85" {
-		t.Errorf("combined in base currency: %v", body["combined"])
 	}
 
 	// A currency without a rate: no combined section, and the reason.
@@ -171,5 +172,55 @@ func TestNonECBCurrency(t *testing.T) {
 	}
 	if m := body["conversion"].(map[string]any)["method"]; m != "latest" {
 		t.Errorf("assets-liabilities method: %v", m)
+	}
+}
+
+// TestBalanceMovementConverted: the movement in the base currency too, at the
+// latest rate, so balances in several currencies share a chart (issue #381).
+func TestBalanceMovementConverted(t *testing.T) {
+	fake, _ := fakeFrankfurter(t)
+	h, _ := newFXServer(t, fake.URL)
+	thb := seedPayable(t, h, "Baht", "THB") // the first balance: THB is the base currency
+	usd := seedPayable(t, h, "Dollars", "USD")
+	dong := seedPayable(t, h, "Dong", "VND")
+	mustTx(t, h, `{"type":"expense","amount":"1","currency":"USD","balance_uid":"`+usd+`","spent_at":"2026-10-05T12:00:00+07:00"}`)
+	mustTx(t, h, `{"type":"expense","amount":"10","currency":"USD","balance_uid":"`+usd+`","spent_at":"2026-10-06T12:00:00+07:00"}`)
+	get := func(uid, more string) (int, map[string]any) {
+		rec, body := do(t, h, "GET", "/api/reports/balance-movement?from=2026-10-06&to=2026-10-06&tz=Asia/Bangkok&balance_uid="+uid+more, "")
+		return rec.Code, body
+	}
+
+	code, body := get(usd, "")
+	if code != 200 {
+		t.Fatalf("report: %d %v", code, body)
+	}
+	comb, _ := body["converted"].(map[string]any)
+	conv := body["conversion"].(map[string]any)
+	// 9999 USD * 33.615 = 336116.385, 9989 USD = 335780.235.
+	if body["closing_amount"] != "9989.00" || comb == nil || comb["currency"] != "THB" || comb["opening_amount"] != "336116.39" ||
+		comb["closing_amount"] != "335780.24" || comb["net"] != "-336.15" || comb["money_out"] != "336.15" {
+		t.Fatalf("converted: %v", body)
+	}
+	if p := comb["points"].([]any); len(p) != 1 || p[0].(map[string]any)["amount"] != "335780.24" {
+		t.Errorf("points: %v", p)
+	}
+	if conv["method"] != "latest" || conv["error"] != nil || len(conv["rates"].([]any)) != 1 {
+		t.Errorf("conversion: %v", conv)
+	}
+
+	// Already in the base currency: the same amounts, no rate.
+	_, body = get(thb, "")
+	conv = body["conversion"].(map[string]any)
+	if comb, _ := body["converted"].(map[string]any); comb == nil || comb["closing_amount"] != body["closing_amount"] || len(conv["rates"].([]any)) != 0 {
+		t.Errorf("base currency: %v", body)
+	}
+	// No rate: the balance's own amounts and the reason.
+	_, body = get(dong, "&currency=usd")
+	conv = body["conversion"].(map[string]any)
+	if msg, _ := conv["error"].(string); body["converted"] != nil || conv["currency"] != "USD" || !strings.Contains(msg, "VND") || body["closing_amount"] == nil {
+		t.Errorf("missing rate: %v", body)
+	}
+	if code, b := get(usd, "&currency=XYZ"); code != 400 || fieldsOf(b)["currency"] == nil {
+		t.Errorf("bad currency: %d %v", code, b)
 	}
 }

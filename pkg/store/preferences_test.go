@@ -61,7 +61,7 @@ func TestUserPreferencesRoundTrip(t *testing.T) {
 					t.Errorf("column %s %v, want %s", col, err, tc.wantColumn)
 				}
 			}
-			got, err := st.GetUserByUID(ctx, u.UID)
+			got, err := st.GetUserByUID(ctx, u.UID.String())
 			if err != nil || !reflect.DeepEqual(got.Preferences, tc.want) {
 				t.Errorf("read %+v %v, want %+v", got.Preferences, err, tc.want)
 			}

@@ -8,7 +8,7 @@ flags, and the local Postgres used for development.
 ## Requirements
 
 - Go 1.26+ (`go.mod` sets the minimum `go 1.26.0` and the toolchain
-  `go1.27.4`, which CI installs through `actions/setup-go`). Keep your local Go on the latest patch release:
+  `go1.27.5`, which CI installs through `actions/setup-go`). Keep your local Go on the latest patch release:
   `make vulncheck` reports standard-library vulnerabilities of the Go you build
   with
 - No CGO (`CGO_ENABLED=0` works)
@@ -66,12 +66,13 @@ cd /workspace/expense-service    # repo root
 make db-up                       # start the local Postgres (Docker) and wait until ready
 make run                         # build bin/expense-server, serve http://127.0.0.1:8080
 
-# the same without make
+# the same with plain go commands
 export EXPENSE_DATABASE_URL='postgres://expense:expense@127.0.0.1:5432/expense?sslmode=disable'
+make web                         # build the web page's scripts first (needs no Node)
 CGO_ENABLED=0 go build -o bin/expense-server ./cmd/server
 ./bin/expense-server -addr 127.0.0.1:8080
 
-# or straight from source (EXPENSE_DATABASE_URL set as above)
+# or straight from source (EXPENSE_DATABASE_URL set and `make web` run as above)
 go run ./cmd/server
 ```
 
@@ -86,7 +87,7 @@ On start the server creates or upgrades the schema (see
 | `-database-url` | `EXPENSE_DATABASE_URL` | none (required) | Postgres URL (`postgres://user:pass@host:5432/db?sslmode=…`) or key=value string. The server exits with a clear message if it is missing or unreachable; the password is never logged |
 | `-fx-url` | `EXPENSE_FX_URL` | `https://api.frankfurter.dev/v1` | Frankfurter exchange-rate API for cross-currency transfers ([docs/exchange-rates.md](exchange-rates.md)) |
 | `-fx-fallback-url` | `EXPENSE_FX_FALLBACK_URL` | `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api` | currency-api, asked for currencies the ECB does not publish; empty turns it off ([docs/exchange-rates.md](exchange-rates.md#rate-sources)) |
-| `-trusted-proxies` | `EXPENSE_TRUSTED_PROXIES` | (none) | Comma-separated IPs/CIDR ranges of reverse proxies (e.g. Caddy) whose `X-Real-IP`/`X-Forwarded-For` and `X-Forwarded-Proto` headers are believed, for the client address (login throttling) and the session cookie's `Secure` flag ([docs/deploy.md](deploy.md)) |
+| `-trusted-proxies` | `EXPENSE_TRUSTED_PROXIES` | (none) | Comma-separated IPs/CIDR ranges of reverse proxies (e.g. Caddy) whose `X-Real-IP`/`X-Forwarded-For` and `X-Forwarded-Proto` headers are believed, for the client address (login throttling), the session cookie's `Secure` flag and the `Strict-Transport-Security` header ([docs/deploy.md](deploy.md)) |
 
 Set `GIN_MODE=release` to silence Gin's debug output.
 

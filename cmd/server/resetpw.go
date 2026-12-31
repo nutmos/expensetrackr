@@ -102,7 +102,7 @@ Flags:
 		fmt.Fprintf(stderr, "reset-password: %v\n", err)
 		return 1
 	}
-	if err := st.ResetPassword(ctx, u.UID, hash); err != nil {
+	if err := st.ResetPassword(ctx, u.UID.String(), hash); err != nil {
 		fmt.Fprintf(stderr, "reset-password: %v\n", err)
 		return 1
 	}

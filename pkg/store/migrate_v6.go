@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Migration 5 -> 6: balance adjustments become editable and deletable.
@@ -24,7 +26,7 @@ func allowAdjustmentEdits(ctx context.Context, tx *sql.Tx) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("find adjustment check: %w", err)
 	} else if err == nil { // on sql.ErrNoRows the check is already gone
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE transactions DROP CONSTRAINT %q`, name)); err != nil {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE transactions DROP CONSTRAINT `+pgx.Identifier{name}.Sanitize()); err != nil {
 			return fmt.Errorf("drop adjustment check: %w", err)
 		}
 	}

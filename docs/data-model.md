@@ -13,7 +13,7 @@ Transactions are stored in the Postgres table **`transactions`**, with index
 | Field         | JSON           | Stored as                                                              |
 |---------------|----------------|------------------------------------------------------------------------|
 | id            | (not exposed)  | `bigint` identity, internal only; the API uses `uid`                    |
-| uid           | `uid`          | `uuid NOT NULL UNIQUE`, server-assigned UUID v4 (lowercase), immutable; a `uid` in PUT bodies is ignored |
+| uid           | `uid`          | `uuid NOT NULL UNIQUE`, server-assigned UUID v7 (lowercase), immutable; a `uid` in PUT bodies is ignored |
 | amount        | `amount`       | `amount_minor bigint` + `amount_scale smallint` (see below)             |
 | amount (raw)  | `amount_minor` | the integer itself, e.g. `12050`                                       |
 | currency      | `currency`     | `char(3)`, ISO 4217 alphabetic code, upper-cased (`THB`, `SGD`, `USD`, …) |
@@ -39,6 +39,8 @@ Transactions are stored in the Postgres table **`transactions`**, with index
 | close account | `close_account` | `boolean NOT NULL DEFAULT false`; repay_debt only: the last repayment, so saving hid the repaid card or loan. See "Closing the account with the last repayment" |
 | conversion    | `conversion_rates` | **not stored**: computed on every response for cross-currency transfers (both directions, from `amount` and `to_amount`); `null` otherwise. Read-only. See [docs/exchange-rates.md](exchange-rates.md) |
 | splits        | `splits`       | `jsonb` array of `{amount_minor, category_uid, note}` (amounts at `amount_scale`), expense / income only, else `NULL`/`null`. In JSON each split is `{amount, amount_minor, category_uid, note}`. See "Split transactions" |
+| status        | `status`       | `text NOT NULL DEFAULT 'posted'`: `posted` (it happened) or `planned` (not yet, so it moves no balance; never a `balance_adjustment` or `beginning_balance`). Read-only for now: every transaction is `posted`. See [Planned transactions](planned-transactions.md) |
+| auto post     | `auto_post`    | `boolean NOT NULL DEFAULT false`: a planned transaction is posted by the server on its date (`true`) or confirmed by the user (`false`); always `false` when posted |
 | last edited   | `updated_at`   | `timestamptz`, `NULL` (JSON `null`) until the transaction is edited; JSON RFC 3339 in UTC |
 
 ### Split transactions
@@ -205,8 +207,9 @@ old one.
 
 Every balance also has:
 
-- a **`uid`**: server-assigned UUID v4 (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`,
-  lowercase), unique and **immutable**. Generated on create; clients never set
+- a **`uid`**: server-assigned UUID v7 (`xxxxxxxx-xxxx-7xxx-yxxx-xxxxxxxxxxxx`,
+  lowercase; balances created before the switch to v7 keep their v4 uid),
+  unique and **immutable**. Generated on create; clients never set
   it (a `uid` in a POST/PUT body is ignored so round-tripping a previous
   response is fine). Included in every JSON response.
 - a **`name`** (required, up to 100 characters; need not be unique)
@@ -257,7 +260,7 @@ overrides and versioning are covered in [docs/balances.md](balances.md).
 ## Categories (per user, table `user_categories`)
 
 A **category** classifies expenses and income. Fields: server-assigned
-immutable `uid` (UUID v4), `name` (required, ≤ 100 chars), `type`
+immutable `uid` (UUID v7), `name` (required, ≤ 100 chars), `type`
 (`expense` or `income`), optional `description` (≤ 1000), `created_at`,
 `updated_at`. Names are unique **case-insensitively within a type**
 (`Food` as expense and `food` as income may coexist); a duplicate is 409.
@@ -451,7 +454,15 @@ as `1234`. The number of decimals per currency comes from the ISO 4217 table in
 `pkg/money/currency.go`. Input with more decimals than the currency
 allows is rejected rather than rounded. Extra trailing zeros are accepted
 because they carry no value (`"1500.00"` JPY is 1500, `"1.230"` USD is 1.23). `amount_scale` is stored on every row so
-a row still reads correctly if the currency table changes later. The API accepts
+a row still reads correctly if the currency table changes later: the store
+converts a row's amounts to the currency's current number of decimals when it
+reads them, and writes them at that scale the next time the row changes. If a
+currency loses decimals that a stored amount uses, that amount stays as it is,
+and a write that would combine it with an amount at another scale, or store it
+unchanged at the new one, is rejected until the amount is entered again. When
+that is done for a balance, the `balance_adjustment` it records is worked out
+from the old amount cut to the new number of decimals (1000.005 counts as
+1000.00), so it can be off by less than one minor unit. The API accepts
 `amount` as a JSON string (`"120.50"`, recommended) or a JSON number (`120.50`).
 A number is read as its literal text, never as a float. Responses return both
 `amount` (a decimal string) and `amount_minor`.
@@ -495,9 +506,11 @@ versioning lives in `pkg/store/migrate.go`.
 - **Database from a newer build:** startup fails with `unsupported database
   schema` and the database is not modified.
 - **Concurrency:** writes run on a small connection pool. Writes that read and
-  then change the same rows lock them (`SELECT … FOR UPDATE`; balances are
-  locked in a fixed order, so concurrent transfers can't deadlock), and
-  category writes are serialized per user.
+  then change the same rows lock them (`SELECT … FOR UPDATE`). The lock order is the same everywhere: first
+  every balance the write involves, in uid order, then transaction rows, so
+  these writes can't deadlock with each other. If Postgres still aborts a
+  write to break a deadlock (SQLSTATE `40P01`), the store runs it again, up to
+  5 times in all. Category writes are serialized per user.
 
 | Version | Change |
 |---------|--------|
@@ -515,6 +528,8 @@ versioning lives in `pkg/store/migrate.go`.
 | 12      | asset sale with a principal of 0: `transactions_amount_minor_check` also accepts `amount_minor = 0` on an `asset_sale` with a gain (`gain_loss_minor > 0`, not `NULL`) |
 | 13      | close the account with the last repayment: adds `transactions.close_account boolean NOT NULL DEFAULT false` and `transactions_close_account_check` (repay_debt only) |
 | 14      | a second exchange-rate source: adds `fx_rates.source text NOT NULL DEFAULT 'frankfurter'` with `fx_rates_source_check` (`frankfurter` or `currency_api`), and widens `transactions_rate_source_check` to accept `currency_api` |
+| 15      | base currency for users without one (issue #277): sets `users.preferences.base_currency` to the currency of the user's oldest balance where the key is absent; no schema change |
+| 16      | planned transactions (issue #386): adds `transactions.status text NOT NULL DEFAULT 'posted'` and `auto_post boolean NOT NULL DEFAULT false` with `transactions_status_check`, `transactions_planned_check` (a planned row has `balance_applied = false` and is not a server-recorded type) and `transactions_auto_post_check` (planned rows only), and the partial index `transactions_auto_post_idx`. Existing rows become `posted`, also those dated in the future |
 
 **Coming from SQLite?** Earlier versions stored everything in
 `data/expenses.db`. That data is **not migrated**: the Postgres version starts

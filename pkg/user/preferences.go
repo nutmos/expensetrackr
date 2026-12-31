@@ -12,10 +12,10 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/validate"
 )
 
-// DefaultBaseCurrency is the base currency of a user who has not chosen one.
-// The server has no other notion of a default currency (balances and
-// transactions always carry their own), so a neutral, widely used code is
-// used rather than guessing from the user's data.
+// DefaultBaseCurrency is the base currency of a user who has not chosen one
+// and has no balance yet. The first balance a user adds sets their base
+// currency to its own (store.CreateBalance, issue #277), so this applies
+// only until then.
 const DefaultBaseCurrency = "USD"
 
 // UserPreferences are a user's settings, stored as one JSON object in

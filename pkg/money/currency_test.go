@@ -2,20 +2,6 @@ package money
 
 import "testing"
 
-func TestNormalizeCurrency(t *testing.T) {
-	for in, want := range map[string]string{
-		"":         "",
-		" thb\t":   "THB",
-		"Usd":      "USD",
-		"  ":       "",
-		"notacode": "NOTACODE",
-	} {
-		if got := NormalizeCurrency(in); got != want {
-			t.Errorf("NormalizeCurrency(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestParseCurrency(t *testing.T) {
 	for _, c := range []struct {
 		in       string

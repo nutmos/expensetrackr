@@ -173,7 +173,7 @@ func TestOwnAccountAPI(t *testing.T) {
 	}
 
 	// The other account is still untouched by everything above.
-	if u, err := st.GetUserByUID(context.Background(), other.UID); err != nil || *u.Username != "other" || *u.Email != "other@example.com" {
+	if u, err := st.GetUserByUID(context.Background(), other.UID.String()); err != nil || *u.Username != "other" || *u.Email != "other@example.com" {
 		t.Errorf("other user changed: %+v %v", u, err)
 	}
 }
@@ -184,11 +184,11 @@ func TestOwnAccountAPI(t *testing.T) {
 func TestUserRoutesOnlyReachOwnAccount(t *testing.T) {
 	h, st := newTestServerWithStore(t) // logged in as "tester"
 	other := otherUser(t, st)
-	if err := st.CreateIdentity(context.Background(), &user.Identity{UserUID: other.UID, Provider: user.ProviderGoogle, ProviderSubject: "sub-1"}); err != nil {
+	if err := st.CreateIdentity(context.Background(), &user.Identity{UserUID: other.UID.String(), Provider: user.ProviderGoogle, ProviderSubject: "sub-1"}); err != nil {
 		t.Fatal(err)
 	}
 	const unknown = "00000000-0000-4000-8000-000000000000"
-	for _, target := range []string{other.UID, strings.ToUpper(other.UID), unknown} {
+	for _, target := range []string{other.UID.String(), strings.ToUpper(other.UID.String()), unknown} {
 		base := "/api/users/" + target
 		for _, c := range []struct{ method, path, body string }{
 			{"GET", base, ""},
@@ -205,11 +205,11 @@ func TestUserRoutesOnlyReachOwnAccount(t *testing.T) {
 			}
 		}
 	}
-	got, err := st.GetUserByUID(context.Background(), other.UID)
+	got, err := st.GetUserByUID(context.Background(), other.UID.String())
 	if err != nil || got.DisplayName != "Other" || *got.Username != "other" || got.Preferences.BaseCurrency != "" {
 		t.Errorf("other user changed: %+v %v", got, err)
 	}
-	if ids, _ := st.ListIdentities(context.Background(), other.UID); len(ids) != 1 {
+	if ids, _ := st.ListIdentities(context.Background(), other.UID.String()); len(ids) != 1 {
 		t.Errorf("other user's identities: %v", ids)
 	}
 

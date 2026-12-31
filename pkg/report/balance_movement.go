@@ -83,6 +83,69 @@ type BalanceMovement struct {
 	Low           MovementExtreme `json:"low"`
 	High          MovementExtreme `json:"high"`
 	Points        []MovementPoint `json:"points"` // oldest first, one per period
+	// Converted is the same movement in Conversion.Currency (issue #381);
+	// null when the exchange rate could not be looked up.
+	Converted  *MovementAmounts `json:"converted"`
+	Conversion *Conversion      `json:"conversion"`
+}
+
+// MovementAmounts are the amounts of a balance movement converted into
+// another currency, all at one rate, so that the line moves only when money
+// does and balances in different currencies can share one axis.
+type MovementAmounts struct {
+	Currency      string          `json:"currency"`
+	OpeningAmount string          `json:"opening_amount"`
+	ClosingAmount string          `json:"closing_amount"`
+	MoneyIn       string          `json:"money_in"`
+	MoneyOut      string          `json:"money_out"`
+	Net           string          `json:"net"` // change in value between the converted opening and closing amounts
+	Low           MovementExtreme `json:"low"`
+	High          MovementExtreme `json:"high"`
+	Points        []MovementPoint `json:"points"`
+}
+
+// ConvertBalanceMovement converts the amounts of m into target at rate
+// (units of target per 1 unit of the balance's currency). Each amount is
+// rounded on its own, half away from zero; the net is the difference of the
+// converted opening and closing amounts, so those three always agree.
+func ConvertBalanceMovement(m BalanceMovement, target string, rate *big.Rat) (*MovementAmounts, error) {
+	scale := targetScale(target)
+	var firstErr error
+	minor := func(amount string) *big.Int {
+		r, ok := new(big.Rat).SetString(amount)
+		if !ok {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("invalid amount %q", amount)
+			}
+			return new(big.Int)
+		}
+		return roundToMinor(r.Mul(r, rate), scale)
+	}
+	conv := func(amount string) string { return money.FormatBigAmount(minor(amount), scale) }
+
+	net := new(big.Int).Sub(minor(m.ClosingAmount), minor(m.OpeningAmount))
+	if m.Balance.Type.IsLiability() { // the amounts are debts
+		net.Neg(net)
+	}
+	out := &MovementAmounts{
+		Currency:      target,
+		OpeningAmount: conv(m.OpeningAmount),
+		ClosingAmount: conv(m.ClosingAmount),
+		MoneyIn:       conv(m.MoneyIn),
+		MoneyOut:      conv(m.MoneyOut),
+		Net:           money.FormatBigAmount(net, scale),
+		Low:           MovementExtreme{Amount: conv(m.Low.Amount), Date: m.Low.Date},
+		High:          MovementExtreme{Amount: conv(m.High.Amount), Date: m.High.Date},
+		Points:        make([]MovementPoint, 0, len(m.Points)),
+	}
+	for _, p := range m.Points {
+		p.Amount, p.MoneyIn, p.MoneyOut = conv(p.Amount), conv(p.MoneyIn), conv(p.MoneyOut)
+		out.Points = append(out.Points, p)
+	}
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return out, nil
 }
 
 // nextBoundary is the start of the period after the one t is in.

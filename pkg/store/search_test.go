@@ -80,14 +80,14 @@ func TestListSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	ob := mustBalance(t, balance.Input{Name: "card gold pay", Type: "payment_account", Currency: "THB", Balance: dec("1000")})
-	if err := st.CreateBalance(ctx, u.UID, &ob); err != nil {
+	if err := st.CreateBalance(ctx, u.UID.String(), &ob); err != nil {
 		t.Fatal(err)
 	}
 	oc := category.Category{Name: "Food", Type: category.TypeExpense}
-	if err := st.CreateCategory(ctx, u.UID, &oc); err != nil {
+	if err := st.CreateCategory(ctx, u.UID.String(), &oc); err != nil {
 		t.Fatal(err)
 	}
-	searchTx(t, st, u.UID, transaction.CreateInput{Type: "expense", Amount: "120.50", Currency: "THB", CategoryUID: string(oc.UID), Note: "Lunch coffee STMT"}, ob, nil)
+	searchTx(t, st, u.UID.String(), transaction.CreateInput{Type: "expense", Amount: "120.50", Currency: "THB", CategoryUID: string(oc.UID), Note: "Lunch coffee STMT"}, ob, nil)
 
 	cases := map[string][]string{
 		"lunch":        {lunch},

@@ -6,6 +6,7 @@
 package fx
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,26 +19,30 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nutmos/expensetrackr/pkg/clock"
+	"github.com/nutmos/expensetrackr/pkg/helper"
 	"github.com/nutmos/expensetrackr/pkg/money"
 )
 
-// DefaultBaseURL is the canonical Frankfurter API base (api.frankfurter.app
-// redirects here).
-const DefaultBaseURL = "https://api.frankfurter.dev/v1"
+const (
+	// DefaultBaseURL is the canonical Frankfurter API base (api.frankfurter.app
+	// redirects here).
+	DefaultBaseURL = "https://api.frankfurter.dev/v1"
 
-// Source is the rate_source value for rates fetched from Frankfurter.
-const Source = "frankfurter"
+	// Source is the rate_source value for rates fetched from Frankfurter.
+	Source = "frankfurter"
 
-// unsupportedTTL is how long a pair Frankfurter answered "no rate" for is
-// sent straight to the fallback source without asking Frankfurter again.
-const unsupportedTTL = time.Hour
+	// unsupportedTTL is how long a pair Frankfurter answered "no rate" for is
+	// sent straight to the fallback source without asking Frankfurter again.
+	unsupportedTTL = time.Hour
 
-// LatestTTL is how long a 'latest' (or recent-date) lookup is cached.
-const LatestTTL = 3 * time.Hour
+	// LatestTTL is how long a 'latest' (or recent-date) lookup is cached.
+	LatestTTL = 3 * time.Hour
 
-// settledAfter: a requested date this many days in the past maps to a final
-// ECB working day, so its lookup is cached forever.
-const settledAfter = 7 * 24 * time.Hour
+	// settledAfter: a requested date this many days in the past maps to a final
+	// ECB working day, so its lookup is cached forever.
+	settledAfter = 7 * 24 * time.Hour
+)
 
 var (
 	// ErrUnsupported: no rate source has a rate for this currency pair.
@@ -65,7 +70,7 @@ type Client struct {
 	FallbackURL string
 	HTTP        *http.Client // default: 5s timeout, follows redirects
 	Cache       Cache        // optional
-	Now         func() time.Time
+	Clock       clock.Func   // default: time.Now
 
 	mu sync.Mutex
 	// unsupported: pairs ("FROM/TO") Frankfurter answered "no rate" for,
@@ -83,19 +88,12 @@ type Quote struct {
 	Source string `json:"source"`
 }
 
-func (c *Client) now() time.Time {
-	if c.Now != nil {
-		return c.Now()
-	}
-	return time.Now()
-}
-
 // Rate returns the rate from -> to for date (YYYY-MM-DD; "" or a date that
 // is today or later in loc means the latest rate). Frankfurter answers a
 // weekend or holiday with the previous working day; Quote.Date tells which.
 func (c *Client) Rate(ctx context.Context, from, to, date string, loc *time.Location) (Quote, error) {
-	from, to = strings.ToUpper(from), strings.ToUpper(to)
-	now := c.now()
+	from, to = money.NormalizeCode(from), money.NormalizeCode(to)
+	now := c.Clock.Now()
 	requested := requestedDate(date, loc, now)
 	if q, ok := c.cached(ctx, from, to, requested, now); ok {
 		return q, nil
@@ -137,7 +135,7 @@ func (c *Client) knownUnsupported(from, to string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	at, ok := c.unsupported[from+"/"+to]
-	return ok && c.now().Sub(at) < unsupportedTTL
+	return ok && c.Clock.Now().Sub(at) < unsupportedTTL
 }
 
 func (c *Client) markUnsupported(from, to string) {
@@ -146,7 +144,7 @@ func (c *Client) markUnsupported(from, to string) {
 	if c.unsupported == nil {
 		c.unsupported = map[string]time.Time{}
 	}
-	c.unsupported[from+"/"+to] = c.now()
+	c.unsupported[from+"/"+to] = c.Clock.Now()
 }
 
 // Cached is Rate without the network: it returns the cached rate for the
@@ -154,8 +152,8 @@ func (c *Client) markUnsupported(from, to string) {
 // miss, a stale entry or a cache error). Callers use it to keep serving known
 // rates once the rate service is known to be down.
 func (c *Client) Cached(ctx context.Context, from, to, date string, loc *time.Location) (Quote, bool) {
-	from, to = strings.ToUpper(from), strings.ToUpper(to)
-	now := c.now()
+	from, to = money.NormalizeCode(from), money.NormalizeCode(to)
+	now := c.Clock.Now()
 	return c.cached(ctx, from, to, requestedDate(date, loc, now), now)
 }
 
@@ -237,10 +235,7 @@ func quote(from, to, rate, date, source string) (Quote, error) {
 // out. 404 and 422 are ErrUnsupported, 5xx and network errors
 // ErrUnavailable, anything else unexpected ErrBadUpstream.
 func (c *Client) getJSON(ctx context.Context, u string, limit int64, out any) error {
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 5 * time.Second}
-	}
+	hc := helper.HTTPClient(c.HTTP, 5*time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
@@ -264,7 +259,7 @@ func (c *Client) getJSON(ctx context.Context, u string, limit int64, out any) er
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%w: HTTP %d", ErrBadUpstream, resp.StatusCode)
 	}
-	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("%w: %v", ErrBadUpstream, err)
@@ -306,8 +301,7 @@ func FormatRate(r *big.Rat) string {
 
 // roundHalfUp formats a non-negative r with exactly decimals digits after the point.
 func roundHalfUp(r *big.Rat, decimals int) string {
-	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimals)), nil)
-	x := new(big.Rat).Mul(r, new(big.Rat).SetInt(scale))
+	x := new(big.Rat).Mul(r, new(big.Rat).SetInt(money.Pow10(decimals)))
 	x.Add(x, big.NewRat(1, 2))
 	n := new(big.Int).Quo(x.Num(), x.Denom()) // floor for x >= 0
 	s := n.String()
@@ -327,7 +321,7 @@ func Convert(amountMinor int64, fromScale int, rate string, toScale int) (int64,
 	if !ok || r.Sign() <= 0 {
 		return 0, fmt.Errorf("invalid rate %q", rate)
 	}
-	x := new(big.Rat).SetFrac(big.NewInt(amountMinor), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(fromScale)), nil))
+	x := new(big.Rat).SetFrac(big.NewInt(amountMinor), money.Pow10(fromScale))
 	x.Mul(x, r)
 	minor, err := money.ParseAmount(roundHalfUp(x, toScale), toScale)
 	if err != nil {
@@ -339,7 +333,7 @@ func Convert(amountMinor int64, fromScale int, rate string, toScale int) (int64,
 // ManualRate is toMinor/amountMinor as a rate (destination per 1 source unit).
 func ManualRate(amountMinor int64, fromScale int, toMinor int64, toScale int) string {
 	r := new(big.Rat).SetFrac(
-		new(big.Int).Mul(big.NewInt(toMinor), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(fromScale)), nil)),
-		new(big.Int).Mul(big.NewInt(amountMinor), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(toScale)), nil)))
+		new(big.Int).Mul(big.NewInt(toMinor), money.Pow10(fromScale)),
+		new(big.Int).Mul(big.NewInt(amountMinor), money.Pow10(toScale)))
 	return FormatRate(r)
 }

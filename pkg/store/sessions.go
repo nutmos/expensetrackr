@@ -15,6 +15,10 @@ import (
 // with a password already exists.
 var ErrRegistrationClosed = errors.New("registration is closed")
 
+// ErrPasswordChanged: the password that was checked is no longer the user's
+// current one (issue #353).
+var ErrPasswordChanged = errors.New("the password has changed")
+
 // Session is a stored login session. The raw token is never stored.
 type Session struct {
 	ID         int64
@@ -25,8 +29,6 @@ type Session struct {
 	LastSeenAt time.Time
 	UserAgent  string
 }
-
-func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 // HasPasswordUser reports whether any user has a password set (i.e. the
 // first-run setup is done).
@@ -75,7 +77,7 @@ func (s *Store) RegisterUser(ctx context.Context, u *user.User, hash string, fir
 		err := tx.QueryRowContext(ctx,
 			`INSERT INTO users (uid, username, email, display_name, preferences, password_hash, password_updated_at, status, created_at)
 			 VALUES ($1, $2, NULL, $3, $4, $5, $6, 'active', $7) RETURNING id`,
-			uid, nullStr(u.Username), u.DisplayName, u.Preferences.StoredJSON(), hash, now, now).Scan(&id)
+			uid, nullable(u.Username), u.DisplayName, u.Preferences.StoredJSON(), hash, now, now).Scan(&id)
 		if err != nil {
 			if m := mapUserErr(err); m != err {
 				return m
@@ -87,7 +89,7 @@ func (s *Store) RegisterUser(ctx context.Context, u *user.User, hash string, fir
 	if err != nil {
 		return err
 	}
-	u.ID, u.UID, u.CreatedAt, u.Status = id, uid.String(), now, user.StatusActive
+	u.ID, u.UID, u.CreatedAt, u.Status = id, uid, now, user.StatusActive
 	u.PasswordHash, u.PasswordUpdated, u.HasPassword = &hash, &now, true
 	return nil
 }
@@ -98,22 +100,25 @@ func (s *Store) RecordLogin(ctx context.Context, uid string, at time.Time) error
 	return err
 }
 
-// CreateSession stores a new session.
-func (s *Store) CreateSession(ctx context.Context, se *Session) error {
+// CreateSession stores a new session for a login that checked passwordHash.
+// It fails with ErrPasswordChanged if that is no longer the user's hash.
+//
+// The row lock (FOR SHARE) orders it with a password change: either the
+// change comes first and no session is made, or it waits and then deletes
+// this session with the others.
+func (s *Store) CreateSession(ctx context.Context, se *Session, passwordHash string) error {
 	err := s.db.QueryRowContext(ctx,
-		`INSERT INTO sessions (token_hash, user_uid, created_at, expires_at, last_seen_at, user_agent) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-		se.TokenHash, se.UserUID, ts(se.CreatedAt), ts(se.ExpiresAt), ts(se.LastSeenAt), nullIfEmpty(se.UserAgent)).Scan(&se.ID)
+		`INSERT INTO sessions (token_hash, user_uid, created_at, expires_at, last_seen_at, user_agent)
+		 SELECT $1, uid, $3, $4, $5, $6 FROM users WHERE uid = $2 AND password_hash = $7 FOR SHARE
+		 RETURNING id`,
+		se.TokenHash, se.UserUID, ts(se.CreatedAt), ts(se.ExpiresAt), ts(se.LastSeenAt), nullIfEmpty(se.UserAgent), passwordHash).Scan(&se.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrPasswordChanged
+	}
 	if err != nil {
 		return fmt.Errorf("create session: %w", err)
 	}
 	return nil
-}
-
-func nullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }
 
 // GetSession returns the session with this token hash, or ErrNotFound.
@@ -169,13 +174,36 @@ func (s *Store) ResetPassword(ctx context.Context, uid, hash string) error {
 	if hash == "" {
 		return errors.New("reset password: empty hash")
 	}
-	return s.ChangePassword(ctx, uid, hash, "")
+	return s.setPassword(ctx, uid, nil, hash, "")
 }
 
-// ChangePassword sets a new hash and deletes all of the user's sessions
-// except keepTokenHash ("" keeps none), in one transaction.
-func (s *Store) ChangePassword(ctx context.Context, uid, hash, keepTokenHash string) error {
+// ChangePassword replaces oldHash, the hash the current password was checked
+// against, and deletes all of the user's sessions except keepTokenHash (""
+// keeps none), in one transaction. It fails with ErrPasswordChanged if
+// oldHash is no longer the user's hash.
+func (s *Store) ChangePassword(ctx context.Context, uid, oldHash, hash, keepTokenHash string) error {
+	return s.setPassword(ctx, uid, &oldHash, hash, keepTokenHash)
+}
+
+// setPassword does the work of ResetPassword (oldHash nil: replace any) and
+// ChangePassword.
+func (s *Store) setPassword(ctx context.Context, uid string, oldHash *string, hash, keepTokenHash string) error {
 	return s.inTx(ctx, "change password", func(tx *sql.Tx) error {
+		if oldHash != nil {
+			// Locks the row, so that of two changes with the same old
+			// password only the first one wins.
+			var current sql.NullString
+			err := tx.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE uid = $1 FOR NO KEY UPDATE`, uid).Scan(&current)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			if err != nil {
+				return fmt.Errorf("change password: %w", err)
+			}
+			if !current.Valid || current.String != *oldHash {
+				return ErrPasswordChanged
+			}
+		}
 		now := ts(time.Now())
 		res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = $1, password_updated_at = $2, updated_at = $3 WHERE uid = $4`, hash, now, now, uid)
 		if err != nil {

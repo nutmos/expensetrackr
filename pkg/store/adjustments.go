@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math/big"
 	"time"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
@@ -30,9 +31,13 @@ type adjustment struct {
 //     different currencies; this is only possible while no transaction
 //     references the balance, see ErrBalanceInUse).
 //
+// cur can still be at another scale than next when its amount has decimals
+// that the currency no longer allows (see currentScale). It is then cut to
+// next's scale, which is off by less than one minor unit.
+//
 // A missing amount counts as 0.
 func adjustmentFor(cur, next balance.Balance) (adjustment, bool) {
-	if cur.Currency != next.Currency || cur.Scale != next.Scale {
+	if cur.Currency != next.Currency {
 		return adjustment{}, false
 	}
 	a := adjustment{field: "balance"}
@@ -41,7 +46,11 @@ func adjustmentFor(cur, next balance.Balance) (adjustment, bool) {
 		a.field, oldP, newP = "debt", cur.DebtMinor, next.DebtMinor
 	}
 	if oldP != nil {
-		a.old = *oldP
+		old := money.RescaleMinor(big.NewInt(*oldP), cur.Scale, next.Scale)
+		if !old.IsInt64() {
+			return adjustment{}, false
+		}
+		a.old = old.Int64()
 	}
 	if newP != nil {
 		a.new = *newP

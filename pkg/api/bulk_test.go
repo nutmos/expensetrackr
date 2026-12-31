@@ -91,7 +91,7 @@ func TestBulkAtomicSuccess(t *testing.T) {
 	}
 	rs := results(t, b)
 	for i, r := range rs {
-		if int(r["index"].(float64)) != i || !isUUIDv4(r["transaction"].(map[string]any)["uid"]) {
+		if int(r["index"].(float64)) != i || !isUUIDv7(r["transaction"].(map[string]any)["uid"]) {
 			t.Errorf("result %d: %v", i, r)
 		}
 	}
@@ -488,7 +488,7 @@ func newBulkFXServer(t *testing.T, fxURL string, bulkFXTimeout time.Duration) ht
 	gin.SetMode(gin.TestMode)
 	st := storetest.Open(t)
 	client := &fx.Client{BaseURL: fxURL, Cache: st, HTTP: &http.Client{Timeout: 5 * time.Second},
-		Now: func() time.Time { return time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC) }}
+		Clock: func() time.Time { return time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC) }}
 	srv := &Server{Store: st, Static: fstest.MapFS{"index.html": {}}, FX: client, BulkFXTimeout: bulkFXTimeout}
 	return loggedIn(t, srv.Router(), st)
 }

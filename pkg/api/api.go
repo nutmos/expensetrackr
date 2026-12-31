@@ -14,6 +14,7 @@ import (
 
 	"github.com/nutmos/expensetrackr/pkg/apidoc"
 	"github.com/nutmos/expensetrackr/pkg/auth"
+	"github.com/nutmos/expensetrackr/pkg/clock"
 	"github.com/nutmos/expensetrackr/pkg/fx"
 	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/store"
@@ -36,8 +37,9 @@ type Server struct {
 	FX *fx.Client
 	// Throttle overrides the failed-login throttle (tests); nil = default.
 	Throttle *auth.Throttle
-	// Now overrides the clock for session expiry (tests); nil = time.Now.
-	Now func() time.Time
+	// Clock overrides the clock for session and token expiry (tests); nil =
+	// time.Now.
+	Clock clock.Func
 	// BulkFXTimeout overrides DefaultBulkFXTimeout (tests); 0 = default.
 	BulkFXTimeout time.Duration
 	// TrustedProxies are the reverse proxies (IPs/CIDR ranges) whose
@@ -63,7 +65,7 @@ type errorBody struct {
 // Router builds the Gin engine with all routes.
 func (s *Server) Router() *gin.Engine {
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery(), securityHeaders)
+	r.Use(gin.Logger(), gin.Recovery(), requestID, s.securityHeaders)
 	s.configureProxies(r)
 	r.Use(csrfGuard)
 

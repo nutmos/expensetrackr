@@ -22,10 +22,27 @@ export CGO_ENABLED ?= 0
 
 .PHONY: help
 help: ## Show this help.
-	@awk 'BEGIN { FS = ":.*##" } /^[a-zA-Z_-]+:.*##/ { printf "  %-10s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+	@awk 'BEGIN { FS = ":.*##" } /^[a-zA-Z_-]+:.*##/ { printf "  %-11s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+
+# The web page's scripts are TypeScript (pkg/web/src). esbuild, pinned as a Go
+# tool in go.mod, bundles them into the .js files the server embeds, so
+# building needs no Node. The .js files are not committed. esbuild only strips
+# the types; `make web-check` checks them. GOOS and GOARCH are cleared because
+# esbuild runs on this machine, also when cross-compiling the server.
+ESBUILD = GOOS= GOARCH= $(GO) tool esbuild --bundle --format=iife --target=es2022 --charset=utf8 --log-level=warning
+
+.PHONY: web
+web: ## Build the web page's scripts from pkg/web/src (TypeScript).
+	$(ESBUILD) pkg/web/src/main.ts --outfile=pkg/web/static/app.js
+	$(ESBUILD) pkg/web/src/swagger-initializer.ts --outfile=pkg/apidoc/swagger-ui/swagger-initializer.js
+
+.PHONY: web-check
+web-check: ## Type-check the web page's TypeScript; needs Node.
+	@test -d pkg/web/node_modules || (cd pkg/web && npm ci --no-audit --no-fund)
+	cd pkg/web && npm run --silent typecheck
 
 .PHONY: build
-build: ## Build the server binary to $(BIN).
+build: web ## Build the server binary to $(BIN).
 	$(GO) build -o $(BIN) ./cmd/server
 
 .PHONY: build-mcp
@@ -37,11 +54,11 @@ run: build ## Build, then run the server on $(ADDR) against EXPENSE_DATABASE_URL
 	./$(BIN) -addr $(ADDR)
 
 .PHONY: test
-test: ## Run all tests.
+test: web ## Run all tests.
 	$(GO) test ./...
 
 .PHONY: test-race
-test-race: ## Run all tests with the race detector (needs cgo and a C compiler).
+test-race: web ## Run all tests with the race detector (needs cgo and a C compiler).
 	CGO_ENABLED=1 $(GO) test -race ./...
 
 .PHONY: e2e
@@ -70,7 +87,7 @@ lint: ## Run golangci-lint (config in .golangci.yml).
 	$(GOLANGCI_LINT) run ./...
 
 .PHONY: check
-check: fmt-check vet lint test ## fmt-check + vet + lint + test.
+check: fmt-check vet lint web-check test ## fmt-check + vet + lint + web-check + test.
 
 .PHONY: up
 up: ## Build and start the server + Postgres in Docker (compose.yaml); wait until healthy.
@@ -101,5 +118,5 @@ db-psql: ## Open psql on the local development database.
 	docker compose exec db psql -U expense expense
 
 .PHONY: clean
-clean: ## Remove build output (bin/). Never touches the database.
-	rm -rf bin
+clean: ## Remove build output (bin/ and the built scripts). Never touches the database.
+	rm -rf bin pkg/web/static/app.js pkg/apidoc/swagger-ui/swagger-initializer.js

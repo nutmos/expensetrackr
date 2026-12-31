@@ -37,7 +37,7 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 		return nil
 	}
 	rawTo := strings.TrimSpace(string(in.ToAmount))
-	if tc := money.NormalizeCurrency(in.ToCurrency); tc != "" && tc != dst.Currency {
+	if tc := money.NormalizeCode(in.ToCurrency); tc != "" && tc != dst.Currency {
 		return validate.Field("to_currency", fmt.Sprintf("must be %s, the currency of the destination balance %q", dst.Currency, dst.Name))
 	}
 	if src.Currency != e.Currency {
@@ -70,7 +70,9 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource = &m, &amt, &r, &source
 		return nil
 	}
-	if e.conversionUnchanged(prev) {
+	// The stored to_amount is kept only if it is at to_currency's current
+	// number of decimals (the store converts it on read when it can).
+	if e.conversionUnchanged(prev) && prev.ToAmount != nil && *prev.ToAmount == money.FormatAmount(*prev.ToAmountMinor, toScale) {
 		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource, e.RateDate = prev.ToAmountMinor, prev.ToAmount, prev.ExchangeRate, prev.RateSource, prev.RateDate
 		return nil
 	}

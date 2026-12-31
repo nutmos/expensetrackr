@@ -2,6 +2,7 @@
 package common_type
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -15,9 +16,11 @@ const uidLen = 36 // canonical UUID form
 // "none".
 type UID string
 
-// NewUID returns a random UUID v4 in canonical lowercase form.
+// NewUID returns a new UUID v7 in canonical lowercase form. A v7 UUID starts
+// with a millisecond Unix timestamp, so uids sort roughly by creation time
+// and new rows land near each other in the uid indexes (v4 scattered them).
 func NewUID() (UID, error) {
-	id, err := uuid.NewRandom()
+	id, err := uuid.NewV7()
 	if err != nil {
 		return "", fmt.Errorf("generate uid: %w", err)
 	}
@@ -27,6 +30,20 @@ func NewUID() (UID, error) {
 // NormalizeUID trims and lower-cases a uid as sent by a client. It does not
 // check the shape; see Valid.
 func NormalizeUID(s string) UID { return UID(strings.ToLower(strings.TrimSpace(s))) }
+
+// ErrInvalidUID is ParseUID's error. Its text is a field message: prefix it
+// with the field name ("uid must be a UUID ...").
+var ErrInvalidUID = errors.New("must be a UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)")
+
+// ParseUID normalizes s (NormalizeUID) and checks it is a canonical UUID
+// (Valid). It returns ErrInvalidUID if not, including for "".
+func ParseUID(s string) (UID, error) {
+	u := NormalizeUID(s)
+	if !u.Valid() {
+		return "", ErrInvalidUID
+	}
+	return u, nil
+}
 
 // Valid reports whether u has the canonical UUID shape (version digit not
 // checked here; the store is the source of truth). The length check limits it

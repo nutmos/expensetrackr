@@ -36,17 +36,9 @@ func (in Input) Validate() (User, error) {
 	fields := validate.Fields{}
 	var u User
 
-	if err := u.SetDisplayName(in.DisplayName); err != nil {
-		fields["display_name"] = err.Error()
-	}
-
-	if err := u.SetUsername(in.Username); err != nil {
-		fields["username"] = err.Error()
-	}
-
-	if err := u.SetEmail(in.Email); err != nil {
-		fields["email"] = err.Error()
-	}
+	fields.AddErr("display_name", u.SetDisplayName(in.DisplayName))
+	fields.AddErr("username", u.SetUsername(in.Username))
+	fields.AddErr("email", u.SetEmail(in.Email))
 
 	// Preference problems are reported as "preferences.<name>" (or
 	// "preferences" for the shape of the value).

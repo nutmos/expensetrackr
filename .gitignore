@@ -6,3 +6,7 @@ server.log
 *.db
 *.db-wal
 *.db-shm
+# Built from pkg/web/src by `make web`.
+/pkg/web/static/*.js
+/pkg/apidoc/swagger-ui/swagger-initializer.js
+/pkg/web/node_modules/
