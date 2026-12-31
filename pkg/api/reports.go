@@ -15,7 +15,9 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/fx"
+	"github.com/nutmos/expensetrackr/pkg/helper"
 	"github.com/nutmos/expensetrackr/pkg/money"
+	"github.com/nutmos/expensetrackr/pkg/posting"
 	"github.com/nutmos/expensetrackr/pkg/report"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/timerange"
@@ -48,7 +50,8 @@ func (s *Server) registerReportRoutes(api *gin.RouterGroup) {
 // expense category with a budget, and what was spent in it in that month
 // (the current month by default) in the time zone tz (UTC by default).
 // Expenses in other currencies are converted into the budget's currency at
-// the rate of the day they were spent on.
+// the rate of the day they were spent on. Planned expenses of the month are
+// counted the same way, but apart from spent (issue #407).
 func (s *Server) budgetsReport(c *gin.Context) {
 	fields := map[string]string{}
 	loc := queryZone(c, fields)
@@ -89,24 +92,43 @@ func (s *Server) budgetsReport(c *gin.Context) {
 		c.JSON(http.StatusOK, out)
 		return
 	}
-	rows, err := s.Store.SumFlows(ctx, user, &start, &end)
+	rows, err := s.Store.SumFlows(ctx, user, store.PostedOnly, &start, &end)
 	if err != nil {
 		internalError(c, err)
 		return
 	}
-	rates := map[string]report.DayRates{}
-	defer s.reportMemo(c)() // one time budget for every budget currency
-	for target, days := range report.BudgetDays(cats, rows) {
-		conv, r := s.dayRates(c, days, target, loc)
-		out.Rates = append(out.Rates, conv.Rates...)
-		rates[target] = r
+	plannedRows, err := s.Store.SumFlows(ctx, user, store.PlannedOnly, &start, &end)
+	if err != nil {
+		internalError(c, err)
+		return
 	}
+	defer s.reportMemo(c)() // one time budget for every budget currency
+	// Spending first, so that looking up rates for planned expenses never
+	// costs it a rate.
+	posted := s.budgetFlows(c, cats, rows, loc, &out)
+	planned := s.budgetFlows(c, cats, plannedRows, loc, &out)
 	slices.SortStableFunc(out.Rates, func(a, b fx.Quote) int {
-		return strings.Compare(a.To+" "+a.From, b.To+" "+b.From)
+		return strings.Compare(a.To+" "+a.From+" "+a.Date, b.To+" "+b.From+" "+b.Date)
 	})
-	out.Budgets = report.BuildBudgets(cats, rows, rates)
+	out.Budgets = report.BuildBudgets(cats, posted, planned)
 	out.ConversionError = report.BudgetsConversionError(out.Budgets)
 	c.JSON(http.StatusOK, out)
+}
+
+// budgetFlows is rows with the exchange rates its budgets need. Rates not yet
+// in out.Rates are added to it.
+func (s *Server) budgetFlows(c *gin.Context, cats []category.Category, rows []report.FlowRow, loc *time.Location, out *report.Budgets) report.BudgetFlows {
+	flows := report.BudgetFlows{Rows: rows, Rates: map[string]report.DayRates{}}
+	for target, days := range report.BudgetDays(cats, rows) {
+		conv, r := s.dayRates(c, days, target, loc)
+		for _, q := range conv.Rates {
+			if !slices.Contains(out.Rates, q) {
+				out.Rates = append(out.Rates, q)
+			}
+		}
+		flows.Rates[target] = r
+	}
+	return flows
 }
 
 // incomeExpenseReport answers
@@ -124,7 +146,7 @@ func (s *Server) incomeExpenseReport(c *gin.Context) {
 		return
 	}
 	ctx, user := c.Request.Context(), sessionUserUID(c)
-	rows, err := s.Store.SumFlows(ctx, user, from, to)
+	rows, err := s.Store.SumFlows(ctx, user, store.PostedOnly, from, to)
 	if err != nil {
 		internalError(c, err)
 		return
@@ -202,7 +224,7 @@ func (s *Server) reportRates(c *gin.Context, curs []string, target, date string,
 		}
 		q, err := s.rate(c, cur, target, date, loc)
 		if err != nil {
-			if !errors.Is(err, fx.ErrUnsupported) && !errors.Is(err, errNoFX) {
+			if !errors.Is(err, fx.ErrUnsupported) && !errors.Is(err, posting.ErrNoFX) {
 				logReportRateFailure(c, cur, target, err)
 			}
 			missing = append(missing, cur)
@@ -390,14 +412,15 @@ func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 }
 
 // balanceMovementReport answers
-// GET /api/reports/balance-movement?balance_uid=&from=&to=&tz=&interval=&currency=:
+// GET /api/reports/balance-movement?balance_uid=&from=&to=&tz=&interval=&currency=&projected=:
 // one balance (hidden ones included) at the end of every day, week or month
 // of the range, for a line graph (issue #246). from defaults to the day of
 // the balance's first transaction, to to the end of today (both in tz, UTC
 // by default, or the offset of an RFC 3339 from / to without tz). interval
 // is day, week, month or auto (the default: see report.AutoInterval). The
 // amounts are also converted into currency (the user's base currency by
-// default) at the latest rate.
+// default) at the latest rate. projected=true adds where the balance is
+// heading with the planned transactions (issue #409).
 func (s *Server) balanceMovementReport(c *gin.Context) {
 	fields := map[string]string{}
 	uid := common_type.NormalizeUID(c.Query("balance_uid"))
@@ -412,6 +435,10 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 		interval = report.IntervalAuto
 	} else if !slices.Contains(report.Intervals, interval) {
 		fields["interval"] = "must be one of " + strings.Join(report.Intervals, ", ")
+	}
+	projected := helper.Normalize(c.Query("projected"))
+	if projected != "" && projected != "true" && projected != "false" {
+		fields["projected"] = "must be true or false"
 	}
 	target := s.reportCurrency(c, fields)
 	if len(fields) > 0 {
@@ -488,6 +515,16 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
+	var projection *report.MovementProjection // stays nil when the range ends before today
+	if today := timerange.StartOfDay(now().In(loc)); projected == "true" && !end.Before(today) {
+		// No From: one whose date has passed is still to come.
+		planned, err := s.Store.List(ctx, user, store.ListFilter{Status: store.PlannedOnly, BalanceUID: uid, To: &end})
+		if err != nil {
+			internalError(c, err)
+			return
+		}
+		projection = report.BuildMovementProjection(b, inRange, after, planned, start, end, today, interval)
+	}
 	var rates map[string]*big.Rat
 	out.Conversion, rates = s.reportRates(c, []string{b.Currency}, target, "", loc)
 	if out.Conversion.Error == nil {
@@ -499,6 +536,16 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 			internalError(c, err)
 			return
 		}
+		if projection != nil {
+			if projection.Converted, err = projection.Convert(target, rate); err != nil {
+				internalError(c, err)
+				return
+			}
+		}
+	}
+	if projected == "true" {
+		c.JSON(http.StatusOK, report.ProjectedMovement{BalanceMovement: out, Projection: projection})
+		return
 	}
 	c.JSON(http.StatusOK, out)
 }

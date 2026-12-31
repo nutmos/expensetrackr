@@ -17,12 +17,18 @@ their sections opens with its answer in large type: the net, or the net worth.
 | Income & expenses | `/reports/income-expense?from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/income-expense?from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>][&currency=<code>]` |
 | Assets & liabilities | `/reports/assets-liabilities` | `GET /api/reports/assets-liabilities[?currency=<code>]` |
 | Balance transactions | `/reports/balance-transactions?balance=<uid>[,<uid>…]&from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/balance-transactions?balance_uid=<uid>&from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>]` |
-| Balance movement | `/reports/balance-movement?balance=<uid>[,<uid>…]&from=YYYY-MM-DD&to=YYYY-MM-DD[&interval=day\|week\|month]` | `GET /api/reports/balance-movement?balance_uid=<uid>[&from=…][&to=…][&tz=<zone>][&interval=auto\|day\|week\|month]` |
+| Balance movement | `/reports/balance-movement?balance=<uid>[,<uid>…]&from=YYYY-MM-DD&to=YYYY-MM-DD[&interval=day\|week\|month]` | `GET /api/reports/balance-movement?balance_uid=<uid>[&from=…][&to=…][&tz=<zone>][&interval=auto\|day\|week\|month][&projected=true]` |
 | Budgets | `/reports/budgets?month=YYYY-MM` | `GET /api/reports/budgets[?month=YYYY-MM][&tz=<zone>]` |
 
 `GET /api/reports` lists the available reports (`id`, `name`, `description`,
 `path`), so clients can discover new ones as they are added. `/reports`
 opens the first one.
+
+Reports count only what has happened: [planned
+transactions](planned-transactions.md) are left out of every total until they
+are posted, whatever their date. Two reports show them apart from the recorded
+amounts: [budgets](#budgets) and the [projection](#projection) of balance
+movement.
 
 ## Income & expenses
 
@@ -244,6 +250,8 @@ too, but the web page only offers visible ones.
 - `currency` (optional): the currency of `converted`, as for
   [All currencies combined](#all-currencies-combined) (default: your base
   currency).
+- `projected` (optional): `true` adds [`projection`](#projection). Anything
+  but `true` or `false` is 400.
 
 Each point has `date` and `end_date` (the period's first and last day),
 `amount` (the balance or debt at the end of it), `money_in`, `money_out` and
@@ -300,6 +308,48 @@ amount and its money in / out; **Show as a table** lists every point.
 In a range that ends after today, the line and the table stop at today, or at
 the last transaction dated after it.
 
+### Projection
+
+Issue #409. With `projected=true` the report has a `projection`: where the
+balance is heading with its [planned transactions](planned-transactions.md).
+The rest of the report doesn't change, and without the parameter there is no
+such key.
+
+- `points`: from the period today is in (today in `tz`) to the end of the
+  range, the same periods as the report's. `amount` is the recorded amount at the end of the
+  period plus the effect of every planned transaction up to then; `count` is
+  how many first count in it.
+- A planned transaction whose date has passed counts from today, as it has not
+  been posted. In a range that starts after today, the first point has
+  everything planned before it.
+- A posted transaction dated in the future is a recorded one, in both series.
+- `low` and `high`: the lowest and highest projected amounts with their day.
+  Unlike the report's own, they are **end-of-day** amounts whatever the
+  interval: rent due before the salary of the same month shows, even by month.
+  For a liability the amounts are its debt, so `low` is its least debt and
+  `high` its worst day.
+- `count`: the planned transactions counted.
+- `converted`: `currency`, `low`, `high` and `points` in the report's
+  `conversion.currency`, or `null` when the rate is unavailable.
+
+It is `null` when the range ends before today.
+
+```json
+"projection": {
+  "count": 2,
+  "low": { "amount": "-245.00", "date": "2026-12-01" },
+  "high": { "amount": "1755.00", "date": "2026-12-25" },
+  "points": [ { "date": "2026-12-01", "end_date": "2026-12-31", "amount": "1755.00", "count": 2 } ],
+  "converted": { "currency": "USD", "…": "…" }
+}
+```
+
+The web page draws it as a dashed line with hollow dots that goes on from the
+recorded one (a step where something is due today), adds a column to the table,
+and says in words what the lowest projected balance is and when, or the highest
+projected debt of a liability. A balance without planned transactions in the range looks
+as if there were no projection.
+
 ## Budgets
 
 Issue #250. Every expense category with a [monthly budget](categories.md#budgets),
@@ -325,13 +375,21 @@ by name, with what was spent in it in one calendar month.
   to THB for SGD"`), or is `null`; the web page shows it once above the
   budgets, hatches the part of each affected bar that is unknown, and lists
   the uncounted amounts on the row.
+- [Planned](planned-transactions.md#forecasts) expenses dated in the month,
+  also those whose date has passed, are counted by the same rules in `planned`
+  (issue #407). No other amount includes them: a planned expense moves from
+  `planned` to `spent` when it is posted. A date in the future uses the latest
+  rate. Planned amounts without a rate are listed in `planned_unconverted`;
+  they don't set `error` or `conversion_error`.
 
 Each entry has `category_uid`, `category_name`, `currency` (the budget's),
 `budget`, `spent`, `remaining` (budget − spent, negative when over), their
 `_minor` forms (strings), `percent` (whole percent of the budget, rounded
 down, may exceed 100), `over_budget`, `count` (expense transactions; a split
 counts once per part), `other_currencies` (the currencies converted, or to
-be converted), `unconverted` and `error`. A user without budgets gets an empty `budgets` list.
+be converted), `unconverted` and `error`. Planned expenses are in `planned`,
+`planned_minor`, `planned_count` (counted like `count`) and
+`planned_unconverted` (like `unconverted`). A user without budgets gets an empty `budgets` list.
 
 ```bash
 curl -s -b jar 'http://127.0.0.1:8080/api/reports/budgets?month=2026-11&tz=Asia/Bangkok'
@@ -345,7 +403,8 @@ curl -s -b jar 'http://127.0.0.1:8080/api/reports/budgets?month=2026-11&tz=Asia/
     { "category_uid": "…", "category_name": "Food", "currency": "THB",
       "budget": "8000.00", "budget_minor": "800000", "spent": "6250.50", "spent_minor": "625050",
       "remaining": "1749.50", "remaining_minor": "174950", "percent": 78, "over_budget": false,
-      "count": 14, "other_currencies": ["USD"], "unconverted": [], "error": null }
+      "count": 14, "other_currencies": ["USD"], "unconverted": [], "error": null,
+      "planned": "1200.00", "planned_minor": "120000", "planned_count": 2, "planned_unconverted": [] }
   ],
   "rates": [ { "from": "USD", "to": "THB", "rate": "33.615", "date": "2026-11-28", "source": "frankfurter" } ],
   "conversion_error": null
@@ -357,6 +416,11 @@ below 80%, amber from 80% to 100%, red over budget, with the amount left (or
 over). When a budget is overspent, a mark on every bar shows where the budget
 ends and the bars run past it, up to twice the budget. The number of overspent
 categories comes first, and the currency is named once when all share it.
+Planned spending is a lighter part of the bar after spent, with its amount on
+the row. When spent and planned together go over a budget that is not
+overspent yet, the row says by how much, the number of such categories is
+stated above the bars, and the bars run past the budget in the same way. A
+budget without planned expenses shows nothing about them.
 **← Previous**, **This month** and **Next →** move between months; the month is
 kept in the URL.
 

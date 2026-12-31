@@ -44,7 +44,7 @@ func TestAssetSale(t *testing.T) {
 		t.Fatalf("stored = gain_loss %v/%v entire %v", got.GainLoss, got.GainLossMinor, got.EntireAssetSale)
 	}
 
-	rows, err := f.st.SumFlows(ctx, f.userUID, nil, nil)
+	rows, err := f.st.SumFlows(ctx, f.userUID, PostedOnly, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestAssetSale(t *testing.T) {
 	f.want(f.card, "-70.00", 2) // 100 - 170: in credit
 	f.want(f.gold, "300.00", 2) // unchanged net
 
-	rows, err = f.st.SumFlows(ctx, f.userUID, nil, nil)
+	rows, err = f.st.SumFlows(ctx, f.userUID, PostedOnly, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestAssetSale(t *testing.T) {
 
 	// A sale at cost (no gain or loss) is not in the report.
 	f.create(f.tx("asset_sale", "10", "THB", f.pay, &f.gold))
-	if rows, err := f.st.SumFlows(ctx, f.userUID, nil, nil); err != nil || len(rows) != 0 {
+	if rows, err := f.st.SumFlows(ctx, f.userUID, PostedOnly, nil, nil); err != nil || len(rows) != 0 {
 		t.Errorf("SumFlows without gain/loss = %+v, %v", rows, err)
 	}
 }
@@ -107,7 +107,7 @@ func TestAssetSaleZeroPrincipal(t *testing.T) {
 	if got.AmountMinor != 0 || got.Amount != "0.00" || got.GainLossValue() != 12000 {
 		t.Fatalf("stored = amount %q/%d gain %v", got.Amount, got.AmountMinor, got.GainLoss)
 	}
-	rows, err := f.st.SumFlows(ctx, f.userUID, nil, nil)
+	rows, err := f.st.SumFlows(ctx, f.userUID, PostedOnly, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

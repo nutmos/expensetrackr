@@ -57,6 +57,22 @@ afterwards: the new app then keeps running.
   sudo docker exec expensetrackr-db dropdb -U expense expense_failed_<time>
   ```
 
+### If Caddy is misconfigured
+
+A change to the Caddyfile, the site address, the origin certificate or the
+Caddy version is checked with `caddy validate` before the app is stopped. If
+it is not valid, the deploy fails and nothing is changed. CI runs the same
+check on the Caddyfile (`make caddy-check`).
+
+If the site does not answer through a new configuration that passed the check,
+the last working one is started again and the deploy fails. **The new app keeps
+running**: only Caddy goes back.
+
+Each configuration is kept in `~/expensetrackr/caddy/<hash>/`, including the
+origin certificate's private key, readable only by the deploy user.
+`caddy/last-good` links to the last working one. Old directories are not
+removed; you can delete those that `last-good` does not link to.
+
 ### If a deploy is interrupted
 
 The deploy runs in the background on the instance and the workflow only

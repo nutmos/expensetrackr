@@ -1,6 +1,6 @@
 ---
 name: expensetrackr-api
-description: Use the expensetrackr HTTP JSON API to log expenses, income, transfers (including cross-currency), asset purchases, returns on investment (dividends, interest), asset sales (with a gain or loss) and debt repayments (credit card bills, loan instalments), check account balances, list or filter transactions, and manage categories in a running expensetrackr server. Use it whenever the user asks to record, look up, correct or delete their money movements or balances in expensetrackr.
+description: Use the expensetrackr HTTP JSON API to log expenses, income, transfers (including cross-currency), asset purchases, returns on investment (dividends, interest), asset sales (with a gain or loss) and debt repayments (credit card bills, loan instalments), plan future ones and confirm them, check account balances, list or filter transactions, and manage categories in a running expensetrackr server. Use it whenever the user asks to record, look up, correct or delete their money movements or balances in expensetrackr.
 ---
 
 # expensetrackr API
@@ -30,6 +30,10 @@ authoritative spec is `GET /api/openapi.yaml` (no login needed).
   asks, which moves the balance by the difference, but never deleted (409
   `beginning_balance_undeletable`). A transaction dated before it moves it
   back automatically.
+- **Planned = not happened yet**: send `"status":"planned"`; a future date
+  alone is posted and moves the balances now.
+- **Don't record a payment twice.** Before recording one or importing a
+  statement, check for it: see [Planned transactions](#planned-transactions-and-duplicates).
 - **Talk in names, not uids.** Use uids in API calls only; show users account
   and category names, amounts and dates unless they ask for ids.
 - **Protect credentials.** Read them from `EXPENSETRACKR_USERNAME` /
@@ -134,6 +138,8 @@ The balances move automatically in the same DB transaction.
 | `interest_amount`, `fee_amount` | repay_debt only, optional: interest and other fees paid on top of the principal (`amount`), in `currency`. The account pays amount + interest + fees; the debt goes down by `amount` only. Counted as expenses. Only when the user separates them |
 | `spent_at` | RFC 3339 **with offset**: `2026-10-06T21:06:00+08:00` (no date-only, no naive times) |
 | `note` | optional, ≤ 1000 chars |
+| `status` | `posted` (default) or `planned` (not happened yet: no balance moves until posted; `spent_at` is when it is due) |
+| `auto_post` | planned only: `true` (default) posted by the server on its date; `false` waits to be confirmed |
 
 ```bash
 # Expense: 120.50 THB lunch paid from Wallet
@@ -193,6 +199,34 @@ Use `jq -n --arg` (as above) to build bodies so names and notes are escaped
 correctly. Read the response and confirm to the user in words, e.g. "Logged
 120.50 THB for lunch from Wallet on 6 Oct."
 
+### Planned transactions and duplicates
+
+Before recording a payment that has happened, or importing a statement, look
+for it on the same balance: a planned transaction near its date and amount, or
+a posted one (an automatic plan is posted by the server on its date).
+
+```bash
+# planned ones, any date (a manual one may be overdue), and what is posted near the date
+curl -sS -b "$JAR" -c "$JAR" "$BASE/api/transactions?status=planned&balance_uid=$WALLET_UID" \
+  | jq -r '.transactions[] | [.uid, .spent_at, .amount, .currency, .note, .auto_post] | @tsv'
+curl -sS -b "$JAR" -c "$JAR" "$BASE/api/transactions?balance_uid=$WALLET_UID&from=2026-10-01&to=2026-10-11" \
+  | jq -r '.transactions[] | [.uid, .spent_at, .amount, .currency, .note] | @tsv'
+```
+
+- **Planned match:** confirm it instead of creating. If the real amount (or
+  anything else) differs, update it first (step 4), then confirm.
+
+  ```bash
+  curl -sS -b "$JAR" -c "$JAR" -X POST "$BASE/api/transactions/$TX_UID/confirm" \
+    -H 'Content-Type: application/json' -d '{"spent_at":"2026-10-06T12:30:00+08:00"}' \
+    | jq '{status, amount, account, spent_at}'
+  ```
+
+  The body is optional (default: the planned time if past, else now).
+  Confirming a posted one changes nothing, so retrying is safe.
+- **Posted match:** already recorded; don't add it.
+- If it is unclear whether two are the same payment, ask the user.
+
 ### Cross-currency transfer
 
 When source and destination balances have different currencies, `amount` /
@@ -246,6 +280,12 @@ curl -sS -b "$JAR" -c "$JAR" -X POST "$BASE/api/transactions/bulk" -H 'Content-T
   -d "$(echo "$BODY" | jq '.dry_run=false')" | jq '{created, skipped, failed}'
 ```
 
+A dry run does not detect planned or already posted transactions (only a
+repeated `import_ref`). Match each row as in
+[Planned transactions](#planned-transactions-and-duplicates) first and leave
+matched rows out: confirm the planned ones (with the statement's date; update
+the amount first if it differs).
+
 Amounts are always positive: purchases and fees are `expense`; refunds and
 credits to a bank account or cash rebates / statement credits on a credit
 card are `income` (card debt goes down; `other_liability` is still rejected);
@@ -262,6 +302,8 @@ curl -sS -b "$JAR" -c "$JAR" \
   "$BASE/api/transactions?from=2026-10-01&to=2026-10-31&tz=Asia/Singapore&type=expense&limit=100" \
   | jq -r '.count, (.transactions[] | [.spent_at, .type, .amount, .currency, .account, .note] | @tsv)'
 ```
+
+The list has posted transactions only; add `status=planned` or `status=all`.
 
 Other filters: `category_uid=<uid>`, `type=income|transfer|asset_purchase|return_on_investment|asset_sale|repay_debt|balance_adjustment|beginning_balance`.
 `limit` is 1–5000 (default **500**; if `count` equals the limit there may be
@@ -296,6 +338,8 @@ echo "$TX" \
   | jq '{note, version, updated_at}'
 ```
 
+- `status` and `auto_post` are kept when left out; `"status":"posted"` posts
+  a planned transaction.
 - **428** `version_required` → you forgot `If-Match`; add it.
 - **409** `version_conflict` → someone (or a transaction moving the balance)
   changed it; the body has `current`. Re-read, re-apply **the same change**,

@@ -112,14 +112,11 @@ func ConvertBalanceMovement(m BalanceMovement, target string, rate *big.Rat) (*M
 	scale := targetScale(target)
 	var firstErr error
 	minor := func(amount string) *big.Int {
-		r, ok := new(big.Rat).SetString(amount)
-		if !ok {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("invalid amount %q", amount)
-			}
-			return new(big.Int)
+		v, err := convertAmount(amount, rate, scale)
+		if err != nil && firstErr == nil {
+			firstErr = err
 		}
-		return roundToMinor(r.Mul(r, rate), scale)
+		return v
 	}
 	conv := func(amount string) string { return money.FormatBigAmount(minor(amount), scale) }
 
@@ -146,6 +143,28 @@ func ConvertBalanceMovement(m BalanceMovement, target string, rate *big.Rat) (*M
 		return nil, firstErr
 	}
 	return out, nil
+}
+
+// convertAmount is a decimal amount at rate, in minor units of scale (0 on
+// error).
+func convertAmount(amount string, rate *big.Rat, scale int) (*big.Int, error) {
+	r, ok := new(big.Rat).SetString(amount)
+	if !ok {
+		return new(big.Int), fmt.Errorf("invalid amount %q", amount)
+	}
+	return roundToMinor(r.Mul(r, rate), scale), nil
+}
+
+// currentValue is b's current value in minor units: a debt is negative.
+func currentValue(b balance.Balance) *big.Int {
+	v := new(big.Int)
+	if b.BalanceMinor != nil {
+		v.SetInt64(*b.BalanceMinor)
+	} else if b.DebtMinor != nil {
+		v.SetInt64(*b.DebtMinor)
+		v.Neg(v)
+	}
+	return v
 }
 
 // nextBoundary is the start of the period after the one t is in.
@@ -193,13 +212,8 @@ func BuildBalanceMovement(b balance.Balance, inRange, after []transaction.Transa
 		return f(v)
 	}
 
-	var current big.Int
-	if b.BalanceMinor != nil {
-		current.SetInt64(*b.BalanceMinor)
-	} else if b.DebtMinor != nil {
-		current.SetInt64(-*b.DebtMinor)
-	}
-	closing := new(big.Int).Set(&current)
+	current := currentValue(b)
+	closing := new(big.Int).Set(current)
 	for _, tx := range after {
 		closing.Sub(closing, valueDelta(b, tx))
 	}
@@ -230,7 +244,7 @@ func BuildBalanceMovement(b balance.Balance, inRange, after []transaction.Transa
 		Report: BalanceMovementID,
 		Balance: BalanceRef{
 			UID: b.UID, Name: b.Name, Type: b.Type, Kind: b.Type.Kind(),
-			Currency: b.Currency, Hidden: b.Hidden, Amount: shown(&current),
+			Currency: b.Currency, Hidden: b.Hidden, Amount: shown(current),
 		},
 		From:          start.Format(time.RFC3339),
 		To:            end.Format(time.RFC3339),

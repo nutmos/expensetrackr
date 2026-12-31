@@ -1,5 +1,5 @@
 import { inflateSync } from "node:zlib";
-import { test, expect, rowWith } from "./fixtures";
+import { test, expect, rowWith, type Api } from "./fixtures";
 
 // The drawing commands of a PDF made by the browser, as text.
 function pdfContent(pdf: Buffer): string {
@@ -11,6 +11,12 @@ function pdfContent(pdf: Buffer): string {
     at = end + "endstream".length;
   }
   return out;
+}
+
+// Plans a transaction that waits to be confirmed, so the server's own job
+// never posts it during a test.
+async function planTransaction(api: Api, input: Record<string, unknown>): Promise<void> {
+  await api.createTransaction({ ...input, status: "planned", auto_post: false });
 }
 
 test.describe("reports", () => {
@@ -516,5 +522,116 @@ test.describe("reports", () => {
     await expect(body.locator(".movement-table tbody tr")).toHaveCount(5);
     await hoverEnd();
     await expect(body.locator(".lc-tip-row")).toHaveCount(1); // only Wallet is known that day
+  });
+
+  test("budgets show planned spending apart from spent (issue #407) @mobile", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "1000.00" });
+    const travel = { balance_uid: wallet.uid, currency: "USD", spent_at: "2026-03-10T12:00:00Z" };
+    const budget = async (name: string, spent: string, planned?: string) => {
+      const cat = await api.createCategory({ name, budget: "100", budget_currency: "USD" });
+      await api.createTransaction({ ...travel, type: "expense", category_uid: cat.uid, amount: spent });
+      if (planned) await planTransaction(api, { ...travel, type: "expense", category_uid: cat.uid, amount: planned });
+    };
+    await budget("Coffee", "25.00");
+    await budget("Food", "40.00", "20.00");
+    const body = page.locator("#report-body");
+    const row = (name: string) => body.getByRole("listitem").filter({ hasText: name });
+    const width = async (name: string, part: string) => (await row(name).locator(part).boundingBox())!.width;
+
+    await page.goto("/reports/budgets?month=2026-03");
+    // Nothing planned: the row is as it always was.
+    await expect(row("Coffee").locator(".bar-value span")).toHaveText(["25.00 · 25%", "75.00 left"]);
+    await expect(row("Coffee").locator(".bar-planned")).toHaveCount(0);
+    // Planned: said in text, and drawn after spent, half as wide.
+    await expect(row("Food").locator(".bar-value span")).toHaveText(["40.00 · 40%", "60.00 left", "+ 20.00 planned"]);
+    expect(await width("Food", ".bar-planned") / await width("Food", ".bar-fill:not(.bar-planned)")).toBeCloseTo(0.5, 1);
+    await expect(body).not.toContainText("over");
+
+    // Together over budget: the bars make room, and it is said for the month too.
+    await budget("Travel", "70.00", "45.50");
+    await page.reload();
+    await expect(row("Travel").locator(".bar-value span")).toHaveText(
+      ["70.00 · 70%", "30.00 left", "+ 45.50 planned", "15.50 over with planned"]);
+    await expect(body).toContainText("1 category goes over budget with planned spending.");
+    await expect(body.locator(".bar-limit")).toHaveCount(3);
+    const track = (await row("Travel").locator(".bar-track").boundingBox())!;
+    const planned = (await row("Travel").locator(".bar-planned").boundingBox())!;
+    expect(planned.x + planned.width).toBeCloseTo(track.x + track.width, 0);
+
+    // Overspent already: planned adds to it, without a second warning.
+    await budget("Gifts", "120.00", "5.00");
+    await page.reload();
+    await expect(row("Gifts").locator(".bar-value span")).toHaveText(["120.00 · 120%", "20.00 over", "+ 5.00 planned"]);
+    await expect(body).toContainText("1 category is over budget.");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+
+  test("balance movement projects planned transactions as a dashed line (issue #409)", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const card = await api.createBalance({ name: "Card", type: "credit_card", currency: "USD", debt: "10.00", limit: "500.00" });
+    const bank = await api.createBalance({ name: "Bank", currency: "USD", balance: "80.00" });
+    const food = await api.createCategory({ name: "Food" });
+    const pay = await api.createCategory({ name: "Pay", type: "income" });
+    const inDays = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
+    const shown = (n: number) =>
+      new Date(inDays(n)).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).replace("Sept", "Sep");
+    const url = (uids: string[], from: number, to: number) =>
+      `/reports/balance-movement?balance=${uids.join(",")}&interval=day&from=${inDays(from).slice(0, 10)}&to=${inDays(to).slice(0, 10)}`;
+    const body = page.locator("#report-body");
+    const recorded = body.locator(".lc-dot:not(.lc-projected)"), projected = body.locator(".lc-dot.lc-projected");
+    const rows = body.locator(".movement-table tbody tr");
+    const noOverflow = async () =>
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+    const plan = { currency: "USD", balance_uid: wallet.uid };
+    await planTransaction(api, { ...plan, type: "expense", category_uid: food.uid, amount: "20.00", spent_at: inDays(-1) }); // its date has passed
+    await planTransaction(api, { ...plan, type: "transfer", to_balance_uid: card.uid, amount: "40.00", spent_at: inDays(2) });
+    await planTransaction(api, { ...plan, type: "income", category_uid: pay.uid, amount: "100.00", spent_at: inDays(4) });
+    await planTransaction(api, { ...plan, balance_uid: card.uid, type: "expense", category_uid: food.uid, amount: "75.00", spent_at: inDays(3) });
+
+    await page.goto(url([wallet.uid], -1, 5));
+    // The recorded line still stops at today (issue #319).
+    await expect(recorded).toHaveCount(2);
+    await expect(projected).toHaveCount(6);
+    await expect(body.locator(".lc-line.lc-projected")).toHaveCSS("stroke-dasharray", "5px, 5px");
+    await expect(body.locator(".report-projection")).toHaveText(
+      `Wallet: with 3 planned transactions, the lowest projected balance is −10.00 USD on ${shown(2)}, below zero.`);
+    await expect(body.locator(".lc-legend")).toHaveText("RecordedProjected");
+    await expect(body.locator(".report-summary")).toContainText("50.00");
+    await expect(body.getByRole("img", { name: `projected to be 90.00 USD on ${shown(5)}` })).toBeVisible();
+    await body.getByText("Show as a table").click();
+    await expect(rows).toHaveCount(7);
+    await expect(rows.nth(1).locator("td").last()).toHaveText("30.00"); // today: 50.00 recorded
+    await expect(rows.nth(3).locator("td").last()).toHaveText("−10.00");
+    await expect(rows.nth(3).locator("td").nth(4)).toHaveText(""); // nothing recorded yet
+    const box = (await body.locator(".lc-hit").boundingBox())!;
+    await body.locator(".lc-hit").hover({ position: { x: box.width - 3, y: 20 } });
+    await expect(body.locator(".lc-tip")).toContainText("Projected balance 90.00 USD");
+
+    // Compared: only the balances with something planned have a dashed line.
+    await page.goto(url([wallet.uid, card.uid, bank.uid], -1, 5));
+    await expect(body.locator(".lc-line:not(.lc-projected)")).toHaveCount(3);
+    await expect(body.locator(".lc-line.lc-projected")).toHaveCount(2);
+    await expect(body.locator(".report-projection").last()).toHaveText(
+      `Card: with 2 planned transactions, the highest projected debt is 45.00 USD on ${shown(3)}.`);
+    await body.getByText("Show as a table").click();
+    await expect(body.locator(".movement-table thead th")).toHaveText(["Day", "Bank", "Wallet", "Wallet (projected)", "Card", "Card (projected)"]);
+    await expect(rows).toHaveCount(7);
+    await body.locator(".lc-hit").hover({ position: { x: 150, y: 20 } });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await noOverflow();
+    await page.goto(url([wallet.uid], -1, 5));
+    await expect(projected).toHaveCount(6);
+    await noOverflow();
+
+    // After today there is a projection to draw, but only with something planned.
+    await page.goto(url([wallet.uid], 2, 5));
+    await expect(recorded).toHaveCount(0);
+    await expect(projected).toHaveCount(4);
+    await page.goto(url([bank.uid], 2, 5));
+    await expect(body).toContainText("This range is after today");
+    await page.goto(url([bank.uid], -1, 5));
+    await expect(recorded).toHaveCount(2);
+    await expect(body.locator(".lc-projected, .report-projection, .lc-legend")).toHaveCount(0);
   });
 });

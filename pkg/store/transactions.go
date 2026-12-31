@@ -15,6 +15,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
+	"github.com/nutmos/expensetrackr/pkg/user"
 	"github.com/nutmos/expensetrackr/pkg/validate"
 )
 
@@ -121,7 +122,7 @@ func setStatus(next, cur *transaction.Transaction) error {
 		}
 	}
 	if !next.Status.Valid() {
-		return validate.Field("status", "must be one of: posted, planned")
+		return validate.Field("status", fmt.Sprintf("must be one of: %s, %s", transaction.Posted, transaction.Planned))
 	}
 	if next.Status == transaction.Planned {
 		if !next.Type.CanBePlanned() {
@@ -149,8 +150,33 @@ func applyPostedSideEffects(ctx context.Context, tx *sql.Tx, userUID string, e t
 	return pullBeginningBalances(ctx, tx, userUID, e, now)
 }
 
-// ListFilter restricts List results. Zero values mean "no restriction".
+// StatusFilter selects transactions by status. The zero value is PostedOnly,
+// so a query that does not choose never counts a planned transaction.
+type StatusFilter int
+
+const (
+	PostedOnly StatusFilter = iota
+	PlannedOnly
+	AnyStatus
+)
+
+// cond is the SQL condition of f, starting with AND ("" for AnyStatus). An
+// unknown filter means posted, like the zero value.
+func (f StatusFilter) cond() string {
+	switch f {
+	case AnyStatus:
+		return ""
+	case PlannedOnly:
+		return ` AND status = '` + string(transaction.Planned) + `'`
+	default:
+		return ` AND status = '` + string(transaction.Posted) + `'`
+	}
+}
+
+// ListFilter restricts List results. Zero values mean "no restriction",
+// except Status: planned transactions are listed only on request.
 type ListFilter struct {
+	Status      StatusFilter
 	From        *time.Time       // inclusive
 	To          *time.Time       // inclusive
 	Type        transaction.Type // "" = all
@@ -216,9 +242,9 @@ const selectCols = `id, uid, type, amount_minor, amount_scale, currency, balance
 	gain_loss_minor, entire_asset_sale, splits, close_account, status, auto_post`
 
 // List returns rows from transactions owned by userUID, newest first (by spend
-// time, then ID).
+// time, then ID). Only posted ones unless f.Status says otherwise.
 func (s *Store) List(ctx context.Context, userUID string, f ListFilter) ([]transaction.Transaction, error) {
-	query := `SELECT ` + selectCols + ` FROM transactions WHERE user_uid = $1`
+	query := `SELECT ` + selectCols + ` FROM transactions WHERE user_uid = $1` + f.Status.cond()
 	args := []any{userUID}
 	// arg appends v and returns its placeholder ($2, $3, ...).
 	arg := func(v any) string {
@@ -266,6 +292,57 @@ func (s *Store) List(ctx context.Context, userUID string, f ListFilter) ([]trans
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// DueTransaction is a planned transaction the server has to post, with its
+// owner.
+type DueTransaction struct {
+	UserUID string
+	transaction.Transaction
+}
+
+// ListDueAutoPost returns at most limit planned transactions with auto_post
+// and spent_at at or before now, of all active users, oldest first. A disabled
+// user's stay planned until the account is active again. after continues from
+// the cursor returned before; next is nil after the last batch.
+func (s *Store) ListDueAutoPost(ctx context.Context, now time.Time, after *ListCursor, limit int) (due []DueTransaction, next *ListCursor, err error) {
+	// auto_post is set on planned rows only, and names the partial index.
+	query := `SELECT user_uid, ` + selectCols + ` FROM transactions
+		WHERE auto_post AND spent_at_utc <= $1
+		AND EXISTS (SELECT 1 FROM users u WHERE u.uid = transactions.user_uid AND u.status = $2)`
+	args := []any{now.UTC(), string(user.StatusActive)}
+	if after != nil {
+		query += ` AND (spent_at_utc, id) > ($3, $4)`
+		args = append(args, time.Unix(after.SpentAtUnix, 0).UTC(), after.ID)
+	}
+	query += ` ORDER BY spent_at_utc, id LIMIT ` + strconv.Itoa(limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list due transactions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d DueTransaction
+		if d.Transaction, err = scan(leadingScanner{rows, &d.UserUID}); err != nil {
+			return nil, nil, err
+		}
+		due = append(due, d)
+	}
+	if len(due) == limit {
+		c := cursorOf(due[limit-1].Transaction)
+		next = &c
+	}
+	return due, next, rows.Err()
+}
+
+// leadingScanner scans one column selected before those its caller knows.
+type leadingScanner struct {
+	r     scanner
+	first any
+}
+
+func (l leadingScanner) Scan(dest ...any) error {
+	return l.r.Scan(append([]any{l.first}, dest...)...)
 }
 
 // MaxSearchTerms is the most words a search may have.

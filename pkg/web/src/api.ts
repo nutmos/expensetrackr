@@ -323,6 +323,24 @@ export interface BalanceMovementReport {
   points: ReportMovementPoint[];
   converted: ReportMovementAmounts | null;
   conversion: ReportConversion;
+  /** With ?projected=true only; null when the range ends before today. */
+  projection?: ReportMovementProjection | null;
+}
+
+export interface ReportProjectedPoint {
+  date: string;
+  end_date: string;
+  amount: string;
+  count: number;
+}
+
+/** Recorded amounts from today on, plus the planned transactions (issue #409). */
+export interface ReportMovementProjection {
+  count: number;
+  low: ReportMovementExtreme;
+  high: ReportMovementExtreme;
+  points: ReportProjectedPoint[];
+  converted: { currency: string; low: ReportMovementExtreme; high: ReportMovementExtreme; points: ReportProjectedPoint[] } | null;
 }
 
 /** A balance movement's amounts in another currency, all at one rate. */
@@ -354,6 +372,10 @@ export interface ReportBudget {
   other_currencies: string[];
   unconverted: { currency: string; amount: string; amount_minor: string }[];
   error: string | null;
+  planned: string;
+  planned_minor: string;
+  planned_count: number;
+  planned_unconverted: { currency: string; amount: string; amount_minor: string }[];
 }
 
 export interface BudgetsReport {

@@ -191,6 +191,7 @@ jobs:
         run: |
           bash -n deploy/lightsail/deploy.sh
           shellcheck --severity=error deploy/lightsail/deploy.sh
+      - run: make caddy-check
 
   # The one check the `main` ruleset requires (.github/rulesets/main.json,
   # issue #210): it fails when any job above failed or was cancelled, so a

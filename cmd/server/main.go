@@ -17,6 +17,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/api"
 	"github.com/nutmos/expensetrackr/pkg/fx"
 	"github.com/nutmos/expensetrackr/pkg/helper"
+	"github.com/nutmos/expensetrackr/pkg/posting"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/web"
 )
@@ -52,6 +53,21 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 	}
 }
 
+// startBackground runs run in its own goroutine. stop cancels its context and
+// waits for it to return.
+func startBackground(run func(context.Context)) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		run(ctx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == resetPasswordCmd {
 		os.Exit(runResetPassword(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
@@ -78,7 +94,8 @@ func main() {
 	defer st.Close()
 
 	commit := buildCommit(revision, debug.ReadBuildInfo)
-	srv := newHTTPServer(*addr, (&api.Server{Store: st, Static: web.Static(), FX: &fx.Client{BaseURL: *fxURL, FallbackURL: *fxFallbackURL, Cache: st}, TrustedProxies: proxies, Commit: commit}).Router())
+	rates := &fx.Client{BaseURL: *fxURL, FallbackURL: *fxFallbackURL, Cache: st}
+	srv := newHTTPServer(*addr, (&api.Server{Store: st, Static: web.Static(), FX: rates, TrustedProxies: proxies, Commit: commit}).Router())
 
 	go func() {
 		log.Printf("expense-service (commit %s) listening on http://%s", cmp.Or(commit, "unknown"), *addr)
@@ -86,6 +103,10 @@ func main() {
 			log.Fatalf("listen: %v", err)
 		}
 	}()
+
+	// Posts due planned transactions; stopped before st is closed.
+	stopPosting := startBackground((&posting.Job{Poster: posting.Poster{Store: st, FX: rates}}).Run)
+	defer stopPosting()
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

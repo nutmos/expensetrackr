@@ -56,7 +56,7 @@ func TestRepayDebtCharges(t *testing.T) {
 	f.want(f.pay, "927.50", 3)
 	f.want(f.card, "40.00", 2)
 
-	rows, err := f.st.SumFlows(ctx, f.userUID, nil, nil)
+	rows, err := f.st.SumFlows(ctx, f.userUID, PostedOnly, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestRepayDebtCharges(t *testing.T) {
 
 	// A repayment without charges is not in the report.
 	f.create(f.tx("repay_debt", "10", "THB", f.pay, &f.card))
-	if rows, err := f.st.SumFlows(ctx, f.userUID, nil, nil); err != nil || len(rows) != 0 {
+	if rows, err := f.st.SumFlows(ctx, f.userUID, PostedOnly, nil, nil); err != nil || len(rows) != 0 {
 		t.Errorf("SumFlows without charges = %+v, %v", rows, err)
 	}
 }
