@@ -400,10 +400,14 @@ func searchCond(term string, arg func(any) string) string {
 		like(`currency`),
 		like(`to_currency`),
 		like(`foreign_currency`),
-		`EXISTS (SELECT 1 FROM balances b WHERE b.user_uid = $1 AND b.uid IN (transactions.balance_uid, transactions.to_balance_uid) AND ` + like(`b.name`) + `)`,
+		// Two uncorrelated subqueries, so each runs once per search and not
+		// once per transaction.
+		`balance_uid IN (SELECT b.uid FROM balances b WHERE b.user_uid = $1 AND ` + like(`b.name`) + `)`,
+		`to_balance_uid IN (SELECT b.uid FROM balances b WHERE b.user_uid = $1 AND ` + like(`b.name`) + `)`,
 		`category_uid::text IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `)`,
-		// Splits: their notes and the names of their categories.
-		`EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE ` + like(`sp->>'note'`) + `
+		// Splits: their notes and the names of their categories. The NULL
+		// check skips the subquery for the many rows that are not split.
+		`splits IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE ` + like(`sp->>'note'`) + `
 			OR sp->>'category_uid' IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `))`,
 	}
 	if n, ok := searchNumber(term); ok {
@@ -412,7 +416,7 @@ func searchCond(term string, arg func(any) string) string {
 			`amount_minor::numeric / power(10::numeric, amount_scale) = `+v,
 			`to_amount_minor::numeric / power(10::numeric, to_amount_scale) = `+v,
 			`foreign_amount_minor::numeric / power(10::numeric, foreign_amount_scale) = `+v,
-			`EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE (sp->>'amount_minor')::numeric / power(10::numeric, amount_scale) = `+v+`)`,
+			`splits IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE (sp->>'amount_minor')::numeric / power(10::numeric, amount_scale) = `+v+`)`,
 		)
 	}
 	return `(` + strings.Join(conds, ` OR `) + `)`
