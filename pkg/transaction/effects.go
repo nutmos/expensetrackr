@@ -17,30 +17,30 @@ func (e Transaction) Effects() []Effect {
 		if e.AdjustmentDirection != nil && *e.AdjustmentDirection == Decrease {
 			amt = -amt
 		}
-		return []Effect{{BalanceUID: e.BalanceUID, Field: "balance_uid", Delta: amt, ByAmount: true}}
+		return []Effect{{BalanceUID: e.BalanceUID, Field: FieldBalanceUID, Delta: amt, ByAmount: true}}
 	case Income, ReturnOnInvestment: // ROI: the linked asset is not moved
-		return []Effect{{BalanceUID: e.BalanceUID, Field: "balance_uid", Delta: amt}}
+		return []Effect{{BalanceUID: e.BalanceUID, Field: FieldBalanceUID, Delta: amt}}
 	case AssetSale:
 		// The account receives the proceeds (principal + gain, or principal
 		// - loss); the sold asset goes down by the principal only.
-		out := []Effect{{BalanceUID: e.BalanceUID, Field: "balance_uid", Delta: amt + e.GainLossValue()}}
+		out := []Effect{{BalanceUID: e.BalanceUID, Field: FieldBalanceUID, Delta: amt + e.GainLossValue()}}
 		if e.ToBalanceUID != nil {
-			out = append(out, Effect{BalanceUID: *e.ToBalanceUID, Field: "to_balance_uid", Delta: -amt})
+			out = append(out, Effect{BalanceUID: *e.ToBalanceUID, Field: FieldToBalanceUID, Delta: -amt})
 		}
 		return out
 	case Transfer, AssetPurchase, RepayDebt:
 		// repay_debt: the account also pays the interest and fees; only the
 		// principal (amount) reduces the debt.
-		out := []Effect{{BalanceUID: e.BalanceUID, Field: "balance_uid", Delta: -(amt + e.ChargesMinor())}}
+		out := []Effect{{BalanceUID: e.BalanceUID, Field: FieldBalanceUID, Delta: -(amt + e.ChargesMinor())}}
 		if e.ToBalanceUID != nil {
 			to := amt
 			if e.ToAmountMinor != nil {
 				to = *e.ToAmountMinor // cross-currency transfer: in to_currency
 			}
-			out = append(out, Effect{BalanceUID: *e.ToBalanceUID, Field: "to_balance_uid", Delta: to, Currency: e.DestinationCurrency()})
+			out = append(out, Effect{BalanceUID: *e.ToBalanceUID, Field: FieldToBalanceUID, Delta: to, Currency: e.DestinationCurrency()})
 		}
 		return out
 	default: // expense ("" is treated as expense, as elsewhere)
-		return []Effect{{BalanceUID: e.BalanceUID, Field: "balance_uid", Delta: -amt}}
+		return []Effect{{BalanceUID: e.BalanceUID, Field: FieldBalanceUID, Delta: -amt}}
 	}
 }

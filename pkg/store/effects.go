@@ -97,7 +97,7 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 			}
 			if want := effectCurrency(*next, ef); b.Currency != want {
 				msg := fmt.Sprintf("balance %q is in %s but the transaction is in %s; the currencies must match", b.Name, b.Currency, want)
-				if ef.Field == "to_balance_uid" && next.Type == transaction.Transfer {
+				if ef.Field == transaction.FieldToBalanceUID && next.Type == transaction.Transfer {
 					msg = fmt.Sprintf("balance %q is in %s but to_currency is %s", b.Name, b.Currency, want)
 				}
 				return validate.NewFieldError(ef.Field, msg)

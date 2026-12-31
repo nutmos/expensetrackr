@@ -464,7 +464,7 @@ type ConversionRate struct {
 //	                           amount may be 0)
 type Effect struct {
 	BalanceUID UID
-	Field      string // "balance_uid" or "to_balance_uid" (for error messages)
+	Field      string // FieldBalanceUID or FieldToBalanceUID (for error messages)
 	Delta      int64  // signed value change in minor units of Currency
 	Currency   string // currency of Delta ("" = the transaction currency)
 	// ByAmount means Delta changes the balance's amount as shown (balance
