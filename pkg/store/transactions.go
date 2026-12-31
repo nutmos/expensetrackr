@@ -411,7 +411,7 @@ func searchCond(term string, arg func(any) string) string {
 		`to_balance_uid IN (SELECT b.uid FROM balances b WHERE b.user_uid = $1 AND ` + like(`b.name`) + `)`,
 		`category_uid::text IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `)`,
 		// Splits: their notes and the names of their categories. The NULL
-		// check skips the subquery for the many rows that are not split.
+		// check lets Postgres skip the subquery for rows that are not split.
 		`splits IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE ` + like(`sp->>'note'`) + `
 			OR sp->>'category_uid' IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `))`,
 	}
