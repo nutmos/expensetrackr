@@ -1,3 +1,4 @@
+#!/bin/sh
 # The stub server. N is what it answers with, SCHEMA the schema version it
 # knows, BAD=1 makes it never healthy, SLOW delays the start.
 set -eu

@@ -191,7 +191,7 @@ jobs:
         run: |
           bash -n deploy/lightsail/deploy.sh
           bash -n deploy/lightsail/backup.sh
-          shellcheck --severity=warning deploy/lightsail/deploy.sh deploy/lightsail/backup.sh
+          shellcheck --severity=warning deploy/lightsail/*.sh deploy/lightsail/test/*.sh deploy/lightsail/test/stub/*.sh
       - run: make caddy-check
 
   # The image on a real Postgres: it gets healthy and serves, and the data an
