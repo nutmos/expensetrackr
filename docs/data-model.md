@@ -3,7 +3,7 @@
 [← Back to the README](../README.md) · [All docs](README.md)
 
 Transactions and their fields, transaction types, balances, categories,
-users, amounts, dates and the database schema.
+users, amounts, dates and the [database schema](#database-schema).
 
 Transactions are stored in the Postgres table **`transactions`**, with index
 `transactions_user_spent_idx` on `(user_uid, spent_at_utc DESC, id DESC)` (see
@@ -489,9 +489,17 @@ accepts any RFC 3339 offset.
 
 ## Database schema
 
-The app uses **Postgres** (since the move from SQLite; see below). The whole
-schema is one **baseline (version 1)**, defined in `pkg/store/schema.go`;
-versioning lives in `pkg/store/migrate.go`.
+The diagram shows the 11 Postgres tables at schema version 16. Solid blue
+lines mark foreign keys to `users.uid`. Dashed orange lines show references
+the application resolves, including the source and destination balances
+of a transfer.
+
+![ExpenseTrackr schema v16 showing user ownership, transactions, exchange rates and database metadata](schema-v16.svg)
+
+[Open the full-size diagram](schema-v16.svg)
+
+The database starts with the [version 1 schema](../pkg/store/schema.go)
+and applies the [migrations](../pkg/store/migrate.go) in order.
 
 - **Types:** `uuid` uids, `timestamptz` times (shown as RFC 3339 UTC in JSON),
   `jsonb` for preferences and the per-user category list, `boolean`, `date`,
