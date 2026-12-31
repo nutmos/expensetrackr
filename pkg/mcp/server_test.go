@@ -59,7 +59,7 @@ func TestProtocol(t *testing.T) {
 	for _, tl := range tools {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	if got := strings.Join(names, ","); got != "list_balances,get_balance,create_balance,update_balance,list_categories,get_budgets,list_transactions,get_transaction,create_transaction,update_transaction,delete_transaction" {
+	if got := strings.Join(names, ","); got != "list_balances,get_balance,create_balance,update_balance,list_categories,get_budgets,list_transactions,get_transaction,create_transaction,update_transaction,confirm_transaction,delete_transaction" {
 		t.Fatalf("tools: %s", got)
 	}
 	if resps[1]["id"] != "two" {

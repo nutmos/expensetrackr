@@ -1,6 +1,6 @@
 ---
 name: expensetrackr-log-transaction
-description: Record a single expense, income, transfer, asset purchase, return on investment (dividend, interest), asset sale (selling shares, gold, at a gain or loss) or debt repayment (credit card bill, loan instalment) in expensetrackr with a personal API token. Use when the user asks to log, record, or add an expense, income, transfer, asset purchase, investment return, asset sale or debt repayment in expensetrackr.
+description: Record a single expense, income, transfer, asset purchase, return on investment (dividend, interest), asset sale (selling shares, gold, at a gain or loss) or debt repayment (credit card bill, loan instalment) in expensetrackr with a personal API token. Use when the user asks to log, record, or add an expense, income, transfer, asset purchase, investment return, asset sale or debt repayment in expensetrackr, including one that has not happened yet (planned) or confirming a planned one.
 ---
 
 # Log a transaction (expensetrackr)
@@ -17,6 +17,11 @@ live in `GET $BASE/api/openapi.yaml` and the Go types in `pkg/transaction`.
   Don't guess a time zone: use the user's offset (ask if unknown).
 - **Ask when the account (or category) is ambiguous** — zero matches or more
   than one. Don't create balances or categories unasked.
+- **Planned = not happened yet** (next month's rent, a bill due Friday): send
+  `"status":"planned"`. Without it the transaction is posted and the balances
+  move now, even with a future date.
+- **Don't record a payment twice.** Before logging one that happened, look for
+  it (step 4).
 - **Talk in names, not uids.** Use uids only in API calls; confirm back with
   account/category names, amounts and dates.
 - **Never create `balance_adjustment` or `beginning_balance`.** The server
@@ -156,11 +161,43 @@ amount). Category names are unique per type.
 | `splits` | expense / income only, optional: 2–50 parts `[{"amount":"120.50","category_uid":"…","note":"…"}, …]`, each with its own category (expense categories on an expense, income on income). Then omit `amount` (it is the sum; if sent it must equal it) and omit `category_uid`. Reports count each split under its category. Only when the user gives the parts |
 | `foreign_amount` + `foreign_currency` | optional, expense / income / asset_purchase / return_on_investment only, sent together: what it cost or paid in another currency (e.g. `"25.00"` + `"USD"` for a USD purchase charged as THB). Reference only, never moves a balance; `foreign_currency` must differ from `currency`. Only when the user gives it. |
 | `import_ref` | optional idempotency key (≤ 200 chars); usually omit for a one-off log. |
+| `status` | `posted` (default) or `planned`: not happened yet, no balance moves until it is posted. `spent_at` is then when it is due. |
+| `auto_post` | planned only: `true` (default) the server posts it on its date; `false` it waits to be confirmed (amount or date not certain). |
 
 Unknown JSON fields → **400**. Bodies must be `Content-Type: application/json`
 (**415** otherwise — plain `curl -d` without `-H` sends form-urlencoded).
 
-### 4. POST /api/transactions
+### 4. Look for it first, then POST /api/transactions
+
+For a payment that has happened, list the source balance's planned
+transactions (any date: a manual one may be overdue) and what was posted
+around the date:
+
+```bash
+etr_get "/api/transactions?status=planned&balance_uid=$WALLET_UID" \
+  | jq -r '.transactions[] | [.uid, .spent_at, .type, .amount, .currency, .note, .auto_post] | @tsv'
+etr_get "/api/transactions?balance_uid=$WALLET_UID&from=2026-10-01&to=2026-10-11" \
+  | jq -r '.transactions[] | [.uid, .spent_at, .type, .amount, .currency, .note] | @tsv'
+```
+
+Match on the same balance, a near date and a near amount; if unsure, ask.
+
+- **A planned one matches:** confirm it, don't POST. `spent_at` is when it
+  really happened (without a body: the planned time if past, else now). If the
+  real amount or anything else differs, update it first (GET, then PUT with
+  `If-Match`; see [expensetrackr-api](../expensetrackr-api/SKILL.md), "Edit"),
+  then confirm. Confirming a posted one changes nothing.
+
+  ```bash
+  curl -sS -H @"$HDR" -H 'Content-Type: application/json' -X POST \
+    "$BASE/api/transactions/$TX_UID/confirm" \
+    --data-binary '{"spent_at":"2026-10-06T12:30:00+08:00"}' \
+    | jq '{status, amount, account, spent_at}'
+  ```
+
+- **A posted one matches** (often an automatic plan the server already
+  posted): it is recorded. Tell the user; don't add another.
+- **Nothing matches:** POST it.
 
 ```bash
 post_tx() {
@@ -178,10 +215,20 @@ post_tx() {
 }
 ```
 
+For something that has not happened yet, add the two fields:
+
+```bash
+curl -sS -H @"$HDR" -H 'Content-Type: application/json' -X POST "$BASE/api/transactions" \
+  --data-binary "$(jq -n --arg b "$WALLET_UID" --arg c "$RENT_UID" \
+    '{status:"planned", auto_post:false, type:"expense", amount:"18000", currency:"THB",
+      balance_uid:$b, category_uid:$c, spent_at:"2027-02-01T09:00:00+07:00", note:"Rent"}')" \
+  | jq '{uid, status, auto_post, spent_at}'
+```
+
 Success is **201** with the record (`uid`, `version`, `ETag`, denormalized
 `account` / `to_account`, and for cross-currency: `to_amount`, `exchange_rate`,
 `rate_source`, `rate_date`, `conversion_rates`). Balances move in the same DB
-transaction.
+transaction (not for a `planned` one).
 
 ### 5. Confirm to the user in names
 
@@ -290,7 +337,12 @@ scripts/log-tx.sh repay_debt Wallet "Car Loan" 1000 THB --interest 125.50 --fee 
 scripts/log-tx.sh transfer "USD Account" Wallet 100 USD --to-amount 3361.50 --at 2026-10-12T10:00:00+08:00
 scripts/log-tx.sh return_on_investment Wallet Gold 250 THB --category Dividends --at 2026-10-09T10:00:00+08:00
 scripts/log-tx.sh asset_sale Wallet Gold 500 THB --gain-loss -35 --entire --category "Investment loss" --at 2026-10-10T10:00:00+08:00
+scripts/log-tx.sh expense  Wallet 18000 THB --category Rent --at 2027-02-01T09:00:00+07:00 --planned --manual
 ```
+
+`--planned` records something that has not happened yet (`--manual`: confirm it
+by hand instead of posting on its date). The script does not look for an
+existing one: do step 4 first.
 
 ## More
 

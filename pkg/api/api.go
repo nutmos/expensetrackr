@@ -2,6 +2,7 @@
 package api
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,6 +125,17 @@ func (s *Server) index(c *gin.Context) {
 // writing a 400 response and returning false on failure.
 func decodeBody(c *gin.Context, dst any, disallowUnknown bool) bool {
 	return decodeBodyLimit(c, dst, disallowUnknown, maxBodyBytes)
+}
+
+// decodeOptionalBody is decodeBody, refusing unknown fields, for a body that
+// may be left out: dst is then untouched.
+func decodeOptionalBody(c *gin.Context, dst any) bool {
+	body := bufio.NewReader(c.Request.Body)
+	if _, err := body.Peek(1); errors.Is(err, io.EOF) {
+		return true
+	}
+	c.Request.Body = io.NopCloser(body)
+	return decodeBody(c, dst, true)
 }
 
 // decodeBodyLimit is decodeBody with a custom body size limit.

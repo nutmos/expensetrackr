@@ -4,7 +4,7 @@
 
 Agent skills shipped in [`skills/`](../skills) and how agents authenticate.
 For MCP clients (Claude Desktop, Claude Code, Cursor, ...) there is also an
-MCP server with tools to list, get, create, update and delete transactions:
+MCP server with tools to list, get, create, update, confirm and delete transactions:
 see [MCP server](mcp.md).
 
 [`skills/expensetrackr-api/`](../skills/expensetrackr-api/SKILL.md) is an agent

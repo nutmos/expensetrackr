@@ -148,6 +148,7 @@ How a run works:
 | `balances.spec.ts` | Add (asset and credit card), totals, validation, edit (balance adjustment), balance page, hide/show, delete with transactions |
 | `categories.spec.ts` | Add, rename, delete, duplicate name |
 | `transactions.spec.ts` | Expense, income and transfer through the form and their effect on balances, edit, delete, validation, search and type filters in the URL, back/forward |
+| `planned.spec.ts`, `planned-list.spec.ts` | Planning a transaction from the form; the Planned list, its marks and totals, and Confirm |
 | `reports.spec.ts` | Income & expenses, assets & liabilities, balance transactions |
 | `settings.spec.ts` | Base currency, currencies you use (limits the currency pickers), password change, API token create/use/revoke |
 | `mobile.spec.ts` | `@mobile`: phone layout (no sideways scrolling, the bottom bar and Add button) and adding an expense; also run on a Pixel 7 (project `mobile`) |
@@ -255,7 +256,7 @@ built-in `GITHUB_TOKEN` (`contents: write`); no secrets are needed.
 Paths are relative to the repo root (the module root).
 
 ```
-cmd/server/main.go                 entry point: flags, open DB, HTTP server, graceful shutdown
+cmd/server/main.go                 entry point: flags, open DB, HTTP server, posting job, graceful shutdown
 pkg/money/                         exact amounts: decimal string <-> integer minor units
   amount.go                        ParseAmount (> 0), ParseNonNegative (>= 0), ParseSigned, FormatAmount
   big.go                           FormatBigAmount, RescaleMinor (arbitrary-precision sums)
@@ -271,7 +272,10 @@ pkg/category/                      category domain model (Type expense|income, I
 pkg/user/                          user profile model: Input, Validate, ApplyPatch, Preferences (typed JSON settings), Identity
 pkg/balance/                       balance domain model + per-type validation (no I/O)
   balance.go                       Type, Balance, Input, Validate, ComputeTotals
-pkg/report/                        reports (no I/O): Catalog, BuildIncomeExpense, BuildAssetsLiabilities, BuildBalanceTransactions, BuildBalanceMovement, BuildBudgets (docs/reports.md)
+pkg/report/                        reports (no I/O): Catalog, BuildIncomeExpense, BuildAssetsLiabilities, BuildBalanceTransactions, BuildBalanceMovement, BuildMovementProjection, BuildBudgets (docs/reports.md)
+pkg/posting/                       shared by handlers and the server's background work (no SQL, no gin)
+  posting.go                       Attach (resolve balances, category, exchange rate), Poster.Post (post a planned transaction)
+  job.go                           Job: posts due automatic planned transactions every minute, with retry backoff
 pkg/store/                         persistence (Postgres via pgx, database/sql)
   store.go                         Store, Open, Close; errors shared by every table (ErrNotFound, ErrVersionConflict, ...), WriteOptions
   transactions.go                  table "transactions": Create, List, Get(ByUID), UpdateWith, DeleteWith
