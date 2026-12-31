@@ -18,6 +18,33 @@ const (
 	MaxSplitNoteLen = 200
 )
 
+// Field names of CreateInput (and SplitInput) as clients send them, used as
+// the keys of validation errors. Keep them equal to the structs' json tags,
+// which cannot refer to constants.
+const (
+	FieldType                = "type"
+	FieldCurrency            = "currency"
+	FieldAmount              = "amount"
+	FieldBalanceUID          = "balance_uid"
+	FieldToBalanceUID        = "to_balance_uid"
+	FieldCategoryUID         = "category_uid"
+	FieldSpentAt             = "spent_at"
+	FieldNote                = "note"
+	FieldStatus              = "status"
+	FieldImportRef           = "import_ref"
+	FieldToAmount            = "to_amount"
+	FieldToCurrency          = "to_currency"
+	FieldForeignAmount       = "foreign_amount"
+	FieldForeignCurrency     = "foreign_currency"
+	FieldAdjustmentDirection = "adjustment_direction"
+	FieldSplits              = "splits"
+	FieldInterestAmount      = "interest_amount"
+	FieldFeeAmount           = "fee_amount"
+	FieldCloseAccount        = "close_account"
+	FieldGainLoss            = "gain_loss"
+	FieldEntireAssetSale     = "entire_asset_sale"
+)
+
 // Split is one part of a split expense or income: an amount in the
 // transaction currency with its own category (and an optional note). The
 // transaction amount is the sum of its splits; reports count each split

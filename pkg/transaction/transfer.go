@@ -46,11 +46,11 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 	}
 	rawTo := strings.TrimSpace(string(in.ToAmount))
 	if tc := money.NormalizeCode(in.ToCurrency); tc != "" && tc != dst.Currency {
-		return validate.Field("to_currency", fmt.Sprintf("must be %s, the currency of the destination balance %q", dst.Currency, dst.Name))
+		return validate.Field(FieldToCurrency, fmt.Sprintf("must be %s, the currency of the destination balance %q", dst.Currency, dst.Name))
 	}
 	if src.Currency != e.Currency {
 		// Same message the store gives; checked first so no rate is fetched.
-		return validate.Field("balance_uid", fmt.Sprintf(
+		return validate.Field(FieldBalanceUID, fmt.Sprintf(
 			"balance %q is in %s but the transaction is in %s; the currencies must match", src.Name, src.Currency, e.Currency))
 	}
 	toScale, _ := money.MinorUnits(dst.Currency)
@@ -59,10 +59,10 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 		if rawTo != "" {
 			m, err := money.ParseAmount(rawTo, toScale)
 			if err != nil {
-				return validate.Field("to_amount", err.Error())
+				return validate.Field(FieldToAmount, err.Error())
 			}
 			if m != e.AmountMinor {
-				return validate.Field("to_amount", "must equal amount (or be omitted) when both balances use the same currency")
+				return validate.Field(FieldToAmount, "must equal amount (or be omitted) when both balances use the same currency")
 			}
 		}
 		return nil
@@ -83,7 +83,7 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 	if rawTo != "" {
 		m, err := money.ParseAmount(rawTo, toScale)
 		if err != nil {
-			return validate.Field("to_amount", err.Error())
+			return validate.Field(FieldToAmount, err.Error())
 		}
 		amt, r, source := money.FormatAmount(m, toScale), fx.ManualRate(e.AmountMinor, fromScale, m, toScale), RateSourceManual
 		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource = &m, &amt, &r, &source
@@ -103,7 +103,7 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 	}
 	m, err := fx.Convert(e.AmountMinor, fromScale, q.Rate, toScale)
 	if err != nil {
-		return validate.Field("amount", err.Error())
+		return validate.Field(FieldAmount, err.Error())
 	}
 	amt, r, source, date := money.FormatAmount(m, toScale), q.Rate, q.Source, q.Date
 	e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource, e.RateDate = &m, &amt, &r, &source, &date

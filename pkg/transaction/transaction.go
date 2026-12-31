@@ -153,7 +153,7 @@ func (in CreateInput) Validate() (Transaction, error) {
 // import_ref are not allowed.
 func (in CreateInput) ValidateAdjustment() (Transaction, error) {
 	if t := normalizeType(in.Type); t != "" && t != BalanceAdjustment {
-		return Transaction{}, validate.Field("type", ErrAdjustmentTypeChange)
+		return Transaction{}, validate.Field(FieldType, ErrAdjustmentTypeChange)
 	}
 	in.Type = string(BalanceAdjustment)
 	return in.validate(BalanceAdjustment)
@@ -166,7 +166,7 @@ func (in CreateInput) ValidateAdjustment() (Transaction, error) {
 // which knows the stored row.
 func (in CreateInput) ValidateBeginningBalance() (Transaction, error) {
 	if t := normalizeType(in.Type); t != "" && t != BeginningBalance {
-		return Transaction{}, validate.Field("type", ErrBeginningBalanceTypeChange)
+		return Transaction{}, validate.Field(FieldType, ErrBeginningBalanceTypeChange)
 	}
 	in.Type = string(BeginningBalance)
 	return in.validate(BeginningBalance)
@@ -182,7 +182,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	// cur is the normalized currency even when it is invalid, so later checks
 	// (validateForeign) compare against what the user sent.
 	cur := money.NormalizeCode(in.Currency)
-	fieldsErr.AddErr("currency", exp.SetCurrency(in.Currency))
+	fieldsErr.AddErr(FieldCurrency, exp.SetCurrency(in.Currency))
 	exponent, known := money.MinorUnits(cur)
 
 	// With splits, amount may be omitted: it is their sum (validateSplits).
@@ -200,24 +200,24 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 		}
 		minor, err := parse(string(in.Amount), exponent)
 		if err != nil {
-			fieldsErr.AddErr("amount", err)
+			fieldsErr.AddErr(FieldAmount, err)
 		} else {
 			exp.AmountMinor = minor
 			exp.Amount = money.FormatAmount(minor, exponent)
 		}
 	} else if strings.TrimSpace(string(in.Amount)) == "" {
-		fieldsErr.Add("amount", "is required")
+		fieldsErr.Add(FieldAmount, "is required")
 	}
 
 	okType, typeErr := exp.SetType(in.Type, fixed)
-	fieldsErr.AddErr("type", typeErr)
+	fieldsErr.AddErr(FieldType, typeErr)
 	tt := exp.Type
 
-	fieldsErr.AddErr("balance_uid", exp.SetBalanceUID(in.BalanceUID))
+	fieldsErr.AddErr(FieldBalanceUID, exp.SetBalanceUID(in.BalanceUID))
 
 	// to_balance_uid is only checked once the type is known.
 	if okType {
-		fieldsErr.AddErr("to_balance_uid", exp.SetToBalanceUID(in.ToBalanceUID, exp.Type))
+		fieldsErr.AddErr(FieldToBalanceUID, exp.SetToBalanceUID(in.ToBalanceUID, exp.Type))
 	}
 
 	// Splits; checked before the category, which a split transaction may
@@ -241,32 +241,32 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	cat := common_type.NormalizeUID(in.CategoryUID)
 	if len(in.Splits) > 0 {
 		if cat != "" {
-			fieldsErr.Add("category_uid", errSplitCategory)
+			fieldsErr.Add(FieldCategoryUID, errSplitCategory)
 		}
 	} else if cat == "" {
 		if okType && tt.NeedsCategory() {
-			fieldsErr.Add("category_uid", "is required for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
+			fieldsErr.Add(FieldCategoryUID, "is required for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
 		}
 	} else if okType && tt == RepayDebt && exp.ChargesMinor() == 0 {
-		if !fieldsErr.Has("interest_amount") {
-			if !fieldsErr.Has("fee_amount") {
-				fieldsErr.Add("category_uid", errRepayCategory)
+		if !fieldsErr.Has(FieldInterestAmount) {
+			if !fieldsErr.Has(FieldFeeAmount) {
+				fieldsErr.Add(FieldCategoryUID, errRepayCategory)
 			}
 		}
 	} else if okType && tt == AssetSale && exp.GainLossValue() == 0 {
-		if !fieldsErr.Has("gain_loss") {
-			fieldsErr.Add("category_uid", errSaleCategory)
+		if !fieldsErr.Has(FieldGainLoss) {
+			fieldsErr.Add(FieldCategoryUID, errSaleCategory)
 		}
 	} else if okType && !tt.NeedsCategory() && tt != RepayDebt && tt != AssetSale {
-		fieldsErr.Add("category_uid", "is not allowed for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
+		fieldsErr.Add(FieldCategoryUID, "is not allowed for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
 	} else if !cat.Valid() {
-		fieldsErr.Add("category_uid", "must be a UUID (the uid of a category)")
+		fieldsErr.Add(FieldCategoryUID, "must be a UUID (the uid of a category)")
 	} else {
 		exp.CategoryUID = &cat
 	}
 
 	if t, err := ParseTimestamp(in.SpentAt); err != nil {
-		fieldsErr.AddErr("spent_at", err)
+		fieldsErr.AddErr(FieldSpentAt, err)
 	} else {
 		exp.SpentTime = t
 		exp.SpentAt = t.Truncate(time.Second).Format(time.RFC3339)
@@ -274,10 +274,10 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 
 	if okType && tt != Transfer {
 		if strings.TrimSpace(string(in.ToAmount)) != "" {
-			fieldsErr.Add("to_amount", "is only allowed when type is transfer")
+			fieldsErr.Add(FieldToAmount, "is only allowed when type is transfer")
 		}
 		if strings.TrimSpace(in.ToCurrency) != "" {
-			fieldsErr.Add("to_currency", "is only allowed when type is transfer")
+			fieldsErr.Add(FieldToCurrency, "is only allowed when type is transfer")
 		}
 	}
 
@@ -291,12 +291,12 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	}
 	if !tt.HasDirection() || !okType {
 		if dir != "" {
-			fieldsErr.Add("adjustment_direction", "is only allowed when editing a balance_adjustment or beginning_balance")
+			fieldsErr.Add(FieldAdjustmentDirection, "is only allowed when editing a balance_adjustment or beginning_balance")
 		}
 	} else if dir == "" {
-		fieldsErr.Add("adjustment_direction", "is required for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " ")+" (increase or decrease)")
+		fieldsErr.Add(FieldAdjustmentDirection, "is required for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " ")+" (increase or decrease)")
 	} else if dir != string(Increase) && dir != string(Decrease) {
-		fieldsErr.Add("adjustment_direction", "must be increase or decrease")
+		fieldsErr.Add(FieldAdjustmentDirection, "must be increase or decrease")
 	} else {
 		d := Direction(dir)
 		exp.AdjustmentDirection = &d
@@ -305,9 +305,9 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	// An omitted status stays "" until ResolveStatus.
 	if in.Status != nil {
 		if st := Status(helper.Normalize(*in.Status)); st != "" && !st.Valid() {
-			fieldsErr.Add("status", fmt.Sprintf("must be one of: %s, %s", Posted, Planned))
+			fieldsErr.Add(FieldStatus, fmt.Sprintf("must be one of: %s, %s", Posted, Planned))
 		} else if st == Planned && okType && !tt.CanBePlanned() {
-			fieldsErr.Add("status", "cannot be planned for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
+			fieldsErr.Add(FieldStatus, "cannot be planned for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
 		} else {
 			exp.Status = st
 		}
@@ -315,17 +315,17 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 
 	var msg string
 	exp.Note, msg = validate.Text(in.Note, false, MaxNoteLen)
-	fieldsErr.Add("note", msg)
+	fieldsErr.Add(FieldNote, msg)
 
 	// A nil ImportRef means none (create) / keep the stored ref (PUT).
 	if in.ImportRef != nil {
 		if ref := strings.TrimSpace(*in.ImportRef); ref != "" {
 			if tt.ServerRecorded() {
-				fieldsErr.Add("import_ref", "is not allowed for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
+				fieldsErr.Add(FieldImportRef, "is not allowed for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
 			} else if msg := validate.TooLong(ref, MaxImportRefLen); msg != "" {
-				fieldsErr.Add("import_ref", msg)
+				fieldsErr.Add(FieldImportRef, msg)
 			} else if strings.ContainsFunc(ref, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-				fieldsErr.Add("import_ref", "must not contain control characters")
+				fieldsErr.Add(FieldImportRef, "must not contain control characters")
 			} else {
 				exp.ImportRef = &ref
 			}
@@ -373,27 +373,27 @@ func validateForeign(in CreateInput, tt Type, cur string, fieldsErr validate.Fie
 	}
 	if !tt.AllowsForeignAmount() {
 		if rawAmt != "" {
-			fieldsErr.Add("foreign_amount", errForeignTypes)
+			fieldsErr.Add(FieldForeignAmount, errForeignTypes)
 		}
 		if fc != "" {
-			fieldsErr.Add("foreign_currency", errForeignTypes)
+			fieldsErr.Add(FieldForeignCurrency, errForeignTypes)
 		}
 		return
 	}
 	if fc == "" {
-		fieldsErr.Add("foreign_currency", "is required when foreign_amount is set")
+		fieldsErr.Add(FieldForeignCurrency, "is required when foreign_amount is set")
 		return
 	}
 	_, exponent, msg := money.ParseCurrency(in.ForeignCurrency)
 	known := msg == ""
 	if !known {
-		fieldsErr.Add("foreign_currency", msg)
+		fieldsErr.Add(FieldForeignCurrency, msg)
 	} else if fc == cur {
-		fieldsErr.Add("foreign_currency",
+		fieldsErr.Add(FieldForeignCurrency,
 			"must differ from currency (omit foreign_amount and foreign_currency for a transaction in its own currency)")
 	}
 	if rawAmt == "" {
-		fieldsErr.Add("foreign_amount", "is required when foreign_currency is set")
+		fieldsErr.Add(FieldForeignAmount, "is required when foreign_currency is set")
 		return
 	}
 	if !known {
@@ -401,7 +401,7 @@ func validateForeign(in CreateInput, tt Type, cur string, fieldsErr validate.Fie
 	}
 	minor, err := money.ParseAmount(rawAmt, exponent)
 	if err != nil {
-		fieldsErr.AddErr("foreign_amount", err)
+		fieldsErr.AddErr(FieldForeignAmount, err)
 		return
 	}
 	if fc == cur {
@@ -431,30 +431,30 @@ func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, s
 		return
 	}
 	if okType && !tt.AllowsSplits() {
-		fieldsErr.Add("splits", errSplitTypes)
+		fieldsErr.Add(FieldSplits, errSplitTypes)
 		return
 	}
 	if len(in.Splits) < MinSplits {
-		fieldsErr.Add("splits",
+		fieldsErr.Add(FieldSplits,
 			fmt.Sprintf("must have at least %d items (for a single amount, send amount and category_uid instead)", MinSplits))
 		return
 	}
 	if len(in.Splits) > MaxSplits {
-		fieldsErr.Add("splits", fmt.Sprintf("must have at most %d items", MaxSplits))
+		fieldsErr.Add(FieldSplits, fmt.Sprintf("must have at most %d items", MaxSplits))
 		return
 	}
 	splits := make([]Split, len(in.Splits))
 	var sum int64
 	ok := true
 	for i, sp := range in.Splits {
-		key := func(f string) string { return fmt.Sprintf("splits[%d].%s", i, f) }
+		key := func(f string) string { return fmt.Sprintf("%s[%d].%s", FieldSplits, i, f) }
 		if known {
 			minor, err := money.ParseAmount(string(sp.Amount), exponent)
 			if err != nil {
-				fieldsErr.AddErr(key("amount"), err)
+				fieldsErr.AddErr(key(FieldAmount), err)
 				ok = false
 			} else if sum > math.MaxInt64-minor {
-				fieldsErr.Add("splits", "the sum of the split amounts is out of range")
+				fieldsErr.Add(FieldSplits, "the sum of the split amounts is out of range")
 				ok = false
 			} else {
 				sum += minor
@@ -462,21 +462,21 @@ func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, s
 				splits[i].Amount = money.FormatAmount(minor, exponent)
 			}
 		} else if strings.TrimSpace(string(sp.Amount)) == "" {
-			fieldsErr.Add(key("amount"), "is required")
+			fieldsErr.Add(key(FieldAmount), "is required")
 			ok = false
 		}
 		cat := common_type.NormalizeUID(sp.CategoryUID)
 		if cat == "" {
-			fieldsErr.Add(key("category_uid"), "is required")
+			fieldsErr.Add(key(FieldCategoryUID), "is required")
 			ok = false
 		} else if !cat.Valid() {
-			fieldsErr.Add(key("category_uid"), "must be a UUID (the uid of a category)")
+			fieldsErr.Add(key(FieldCategoryUID), "must be a UUID (the uid of a category)")
 			ok = false
 		}
 		splits[i].CategoryUID = cat
 		note, msg := validate.Text(sp.Note, false, MaxSplitNoteLen)
 		if msg != "" {
-			fieldsErr.Add(key("note"), msg)
+			fieldsErr.Add(key(FieldNote), msg)
 			ok = false
 		}
 		splits[i].Note = note
@@ -487,8 +487,8 @@ func validateSplits(in CreateInput, tt Type, okType bool, exponent int, known, s
 	if splitAmount {
 		exp.AmountMinor = sum
 		exp.Amount = money.FormatAmount(sum, exponent)
-	} else if !fieldsErr.Has("amount") && exp.AmountMinor != sum {
-		fieldsErr.Add("amount",
+	} else if !fieldsErr.Has(FieldAmount) && exp.AmountMinor != sum {
+		fieldsErr.Add(FieldAmount,
 			fmt.Sprintf("must equal the sum of the split amounts (%s), or be omitted", money.FormatAmount(sum, exponent)))
 		return
 	}
@@ -514,7 +514,7 @@ func validateCharges(in CreateInput, tt Type, exponent int, known bool, fieldsEr
 	if tt.AllowsCharges() {
 		exp.CloseAccount = in.CloseAccount
 	} else if in.CloseAccount {
-		fieldsErr.Add("close_account", errChargesTypes)
+		fieldsErr.Add(FieldCloseAccount, errChargesTypes)
 	}
 	for _, c := range []struct {
 		field  string
@@ -522,8 +522,8 @@ func validateCharges(in CreateInput, tt Type, exponent int, known bool, fieldsEr
 		amount **string
 		minor  **int64
 	}{
-		{"interest_amount", in.InterestAmount, &exp.InterestAmount, &exp.InterestAmountMinor},
-		{"fee_amount", in.FeeAmount, &exp.FeeAmount, &exp.FeeAmountMinor},
+		{FieldInterestAmount, in.InterestAmount, &exp.InterestAmount, &exp.InterestAmountMinor},
+		{FieldFeeAmount, in.FeeAmount, &exp.FeeAmount, &exp.FeeAmountMinor},
 	} {
 		raw := strings.TrimSpace(string(c.raw))
 		if raw == "" {
@@ -575,41 +575,41 @@ func validateSaleResult(in CreateInput, tt Type, exponent int, known bool, field
 	raw := strings.TrimSpace(string(in.GainLoss))
 	if !tt.AllowsSaleResult() {
 		if raw != "" {
-			fieldsErr.Add("gain_loss", errSaleTypes)
+			fieldsErr.Add(FieldGainLoss, errSaleTypes)
 		}
 		if in.EntireAssetSale {
-			fieldsErr.Add("entire_asset_sale", errSaleTypes)
+			fieldsErr.Add(FieldEntireAssetSale, errSaleTypes)
 		}
 		return
 	}
 	exp.EntireAssetSale = in.EntireAssetSale
-	badAmount := fieldsErr.Has("amount")
+	badAmount := fieldsErr.Has(FieldAmount)
 	zeroPrincipal := !badAmount && known && strings.TrimSpace(string(in.Amount)) != "" && exp.AmountMinor == 0
 	if raw == "" || !known {
 		if zeroPrincipal {
-			fieldsErr.Add("gain_loss", errSaleZeroPrincipal)
+			fieldsErr.Add(FieldGainLoss, errSaleZeroPrincipal)
 		}
 		return
 	}
 	minor, err := money.ParseSigned(raw, exponent)
 	if err != nil {
-		fieldsErr.AddErr("gain_loss", err)
+		fieldsErr.AddErr(FieldGainLoss, err)
 		return
 	}
 	if zeroPrincipal && minor <= 0 {
-		fieldsErr.Add("gain_loss", errSaleZeroPrincipal)
+		fieldsErr.Add(FieldGainLoss, errSaleZeroPrincipal)
 		return
 	}
 	if minor == 0 {
 		return
 	}
 	if !badAmount && minor < 0 && -minor > exp.AmountMinor {
-		fieldsErr.Add("gain_loss",
+		fieldsErr.Add(FieldGainLoss,
 			"a loss may not be larger than the principal (amount): the account cannot receive less than 0")
 		return
 	}
 	if minor > 0 && exp.AmountMinor > math.MaxInt64-minor {
-		fieldsErr.Add("gain_loss", "amount + gain_loss is out of range")
+		fieldsErr.Add(FieldGainLoss, "amount + gain_loss is out of range")
 		return
 	}
 	amt := money.FormatAmount(minor, exponent)
@@ -625,10 +625,10 @@ func (e *Transaction) AttachPaymentBalance(b balance.Balance) error {
 		tt = Expense
 	}
 	if b.UID == "" || !SourceAllowed(tt, b.Type) {
-		return validate.Field("balance_uid", sourceRule(tt))
+		return validate.Field(FieldBalanceUID, sourceRule(tt))
 	}
 	if e.BalanceUID != "" && !e.BalanceUID.Matches(b.UID.String()) {
-		return validate.Field("balance_uid", "does not match the resolved balance")
+		return validate.Field(FieldBalanceUID, "does not match the resolved balance")
 	}
 	e.BalanceUID = b.UID
 	e.Account = b.Name
@@ -665,13 +665,13 @@ const errDestTypes = "is only allowed when type is transfer, asset_purchase, ret
 // e.Type (see DestinationAllowed) and sets the destination snapshot.
 func (e *Transaction) AttachDestinationBalance(b balance.Balance) error {
 	if !e.Type.HasDestination() || e.ToBalanceUID == nil {
-		return validate.Field("to_balance_uid", errDestTypes)
+		return validate.Field(FieldToBalanceUID, errDestTypes)
 	}
 	if b.UID == "" || !e.ToBalanceUID.Matches(b.UID.String()) {
-		return validate.Field("to_balance_uid", "does not match any balance")
+		return validate.Field(FieldToBalanceUID, "does not match any balance")
 	}
 	if !DestinationAllowed(e.Type, b.Type) {
-		return validate.Field("to_balance_uid", destinationRule(e.Type))
+		return validate.Field(FieldToBalanceUID, destinationRule(e.Type))
 	}
 	uid, name := b.UID, b.Name
 	e.ToBalanceUID, e.ToAccount = &uid, &name
@@ -722,7 +722,7 @@ func (e *Transaction) AttachSplitCategories(cats map[UID]category.Category) erro
 	fieldsErr := validate.Fields{}
 	want := e.categoryType()
 	for i, sp := range e.Splits {
-		key := fmt.Sprintf("splits[%d].category_uid", i)
+		key := fmt.Sprintf("%s[%d].%s", FieldSplits, i, FieldCategoryUID)
 		c, ok := cats[sp.CategoryUID]
 		if !ok {
 			fieldsErr.Add(key, "does not match any category")
@@ -743,11 +743,11 @@ func (e *Transaction) AttachSplitCategories(cats map[UID]category.Category) erro
 // when needed.
 func (e *Transaction) AttachCategory(c category.Category) error {
 	if e.CategoryUID == nil || c.UID == "" || !e.CategoryUID.Matches(c.UID.String()) {
-		return validate.Field("category_uid", "does not match any category")
+		return validate.Field(FieldCategoryUID, "does not match any category")
 	}
 	want := e.categoryType()
 	if string(c.Type) != want {
-		return validate.Field("category_uid", fmt.Sprintf("must be an %s category (this one is %s)", want, c.Type))
+		return validate.Field(FieldCategoryUID, fmt.Sprintf("must be an %s category (this one is %s)", want, c.Type))
 	}
 	uid := c.UID
 	e.CategoryUID = &uid
