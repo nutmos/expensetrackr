@@ -71,7 +71,7 @@ vulncheck: ## Report known vulnerabilities reachable from the code (govulncheck)
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 .PHONY: versions-check
-versions-check: ## Fail if the Postgres or Go versions written in different files differ.
+versions-check: ## Fail if the Postgres, Caddy or Go versions written in different files differ.
 	dev/check-versions.sh
 
 .PHONY: vet

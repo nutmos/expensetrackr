@@ -54,7 +54,7 @@ make test         # go test ./...
 | `test-race` | `web`, then `go test -race ./...` with `CGO_ENABLED=1` (needs a C compiler) |
 | `e2e`       | `build`, then the end-to-end tests in `e2e/` (needs Node and Postgres; see below). `E2E_ARGS` passes Playwright options |
 | `vulncheck` | `govulncheck ./...`: known vulnerabilities your code can reach |
-| `versions-check` | fails if the Postgres versions (`compose.yaml`, workflows, `deploy.sh`) or the Go versions (`go.mod`, `Dockerfile`) differ |
+| `versions-check` | fails if the Postgres versions (`compose.yaml`, workflows, `deploy.sh`), the Caddy versions (deploy test Dockerfile and `deploy.sh`) or the Go versions (`go.mod`, `Dockerfile`) differ |
 | `vet`       | `go vet ./...`                                              |
 | `fmt`       | `gofmt -s -w cmd pkg`                                       |
 | `fmt-check` | fails if any file needs gofmt                               |

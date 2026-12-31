@@ -71,7 +71,7 @@ DB_REPLACED=expensetrackr-db-replaced
 # Container logs are on the same disk as the database. The driver is named
 # because the limits are options of this one.
 LOG_OPTS=(--log-driver json-file --log-opt max-size=10m --log-opt max-file=3)
-CADDY_IMAGE=caddy:2.10-alpine
+CADDY_IMAGE=caddy:2.10.2-alpine
 # Dumps made before a deploy: the newest KEEP_BACKUPS always, and those of the
 # last KEEP_BACKUP_DAYS days up to MAX_BACKUPS in all, so that a day of many
 # deploys (there have been 15) does not push out the days before it and cannot
