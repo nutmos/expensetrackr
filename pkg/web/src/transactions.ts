@@ -25,6 +25,8 @@ interface TransactionPayload {
   currency: string;
   balance_uid: string;
   spent_at: string;
+  status: Transaction["status"];
+  auto_post: boolean;
   note: string;
   to_balance_uid?: string;
   to_amount?: string;
@@ -179,6 +181,62 @@ function updatePreview() {
   let text = v ? "Will be saved as " + shownTime(v) : "Enter a date and time";
   if (v && editing && shownTime(v) !== shownTime(editing.spent_at)) text += ` (was ${shownTime(editing.spent_at)})`;
   $("#spent-at-preview").textContent = text;
+  updatePlanned();
+}
+
+// ---- Planned (docs/planned-transactions.md) -------------------------------
+// The Planned switch is offered when the date and time are later than now,
+// and always for a transaction that is planned already.
+const plannedBox = $input("#planned");
+let plannedByHand: boolean | null = null; // set by the user, or null
+let plannedLost = false; // it was on until the date moved out of the future
+// How the entered time compares with now; kept while it is half typed.
+let spentLater = false, spentAfterToday = false;
+
+function resetPlanned() {
+  plannedByHand = null;
+  plannedLost = spentLater = spentAfterToday = false;
+  plannedBox.checked = false;
+  $input("#auto_post").checked = true;
+}
+
+// Show, hide and set the switch after a change of date or type. A new
+// transaction dated after today is planned until the user says otherwise;
+// an edited one keeps its status until then.
+function updatePlanned() {
+  const day = spentDateInput.value;
+  const d = parseLocalInput(day, spentTimeInput.value);
+  if (d && !day.startsWith("0")) { // "0202-…": the year is being typed
+    spentLater = d.getTime() > Date.now();
+    spentAfterToday = day > toDateValue(new Date());
+  }
+  const wasPlanned = editing?.status === "planned";
+  const available = !SERVER_TYPES.has(currentType()) && (wasPlanned || spentLater);
+  plannedLost = !available && (plannedLost || plannedBox.checked);
+  plannedBox.checked = available && (plannedByHand ?? (editing ? wasPlanned : spentAfterToday));
+  $("#planned-field").hidden = !available;
+  showPlanned();
+}
+
+// What goes with the switch: the choice for the date, and the notes.
+function showPlanned() {
+  const on = plannedBox.checked;
+  $("#planned-choice").hidden = !on;
+  $("#fx-planned").hidden = !on;
+  // When the balances move, then how (EFFECT).
+  let when = "";
+  if (on) {
+    const at = composedSpentAt();
+    when = !$input("#auto_post").checked ? "Planned: the balances move once you confirm it, not when you save."
+      : !spentLater ? "Planned: its date has passed, so the balances move shortly after you save."
+      : `Planned: the balances move on ${at ? shownTime(at) : "that date"}, not when you save.`;
+    if (editing?.status === "posted") when += " Saving reverses what it already did to them.";
+  } else if (editing?.status === "planned") when = "No longer planned: the balances move when you save.";
+  else if (plannedLost) when = `Not planned, because the date is no longer in the future: ${editing ? "it stays recorded." : "the balances move when you save."}`;
+  else if (!editing && spentLater) when = "Not planned: the balances move when you save, although the date is still to come.";
+  const text = [when, EFFECT[currentType()]].filter(Boolean).join(" ");
+  const note = $("#auto-adjust-note"); // a live region: don't repeat the same text
+  if (note.textContent !== text) note.textContent = text;
 }
 
 // "DD MMM YYYY HH:mm" (12-hour on a 12-hour device) in the device's time
@@ -730,7 +788,6 @@ function applyType(keepFrom?: string, keepTo?: string) {
   const t = currentType();
   $("#balance-label").textContent = SOURCE_LABEL[t];
   $("#balance-hint").textContent = SOURCE_HINT[t];
-  $("#auto-adjust-note").textContent = EFFECT[t] || "";
   fillSelect($select("#balance_uid"), SOURCE_TYPES[t], keepFrom ?? $select("#balance_uid").value);
   const dest = DEST_TYPES[t];
   $("#to-field").hidden = !dest;
@@ -766,6 +823,7 @@ function applyType(keepFrom?: string, keepTo?: string) {
   updateDirectionHint();
   updateFx();
   updateTitle();
+  updatePlanned();
 }
 
 // The form's heading names the type (issue #284), so the type menu stays
@@ -937,6 +995,7 @@ async function enterForm(params: RouteParams, query?: URLSearchParams) {
   saleFrom = "gain";
   $input("#entire_asset_sale").checked = false;
   $input("#close_account").checked = false;
+  resetPlanned();
   setSplitting(false);
   Calc.reset(form);
   fxManual = false;
@@ -1014,6 +1073,7 @@ async function enterForm(params: RouteParams, query?: URLSearchParams) {
   saleFrom = "gain";
   $input("#entire_asset_sale").checked = !!e.entire_asset_sale;
   $input("#close_account").checked = !!e.close_account;
+  $input(e.status === "planned" && !e.auto_post ? "#manual_post" : "#auto_post").checked = true;
   applyType(e.balance_uid, e.to_balance_uid || "");
   syncCurrency();
   fillCategories(currentType(), e.category_uid || "");
@@ -1046,12 +1106,17 @@ async function submitTransaction(ev: SubmitEvent) {
   setStatus("");
 
   const type = currentType();
+  // Sent as shown, even if the time has passed since: a planned transaction
+  // may be dated in the past.
+  const planned = plannedBox.checked;
   const payload: TransactionPayload = {
     type,
     amount: $input("#amount").value.trim(),
     currency: $select("#currency").value.toUpperCase(),
     balance_uid: $select("#balance_uid").value.trim(),
     spent_at: composedSpentAt() || "",
+    status: planned ? "planned" : "posted",
+    auto_post: planned && $input("#auto_post").checked,
     note: $input("#note").value.trim(),
   };
   if (DEST_TYPES[type]) payload.to_balance_uid = $select("#to_balance_uid").value.trim();
@@ -1122,7 +1187,10 @@ async function submitTransaction(ev: SubmitEvent) {
       return;
     }
     if (!isEdit && type === "expense") rememberDefaults(payload.currency, payload.balance_uid);
-    App.setFlash("transactions", `${isEdit ? "Updated" : "Saved"} ${body.amount} ${body.currency} (${TYPE_LABEL[body.type] || body.type}).`, body.uid);
+    const what = `${body.amount} ${body.currency} (${TYPE_LABEL[body.type] || body.type})`;
+    App.setFlash("transactions", body.status === "planned"
+      ? `Saved as planned: ${what}, ${shownTime(body.spent_at)}. It is not listed until ${body.auto_post ? "it is posted" : "you confirm it"}.`
+      : `${editing?.status === "planned" ? "Recorded" : isEdit ? "Updated" : "Saved"} ${what}.`, body.uid);
     editing = null;
     App.returnToList(LIST, App.BALANCE_PAGE_RE);
   } catch (err) {
@@ -1698,6 +1766,13 @@ $input("#amount").addEventListener("input", () => { if (fxManual) { const p = fx
 // The market rate depends on the date only.
 spentDateInput.addEventListener("change", () => { updatePreview(); if (!fxManual) updateFx(); });
 spentTimeInput.addEventListener("change", updatePreview);
+plannedBox.addEventListener("change", () => {
+  plannedByHand = plannedBox.checked;
+  showPlanned();
+  // Recording a planned transfer looks its market rate up again: show it.
+  if (!plannedByHand && editing?.status === "planned" && !fxManual) updateFx(true);
+});
+for (const id of ["#auto_post", "#manual_post"]) $input(id).addEventListener("change", showPlanned);
 $input("#to_amount").addEventListener("input", () => { fxManual = true; fxGen++; const p = fxPair(); if (p) showManualRate(p); });
 $button("#fx-reset").addEventListener("click", () => { fxAuto(); updateFx(true); });
 // Picking a type replaces the picker in history, so Back (and Cancel /

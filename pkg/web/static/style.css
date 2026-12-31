@@ -141,6 +141,12 @@ td.note { color: var(--muted); min-width: 10em; max-width: 280px; overflow-wrap:
 .calc-preview:empty { display: none; }
 .inline-check { display: flex; flex-direction: row; align-items: center; gap: 6px; font-weight: 400; min-height: 38px; }
 .inline-check input { width: auto; margin: 0; }
+/* Planned transactions: the switch, and what happens on the date. */
+.planned-switch { font-weight: 600; align-self: flex-start; }
+#planned-choice { min-width: 0; margin: 4px 0 0; padding: 0 0 0 20px; border: 0; }
+#planned-choice legend { padding: 0; font-weight: 600; font-size: 0.9rem; }
+#planned-choice .inline-check { width: fit-content; }
+@media (pointer: coarse) { #planned-field .inline-check { min-height: 44px; } }
 .foreign-amt { display: block; font-size: 0.8rem; font-weight: 400; color: var(--muted); white-space: nowrap; }
 td.actions-cell { white-space: nowrap; }
 td.actions-cell > * + * { margin-left: 6px; }

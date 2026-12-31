@@ -251,9 +251,26 @@ to the user; it is still never rendered on the page.
   (mouse or trackpad) they are typed, with no pop-up picker, and show the
   browser's own format while being edited; on touch devices a tap opens the
   picker.
+- **Planned** (issue #403, see [Planned transactions](planned-transactions.md)):
+  a switch under the date, offered when the date and time are later than now, and
+  always for a transaction that is already planned. It is never offered for a
+  balance adjustment or beginning balance.
+  - On a new transaction it turns on when the date is after today (device time
+    zone) and off when it is not, until the user sets it by hand. On an edit
+    it never changes by itself. If the date moves out of the future on
+    one that was not planned already, the switch goes away and the note under the form
+    says that it is not planned.
+  - While it is on, **On the date** offers **Post automatically** (the default) or
+    **I’ll confirm it**.
+  - The note under the form says when the balances move: on the date, once
+    confirmed, or on saving when Planned is off. For a transfer between
+    currencies the received amount is marked as an estimate.
+  - The form always sends `status` and `auto_post`, so what it shows is what is
+    saved. The list shows recorded transactions only, so after saving a planned
+    one its message says "Saved as planned" and that it is not listed yet.
 - The add page remembers the last expense currency and account. Picking a
   balance fills in its currency (they must match).
-- Saving moves the balance(s); a note under the form explains the rules. Edits
+- Saving moves the balance(s), unless the transaction is planned; a note under the form explains the rules. Edits
   send the loaded version, and a conflict (the transaction changed in another
   tab) shows a message with a **Reload latest transaction** button.
 

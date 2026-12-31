@@ -201,13 +201,13 @@
           <div class="field" id="entire-field" hidden>
             <span class="field-label">Entire asset sale</span>
             <label class="inline-check"><input type="checkbox" id="entire_asset_sale" name="entire_asset_sale"> Sold the whole asset</label>
-            <small class="muted">Fills in the principal with the asset’s current amount (you can still change it). The asset is hidden from your balances after saving; it can be shown again from Balances.</small>
+            <small class="muted">Fills in the principal with the asset’s current amount (you can still change it). The asset is hidden from your balances once the sale is recorded; it can be shown again from Balances.</small>
             <small class="err" data-for="entire_asset_sale"></small>
           </div>
           <div class="field" id="close-field" hidden>
             <span class="field-label">Close the account</span>
             <label class="inline-check"><input type="checkbox" id="close_account" name="close_account"> Last repayment: close this account</label>
-            <small class="muted">Fills in the principal with the remaining debt (you can still change it). The card or loan is hidden from your balances after saving; it can be shown again from Balances.</small>
+            <small class="muted">Fills in the principal with the remaining debt (you can still change it). The card or loan is hidden from your balances once the repayment is recorded; it can be shown again from Balances.</small>
             <small class="err" data-for="close_account"></small>
           </div>
           <label id="to-field" hidden><span id="to-label">To (destination)</span>
@@ -221,6 +221,7 @@
             <input id="to_amount" data-calc="keypad" name="to_amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Amount received">
             <small class="muted"><span id="fx-rate"></span> <button type="button" class="linklike" id="fx-reset" hidden>Use market rate</button></small>
             <small class="muted" id="fx-note">Market rates are ECB reference rates from <a href="https://frankfurter.dev" target="_blank" rel="noopener">Frankfurter</a> (or <a href="https://github.com/fawazahmed0/exchange-api" target="_blank" rel="noopener">currency-api</a> for currencies the ECB does not publish). Type the amount yourself to use your own rate.</small>
+            <small class="muted" id="fx-planned" hidden>For a planned transfer this is an estimate: the market rate is looked up again when it is posted. An amount you typed is kept.</small>
             <span id="fx-conv" class="fx-conv" hidden aria-live="polite"></span>
             <small class="err" data-for="to_amount"></small>
             <small class="err" data-for="to_currency"></small>
@@ -271,6 +272,17 @@
             </div>
             <small class="muted" id="spent-at-preview"></small>
             <small class="err" data-for="spent_at"></small>
+          </div>
+          <div class="field" id="planned-field" hidden>
+            <label class="inline-check planned-switch"><input type="checkbox" id="planned" aria-describedby="planned-hint"> Planned</label>
+            <small class="muted" id="planned-hint">For something that has not happened yet: the balances stay as they are until it is posted.</small>
+            <small class="err" data-for="status"></small>
+            <fieldset id="planned-choice" hidden>
+              <legend>On the date</legend>
+              <label class="inline-check"><input type="radio" name="auto_post" id="auto_post" value="true" checked> Post automatically</label>
+              <label class="inline-check"><input type="radio" name="auto_post" id="manual_post" value="false"> I’ll confirm it</label>
+              <small class="err" data-for="auto_post"></small>
+            </fieldset>
           </div>
           <label>Note (optional)
             <input id="note" name="note" type="text" maxlength="1000" placeholder="Lunch with team">
