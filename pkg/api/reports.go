@@ -15,6 +15,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/fx"
+	"github.com/nutmos/expensetrackr/pkg/helper"
 	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/posting"
 	"github.com/nutmos/expensetrackr/pkg/report"
@@ -435,7 +436,7 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 	} else if !slices.Contains(report.Intervals, interval) {
 		fields["interval"] = "must be one of " + strings.Join(report.Intervals, ", ")
 	}
-	projected := strings.ToLower(strings.TrimSpace(c.Query("projected")))
+	projected := helper.Normalize(c.Query("projected"))
 	if projected != "" && projected != "true" && projected != "false" {
 		fields["projected"] = "must be true or false"
 	}

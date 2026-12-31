@@ -169,8 +169,9 @@ func TestServerRecordedStatus(t *testing.T) {
 			path := "/api/transactions/" + list["transactions"].([]any)[0].(map[string]any)["uid"].(string)
 			rec, got := putMerged(t, h, path, `{"status":"planned"}`)
 			fields, _ := got["fields"].(map[string]any)
-			if rec.Code != http.StatusUnprocessableEntity || fields["status"] == nil {
-				t.Errorf("planned: %d %s, want 422 on status", rec.Code, rec.Body)
+			want := "cannot be planned for a " + strings.ReplaceAll(typ, "_", " ")
+			if rec.Code != http.StatusUnprocessableEntity || fields["status"] != want {
+				t.Errorf("planned: %d %s, want 422 with status %q", rec.Code, rec.Body, want)
 			}
 			rec, got = putMerged(t, h, path, `{"status":"posted","auto_post":false}`)
 			if rec.Code != http.StatusOK {

@@ -323,8 +323,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 
 	// An omitted status stays "" until ResolveStatus.
 	if in.Status != nil {
-		if st := Status(helper.Normalize(*in.Status)); st == "" { // Do Nothing
-		} else if !st.Valid() {
+		if st := Status(helper.Normalize(*in.Status)); st != "" && !st.Valid() {
 			fieldsErr["status"] = fmt.Sprintf("must be one of: %s, %s", Posted, Planned)
 		} else if st == Planned && okType && !tt.CanBePlanned() {
 			fieldsErr["status"] = "cannot be planned for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")

@@ -770,7 +770,7 @@ func confirmTransactionTool(c *Client) Tool {
 			"One that is already posted is returned unchanged, so repeating is safe.",
 		InputSchema: obj(map[string]any{
 			"uid":      str("uid of the planned transaction."),
-			"spent_at": str("Optional: when it really happened, RFC 3339 with offset. Default: the planned time if it has passed, else now."),
+			"spent_at": str("Optional: when it really happened (not in the future), RFC 3339 with offset. Default: the planned time if it has passed, else now."),
 			"version":  map[string]any{"type": "integer", "minimum": 1, "description": "Optional: the version you showed the user; if the transaction changed since and is still planned, nothing is written."},
 		}, "uid"),
 		Idempotent: true,

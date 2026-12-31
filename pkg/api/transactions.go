@@ -182,17 +182,25 @@ func (s *Server) confirmTransaction(c *gin.Context) {
 	writeConfirmed(c, posted)
 }
 
-// confirmTime is the spent_at to post cur with: the one sent, else nil (keep
-// the planned time) if that has passed, else now in the planned offset.
+// confirmClockSkew is how far ahead of the server a confirmed spent_at may be:
+// clients send their own clock's "now".
+const confirmClockSkew = 5 * time.Minute
+
+// confirmTime is the spent_at to post cur with: the one sent (it has happened,
+// so not a future one), else nil (keep the planned time) if that has passed,
+// else now in the planned offset.
 func (s *Server) confirmTime(cur transaction.Transaction, in confirmInput) (*time.Time, error) {
+	now := s.Clock.Now()
 	if in.SpentAt != nil {
 		t, err := transaction.ParseTimestamp(*in.SpentAt)
 		if err != nil {
 			return nil, validate.Field("spent_at", err.Error())
 		}
+		if t.After(now.Add(confirmClockSkew)) {
+			return nil, validate.Field("spent_at", "cannot be in the future: confirming means it has happened")
+		}
 		return &t, nil
 	}
-	now := s.Clock.Now()
 	if !cur.SpentTime.After(now) {
 		return nil, nil
 	}

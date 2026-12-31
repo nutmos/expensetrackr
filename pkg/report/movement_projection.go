@@ -117,7 +117,7 @@ func BuildMovementProjection(b balance.Balance, inRange, after, planned []transa
 	for _, c := range changes {
 		if !c.at.Before(timerange.NextDay(day)) {
 			endOfDay()
-			day = c.at.In(end.Location())
+			day = timerange.StartOfDay(c.at.In(end.Location()))
 		}
 		running.Add(running, c.delta)
 	}

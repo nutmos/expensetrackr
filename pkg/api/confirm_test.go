@@ -84,7 +84,7 @@ func TestConfirmDate(t *testing.T) {
 		{"automatic ahead of its date", "2026-11-01T09:00:00+07:00", "", `{"spent_at":null}`, "2026-10-13T19:00:00+07:00"},
 		{"sent", "2026-11-01T09:00:00+07:00", manual, `{"spent_at":"2026-10-02T08:30:00.9+09:00"}`, "2026-10-02T08:30:00+09:00"},
 		{"sent replaces a passed time", dueAt, "", `{"spent_at":"2026-10-12T08:30:00+07:00"}`, "2026-10-12T08:30:00+07:00"},
-		{"sent in the future", dueAt, manual, `{"spent_at":"2026-12-01T08:30:00+07:00"}`, "2026-12-01T08:30:00+07:00"},
+		{"sent by a clock 5 minutes ahead", dueAt, manual, `{"spent_at":"2026-10-13T19:05:00+07:00"}`, "2026-10-13T19:05:00+07:00"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f.t = t
@@ -147,6 +147,7 @@ func TestConfirmRejected(t *testing.T) {
 		"no offset":          {`{"spent_at":"2026-10-09T09:00:00"}`, nil, http.StatusUnprocessableEntity},
 		"date only":          {`{"spent_at":"2026-10-09"}`, nil, http.StatusUnprocessableEntity},
 		"empty":              {`{"spent_at":""}`, nil, http.StatusUnprocessableEntity},
+		"in the future":      {`{"spent_at":"2026-10-13T19:05:01+07:00"}`, nil, http.StatusUnprocessableEntity},
 		"form":               {`spent_at=x`, map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, http.StatusUnsupportedMediaType},
 		"cross-site":         {"", map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusForbidden},
 		"cross-origin":       {"", map[string]string{"Origin": "https://evil.example"}, http.StatusForbidden},

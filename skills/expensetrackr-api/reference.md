@@ -298,7 +298,7 @@ manual change it recorded. A `beginning_balance` cannot be deleted (409
 ### Confirm: `POST /api/transactions/{uid}/confirm` → 200 + `ETag`
 
 Posts a planned transaction now, as it is. No body needed; `{"spent_at":"…"}`
-says when it really happened (otherwise the planned time if it has passed, else
+says when it really happened, not in the future (otherwise the planned time if it has passed, else
 now). A posted one is returned unchanged, so retrying is safe. Optional
 `If-Match` (409 if it changed while still planned). To change other fields too,
 use PUT with `"status":"posted"`.

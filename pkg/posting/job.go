@@ -112,8 +112,7 @@ func (j *Job) RunOnce(ctx context.Context) {
 
 // postDue posts one due transaction unless it is waiting for a retry.
 func (j *Job) postDue(ctx context.Context, row store.DueTransaction, now time.Time) {
-	last, failedBefore := j.failed[row.UID]
-	if failedBefore && last.version == row.Version && now.Sub(last.at) < last.delay-retrySlack {
+	if j.waiting(row.UID, row.Version, now) {
 		return
 	}
 	err := j.tryPost(ctx, row)
@@ -124,16 +123,30 @@ func (j *Job) postDue(ctx context.Context, row store.DueTransaction, now time.Ti
 	if ctx.Err() != nil {
 		return // shutting down
 	}
+	delay := j.recordFailure(row.UID, row.Version, now)
+	slog.Warn("planned transaction not posted", slog.String("uid", string(row.UID)),
+		slog.String("reason", reason(err)), slog.Duration("retry_in", delay))
+}
+
+// waiting reports whether uid failed at this version and its retry is not due
+// yet.
+func (j *Job) waiting(uid common_type.UID, version int64, now time.Time) bool {
+	last, ok := j.failed[uid]
+	return ok && last.version == version && now.Sub(last.at) < last.delay-retrySlack
+}
+
+// recordFailure notes a failed attempt at now and returns the time until the
+// next one: twice the last delay, or firstRetry for a new version.
+func (j *Job) recordFailure(uid common_type.UID, version int64, now time.Time) time.Duration {
 	delay := firstRetry
-	if failedBefore && last.version == row.Version {
+	if last, ok := j.failed[uid]; ok && last.version == version {
 		delay = min(2*last.delay, maxRetry)
 	}
 	if j.failed == nil {
 		j.failed = map[common_type.UID]failure{}
 	}
-	j.failed[row.UID] = failure{version: row.Version, delay: delay, at: now}
-	slog.Warn("planned transaction not posted", slog.String("uid", string(row.UID)),
-		slog.String("reason", reason(err)), slog.Duration("retry_in", delay))
+	j.failed[uid] = failure{version: version, delay: delay, at: now}
+	return delay
 }
 
 // tryPost is Post with a panic turned into an error, so one bad row does not

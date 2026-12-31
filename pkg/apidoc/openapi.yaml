@@ -466,7 +466,8 @@ paths:
         ahead of its date. Its balances move and `auto_post` becomes `false`. To change the amount or
         anything else at the same time, `PUT` with `"status": "posted"` instead.
 
-        **`spent_at`** is when it really happened. Omitted: the planned time is kept if it has passed,
+        **`spent_at`** is when it really happened; one in the future is a 422 (5 minutes are allowed
+        for clocks that differ). Omitted: the planned time is kept if it has passed,
         else the current time is used, in the stored offset.
 
         **Safe to repeat.** A `posted` transaction is returned unchanged (200), whatever `If-Match`

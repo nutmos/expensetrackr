@@ -165,7 +165,8 @@ planned rows are returned only on request. In the store the zero value of
   otherwise. It combines with the other filters. The order stays newest first.
 - **`POST /api/transactions/:uid/confirm`** posts a planned transaction now: a
   manual one that happened, or an automatic one ahead of its date.
-  - Optional body `{"spent_at": "…"}`: when it really happened. Without it, the
+  - Optional body `{"spent_at": "…"}`: when it really happened; 422 if that is in
+    the future (5 minutes are allowed for clocks that differ). Without it, the
     planned time is kept if it has passed, else the current time is used, in the
     stored offset.
   - Optional `If-Match` (409 when stale), like `/balances/:uid/hide`. Confirming a
