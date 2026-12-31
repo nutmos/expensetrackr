@@ -30,6 +30,87 @@ Repository variables (or secrets) used by the workflow:
 | `CLOUDFLARE_ORIGIN_CERT` | no (secret) | Cloudflare Origin CA certificate (PEM) |
 | `CLOUDFLARE_ORIGIN_KEY` | no (secret) | Its private key (PEM) |
 
+## Releases
+
+A merge to `main` is released by one run of the `Release` workflow
+([`.github/workflows/release.yml`](../.github/workflows/release.yml)), for one
+commit:
+
+1. **CI** ([`ci.yml`](../.github/workflows/ci.yml)), which builds the image and
+   uploads it.
+2. **Publish**: that image is pushed to ghcr.io as `sha-<commit>` and `latest`
+   (not built again).
+3. **Deploy** (`deploy.yml`): that image, by digest, with `deploy/lightsail`
+   from the same commit.
+
+**Run workflow** on `Release` does the same for the current `main`; on another
+branch it publishes nothing.
+
+A release skips the deploy, with a notice on the run, when:
+
+- the `DEPLOY_HOLD` variable is set;
+- the commit does not come after the deployed one, for example when an old run
+  is run again;
+- nothing in the image (`Dockerfile`, `.dockerignore`, `go.mod`, `go.sum`,
+  `Makefile`, `cmd/`, `pkg/`) or in `deploy/lightsail/` changed since the
+  deployed commit.
+
+A change to anything else, such as `deploy.yml` or a setting, does not deploy
+by itself: run `Deploy (Lightsail)` by hand.
+
+The deployed commit is the newest successful deployment of the `production`
+environment with the task `deploy:image`; the workflow records it, also for a
+manual deploy. A failed deploy is not counted, so the next release tries its
+changes again. With none recorded, a release deploys. If GitHub cannot be asked,
+or the recorded commit is not in the repository, the deploy job fails and
+deploys nothing: run it again, or deploy by hand. A deploy that you run on the
+instance yourself is not recorded.
+
+Releases publish and deploy one at a time and never cancel a running one. When
+several merges arrive together, GitHub keeps only the newest one waiting and
+shows the others as cancelled.
+
+### Rolling back, and holding deploys
+
+Without a hold, the next merge deploys the newest commit again, with the bad
+change in it. In this order:
+
+1. Set the repository variable `DEPLOY_HOLD` to any value (**Settings →
+   Secrets and variables → Actions → Variables**). Merges still publish. A
+   release that has already started may not see the variable, so wait for any
+   running one (Actions tab) to finish, or cancel it.
+2. If the newer version migrated the database, restore the dump first
+   ([Restoring a dump by hand](#restoring-a-dump-by-hand)).
+3. Run `Deploy (Lightsail)` on `main` with the `sha-<commit>` tag to go back
+   to. A manual deploy works during a hold, and uses the current
+   `deploy/lightsail` of `main`, not the old one.
+4. Revert the bad change on `main`.
+5. Delete `DEPLOY_HOLD`, then run `Release` to deploy what was merged
+   meanwhile.
+
+### Setting up GitHub
+
+Once, in the repository's **Settings**:
+
+1. **Environments → New environment**, named `production`. Under *Deployment
+   branches and tags*, choose *Selected branches* and allow only `main`. This is
+   what stops a workflow on another branch from using the secrets.
+2. Add `LIGHTSAIL_SSH_KEY_PAIR`, `CLOUDFLARE_ORIGIN_CERT` and
+   `CLOUDFLARE_ORIGIN_KEY` to that environment. Run `Deploy (Lightsail)` once,
+   then delete the repository secrets of the same names (**Secrets and
+   variables → Actions**) and check that a deploy still works.
+3. Add the variable `LIGHTSAIL_KNOWN_HOSTS`, the instance's SSH host key, so
+   that the workflow refuses to talk to anything else. Get it from the
+   Lightsail console (**Connect using SSH**), not over the network, and put the
+   instance's address, exactly as in `LIGHTSAIL_IP_ADDR`, in front:
+
+   ```sh
+   echo "<public IP> $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
+   ```
+
+   Until it is set, each deploy trusts whatever key answers and warns about it.
+   Set it again if the instance is replaced.
+
 ## Backups and rollback
 
 The server migrates the database when it starts, and an older build refuses
@@ -130,7 +211,7 @@ To serve the domain through Cloudflare (DNS record with the orange cloud,
    **Flexible**: Cloudflare would talk plain HTTP to the instance, Caddy
    redirects HTTP to HTTPS, and browsers loop.
 4. Set the repository variable `LIGHTSAIL_CLOUDFLARE` to `true` and run the
-   workflow (or push to `main`).
+   deploy workflow with the current `sha-` tag.
 
 With `LIGHTSAIL_CLOUDFLARE=true` the script fetches Cloudflare's IP ranges
 (<https://www.cloudflare.com/ips/>, with a built-in copy as fallback) on each

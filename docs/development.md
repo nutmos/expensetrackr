@@ -176,10 +176,17 @@ add it to the rule's `files`.
 ## Merging requires a passing CI
 
 The **CI** workflow ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
-ends with a **CI passed** job that depends on every other job (build, Docker
-image, format check, vet, web type check, tests, race tests, end-to-end tests, lint). It runs even when one of
+runs on every pull request, and as the first step of a release. It ends with a
+**CI passed** job that depends on every other job (build, Docker image, format
+check, vet, web type check, tests, race tests, end-to-end tests, lint,
+govulncheck). The jobs run side by side. **CI passed** runs even when one of
 them fails and fails itself unless all of them succeeded (a failed, cancelled
 or skipped job counts as a failure).
+
+Because `govulncheck` is one of them, a newly published vulnerability blocks
+merges and releases, also unrelated ones, until it is fixed. A second workflow,
+[`govulncheck.yml`](../.github/workflows/govulncheck.yml), scans `main` every
+week and opens an issue (or comments on the open one) when it fails.
 
 The ruleset in [`.github/rulesets/main.json`](../.github/rulesets/main.json)
 makes **CI passed** a required status check on the default branch, so GitHub
@@ -197,21 +204,29 @@ directly.
 
 ## Container image (CI)
 
-[`.github/workflows/publish-image.yml`](../.github/workflows/publish-image.yml)
-builds the [`Dockerfile`](../Dockerfile) for `linux/amd64` and `linux/arm64`
-and pushes it to `ghcr.io/nutmos/expensetrackr`:
+The **Docker image** job of CI builds the [`Dockerfile`](../Dockerfile) and
+runs the result. A release
+([`release.yml`](../.github/workflows/release.yml),
+[docs/deploy.md](deploy.md#releases)) then pushes that same build to
+`ghcr.io/nutmos/expensetrackr`, without building again:
 
 | Trigger | What happens |
 |---|---|
-| The **CI** workflow succeeds on a push to `main` | Builds the commit CI tested and pushes `latest` and `sha-<commit>` |
+| Push to `main` | CI, then `sha-<commit>` and `latest` are pushed for `linux/amd64` and `linux/arm64`, then deployed |
 | CI fails on `main` | Nothing is published |
-| A pull request changes `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum` or the workflow | Builds both platforms, **pushes nothing** |
-| **Run workflow** in the Actions tab | Publishes the current `main` |
+| A pull request changes `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum`, `ci.yml` or `release.yml` | CI builds both platforms, **pushes nothing** |
+| Any other pull request | CI builds `linux/amd64`, **pushes nothing** |
+| **Run workflow** on `Release` | The same as a push, for the current `main`; nothing is published from another branch |
 
-It logs in with the built-in `GITHUB_TOKEN` (`packages: write`); no secrets
-are needed. The Go stage cross-compiles natively for each target
-(`--platform=$BUILDPLATFORM`, `GOOS`/`GOARCH`); QEMU only runs the small
-Alpine stage for arm64. Layers are cached in the GitHub Actions cache.
+An existing `sha-` tag is never overwritten, and `latest` does not move back to
+an older commit. It logs in with the built-in `GITHUB_TOKEN`
+(`packages: write`); no secrets are needed. The Go stage cross-compiles
+natively for each target (`--platform=$BUILDPLATFORM`, `GOOS`/`GOARCH`); QEMU
+only runs the small Alpine stage for arm64. Layers are cached in the GitHub
+Actions cache.
+
+Actions are pinned to a commit and base images to a digest, with the version
+beside them; Dependabot updates both.
 
 The package is linked to this (public) repository and is **public**: anyone
 can `docker pull ghcr.io/nutmos/expensetrackr:latest` without logging in.
