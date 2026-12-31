@@ -184,10 +184,20 @@ As an agent, after creating your own PR:
 5. **Suggest next steps**:
    - Add reviewers if needed: `gh pr edit --add-reviewer USERNAME`
    - Add labels if needed: `gh pr edit --add-label "bug"`
-6. **Ready to merge**: If the pull request is ready to merge, you must check the size label, for example, `size/M`, `size/S`. The following rule must be applied.
+
+## Ready to Merge
+
+The pull requests are ready to merge when they met the following criteria:
+
+* All GitHub Actions checks, builds, linters, and tests are passed with green (success) status.
+* Every review thread is replied to or resolved
+* No merge conflicts.
+* PR is in the open status, not a draft.
+
+1. **Ready to merge**: If the pull request is ready to merge, you must check the size label, for example, `size/M`, `size/S`. The following rule must be applied.
    - The size M or smaller, you can merge it yourself.
    - The size L or larger, or when the size label is missing, you must ask over the prompt to let the prompter review it. Do not merge it yourself.
-7. **Merge**: This is the step to merge:
+2. **Merge**: This is the step to merge:
    - `gh pr merge <pr-number> --squash` to do squash and merge
 
 ## Error Handling
