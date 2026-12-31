@@ -221,20 +221,8 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	fieldsErr.AddErr("balance_uid", exp.SetBalanceUID(in.BalanceUID))
 
 	// to_balance_uid is only checked once the type is known.
-	to := common_type.NormalizeUID(in.ToBalanceUID)
-	if !okType { // Do Nothing
-	} else if !tt.HasDestination() {
-		if to != "" {
-			fieldsErr["to_balance_uid"] = errDestTypes
-		}
-	} else if to == "" {
-		fieldsErr["to_balance_uid"] = "is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " ")
-	} else if !to.Valid() {
-		fieldsErr["to_balance_uid"] = "must be a UUID (the uid of a balance)"
-	} else if to == exp.BalanceUID {
-		fieldsErr["to_balance_uid"] = "must differ from balance_uid"
-	} else {
-		exp.ToBalanceUID = &to
+	if okType {
+		fieldsErr.AddErr("to_balance_uid", exp.SetToBalanceUID(in.ToBalanceUID, exp.Type))
 	}
 
 	// Splits; checked before the category, which a split transaction may
@@ -761,5 +749,25 @@ func (e *Transaction) SetBalanceUID(uid string) error {
 		return errors.New("must be a UUID (the uid of a balance)")
 	}
 	e.BalanceUID = nUID
+	return nil
+}
+
+func (e *Transaction) SetToBalanceUID(uid string, tt Type) error {
+	toBal := common_type.NormalizeUID(uid)
+	if !tt.HasDestination() {
+		if toBal != "" {
+			return errors.New(errDestTypes)
+		}
+	}
+	if toBal == "" {
+		return errors.New("is required for " + article(tt) + " " + strings.ReplaceAll(string(tt), "_", " "))
+	}
+	if !toBal.Valid() {
+		return errors.New("must be a UUID (the uid of a balance)")
+	}
+	if toBal == e.BalanceUID {
+		return errors.New("must differ from balance_uid")
+	}
+	e.ToBalanceUID = &toBal
 	return nil
 }
