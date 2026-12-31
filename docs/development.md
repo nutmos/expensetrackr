@@ -60,6 +60,7 @@ make test         # go test ./...
 | `caddy-check` | `caddy validate` on the production Caddyfile in every TLS mode (needs Docker and openssl) |
 | `image-test` | build the image (or take `TEST_IMAGE`), start it on Postgres, then upgrade from the published `latest` (see below) |
 | `deploy-test` | run `deploy.sh` against stub images (see below); `DEPLOY_SCENARIOS` picks scenarios |
+| `retention-test` | check which database dumps `deploy.sh` and `backup.sh` keep (no Docker); `deploy-test` runs it first |
 | `check`     | `fmt-check` + `vet` + `lint` + `web-check` + `test`         |
 | `up`        | build the image and start server + Postgres in Docker (`compose.yaml`); wait until healthy |
 | `down`      | stop the Docker server and Postgres; data is kept           |
@@ -193,6 +194,10 @@ make deploy-test DEPLOY_SCENARIOS="terminated latest"
 
 It shortens the script's health-check waits in its copy, and fails at once if
 `deploy.sh` no longer contains the lines it rewrites.
+
+**`make retention-test`** (no Docker; `deploy-test` runs it first) runs the
+pruning code of `deploy.sh` and `backup.sh` on empty files with chosen names
+and checks which are kept.
 
 ## Package boundaries
 

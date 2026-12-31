@@ -20,10 +20,12 @@ SRC=$(dirname "$HERE")
 DEPLOY_SH=${DEPLOY_SH:-$SRC/deploy.sh}
 REGISTRY=etr-deploy-test-registry
 LAST_GOOD=expensetrackr:last-good
+PREVIOUS_GOOD=expensetrackr:previous
 STUB=etr-deploy-test-stub
 SCENARIOS=(first-install normal-deploy unhealthy unhealthy-migrated failed-backup
   latest two-deploys output-closed client-killed terminated
-  bad-caddyfile broken-caddyfile caddy-unchanged)
+  bad-caddyfile broken-caddyfile caddy-unchanged
+  old-images postgres-update postgres-broken postgres-major)
 
 if [[ ${1:-} == --list ]]; then
   printf '%s\n' "${SCENARIOS[@]}"
@@ -71,6 +73,8 @@ shorten() { # text to find, replacement
 shorten 'wait_healthy "$APP" 120' 'wait_healthy "$APP" 10'
 shorten 'wait_site "$SITE_ADDRESS" 180' 'wait_site "$SITE_ADDRESS" 10'
 shorten 'wait_site "$address" 60' 'wait_site "$address" 20'
+shorten 'create_db && wait_healthy "$DB" 90' 'create_db && wait_healthy "$DB" 15'
+cp "$SB/app/deploy.sh" "$SB/deploy.sh.short"
 
 # sudo runs the command as this user. Paths in /etc (systemd units) are moved
 # into the sandbox, "docker ... prune" is not run outside CI, and pg_dump fails
@@ -104,17 +108,26 @@ unset BACKUP_BUCKET BACKUP_REGION BACKUP_RECIPIENT_CERT BACKUP_ACCESS_KEY_ID BAC
 
 # --- Cleanup: only what this run created --------------------------------------
 PREVIOUS_LAST_GOOD=$(docker image inspect -f '{{.Id}}' "$LAST_GOOD" 2>/dev/null || true)
+PREVIOUS_PREVIOUS=$(docker image inspect -f '{{.Id}}' "$PREVIOUS_GOOD" 2>/dev/null || true)
 R=
 remove_install() {
   local name
-  for name in expensetrackr-app expensetrackr-db expensetrackr-caddy; do
+  for name in expensetrackr-app expensetrackr-db expensetrackr-caddy \
+    expensetrackr-db-previous expensetrackr-db-replaced; do
     docker rm -f -v "$name" >/dev/null 2>&1 || true
   done
   for name in expensetrackr-pgdata expensetrackr-caddy-data expensetrackr-caddy-config; do
     docker volume rm "$name" >/dev/null 2>&1 || true
   done
   docker network rm expensetrackr >/dev/null 2>&1 || true
-  docker rmi "$LAST_GOOD" >/dev/null 2>&1 || true
+  docker rmi "$LAST_GOOD" "$PREVIOUS_GOOD" >/dev/null 2>&1 || true
+}
+# Every reference to a repository of the test registry, by tag or by digest.
+remove_images() { # repository
+  docker images --digests --format '{{.Repository}} {{.Tag}} {{.Digest}}' "$1" |
+    while read -r name tag digest; do
+      if [[ $tag != '<none>' ]]; then echo "$name:$tag"; else echo "$name@$digest"; fi
+    done | xargs -r docker rmi >/dev/null 2>&1 || true
 }
 cleanup() {
   trap '' INT TERM HUP
@@ -126,14 +139,16 @@ cleanup() {
   remove_install
   docker rm -f -v "$REGISTRY" >/dev/null 2>&1 || true
   if [[ -n $R ]]; then
-    docker images --format '{{.Repository}}:{{.Tag}}' "$R" | xargs -r docker rmi >/dev/null 2>&1 || true
+    remove_images "$R"
+    remove_images "${R%/app}/pg"
   fi
   docker images --format '{{.Repository}}:{{.Tag}}' "$STUB" | xargs -r docker rmi >/dev/null 2>&1 || true
   [[ -z $PREVIOUS_LAST_GOOD ]] || docker tag "$PREVIOUS_LAST_GOOD" "$LAST_GOOD" || true
+  [[ -z $PREVIOUS_PREVIOUS ]] || docker tag "$PREVIOUS_PREVIOUS" "$PREVIOUS_GOOD" || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
-docker rmi "$LAST_GOOD" >/dev/null 2>&1 || true
+docker rmi "$LAST_GOOD" "$PREVIOUS_GOOD" >/dev/null 2>&1 || true
 
 # --- Registry and stub images -------------------------------------------------
 PG_IMAGE=$(sed -n 's/^PG_IMAGE=//p' "$SB/app/deploy.sh")
@@ -158,6 +173,19 @@ V2_DIGEST=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}'
 build slow --build-arg N=3 --build-arg SLOW=5
 build bad --build-arg N=8 --build-arg BAD=1
 build badmig --build-arg N=9 --build-arg BAD=1 --build-arg SCHEMA=16
+
+# Other Postgres images of the same PG_IMAGE: one that works, one that never
+# starts, and one that says it is the next major version.
+PG=${R%/app}/pg
+MAJOR=$(docker run --rm --network none --entrypoint postgres "$PG_IMAGE" --version | sed -n 's/^postgres (PostgreSQL) \([0-9]*\).*/\1/p')
+[[ -n $MAJOR ]] || die "cannot tell the version of $PG_IMAGE"
+pg_build() { # tag, Dockerfile lines after FROM
+  printf 'FROM %s\n%b\n' "$PG_IMAGE" "$2" | docker build -q -t "$PG:$1" - >/dev/null || die "cannot build the Postgres stub $1"
+  docker push -q "$PG:$1" >/dev/null || die "cannot push the Postgres stub $1"
+}
+pg_build update 'LABEL test=update'
+pg_build broken 'STOPSIGNAL SIGKILL\nENTRYPOINT ["sleep", "9999"]'
+pg_build major "RUN printf '#!/bin/sh\\\\necho \"postgres (PostgreSQL) $((MAJOR + 1)).0\"\\\\n' > /usr/local/bin/postgres"
 
 # --- Helpers ------------------------------------------------------------------
 cd "$SB/app"
@@ -216,6 +244,7 @@ baseline() {
     DIRTY=false
   fi
   cp "$SB/Caddyfile.orig" Caddyfile
+  cp "$SB/deploy.sh.short" deploy.sh
   if ! back_to_v1; then
     deploy v1
     { [[ $RC == 0 ]] && back_to_v1; } || { failed "setup: cannot deploy v1 (exit $RC)"; return 1; }
@@ -392,6 +421,66 @@ caddy_unchanged() {
   expect_ok
   expect_running 2
   expect "Caddy container" "$before" "$(ids expensetrackr-caddy)"
+}
+
+has_image() { docker image inspect "$1" >/dev/null 2>&1; }
+
+old_images() {
+  baseline || return 0
+  docker pull -q "$R:v1" >/dev/null
+  deploy v2
+  expect_ok
+  has_image "$R:v1" || failed "the previous app image was removed"
+  deploy slow
+  expect_ok
+  expect_running 3
+  ! has_image "$R:v1" || failed "the image from two deploys ago is still there"
+  has_image "$R:v2" || failed "the previous app image was removed"
+  expect "previous image" N=2 "$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$PREVIOUS_GOOD" | grep '^N=')"
+}
+
+# As a release that changes PG_IMAGE would.
+use_postgres() { # tag
+  sed "s|^PG_IMAGE=.*|PG_IMAGE=$PG:$1|" "$SB/deploy.sh.short" >deploy.sh
+  grep -qxF "PG_IMAGE=$PG:$1" deploy.sh || die "no PG_IMAGE= line in deploy.sh"
+}
+db_image() { docker inspect -f '{{.Config.Image}}' expensetrackr-db 2>/dev/null || echo none; }
+db_containers() { docker ps -a --filter name=expensetrackr-db --format '{{.Names}}' | sort | xargs; }
+
+postgres_update() {
+  baseline || return 0
+  use_postgres update
+  deploy v2
+  expect_ok
+  expect_running 2
+  expect_data
+  expect "database image" "$PG:update" "$(db_image)"
+  expect "database containers" expensetrackr-db "$(db_containers)"
+}
+
+postgres_broken() {
+  baseline || return 0
+  local before
+  before=$(db_image)
+  use_postgres broken
+  deploy v2
+  expect_failure
+  expect_running 1
+  expect_data
+  expect "database image" "$before" "$(db_image)"
+  expect "database containers" expensetrackr-db "$(db_containers)"
+}
+
+postgres_major() {
+  baseline || return 0
+  local before
+  before=$(ids expensetrackr-db expensetrackr-app)
+  use_postgres major
+  deploy v2
+  expect_failure
+  expect "database and app containers" "$before" "$(ids expensetrackr-db expensetrackr-app)"
+  expect_running 1
+  expect_data
 }
 
 # --- Run ----------------------------------------------------------------------

@@ -115,8 +115,12 @@ image-test: ## Start the image on Postgres and upgrade from the published one; n
 	deploy/lightsail/test/image-test.sh upgrade $(or $(TEST_IMAGE),expensetrackr:test)
 
 # DEPLOY_SCENARIOS picks scenarios (deploy-test.sh --list); empty runs all.
+.PHONY: retention-test
+retention-test: ## Check which database dumps deploy.sh and backup.sh keep; no Docker.
+	deploy/lightsail/test/retention-test.sh
+
 .PHONY: deploy-test
-deploy-test: ## Run deploy.sh with stub images on this Docker; needs ports 80 and 443.
+deploy-test: retention-test ## Run deploy.sh with stub images on this Docker; needs ports 80 and 443.
 	deploy/lightsail/test/deploy-test.sh $(DEPLOY_SCENARIOS)
 
 .PHONY: check
