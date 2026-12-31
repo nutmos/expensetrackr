@@ -26,7 +26,8 @@ import (
 type InvestmentRow struct {
 	AssetUID common_type.UID // the other_asset the row is about
 	// Type is beginning_balance, balance_adjustment, asset_purchase,
-	// asset_sale, return_on_investment or transfer.
+	// asset_sale, return_on_investment, transfer, or income paid into the asset
+	// itself (allowed until November 2026, so only older data has it).
 	Type transaction.Type
 	// Out is true for a transfer out of the asset; a transfer between two
 	// assets gives two rows, one for each.
@@ -279,7 +280,7 @@ func buildInvestmentAsset(b balance.Balance, rows []InvestmentRow, rates DayRate
 			} else {
 				sums.invested.Add(&sums.invested, v)
 			}
-		case transaction.BalanceAdjustment:
+		case transaction.BalanceAdjustment, transaction.Income:
 			sums.valueChange.Add(&sums.valueChange, v)
 		case transaction.AssetSale:
 			gain := new(big.Rat)

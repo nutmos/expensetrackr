@@ -149,7 +149,7 @@ const sumInvestmentFlowsQuery = `SELECT asset, type, is_out, other, currency, da
 			0::bigint AS gain, false AS entire
 		FROM transactions
 		WHERE user_uid = $1 AND status = 'posted' AND balance_uid = ANY(ARRAY(` + investmentAssets + `))
-			AND type IN ('beginning_balance', 'balance_adjustment', 'transfer')
+			AND type IN ('beginning_balance', 'balance_adjustment', 'transfer', 'income')
 		UNION ALL
 		SELECT to_balance_uid, type, false,
 			CASE WHEN type = 'transfer' THEN balance_uid END,

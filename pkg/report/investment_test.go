@@ -117,6 +117,15 @@ func TestBuildInvestmentSummaryAsset(t *testing.T) {
 			want: [8]string{"1000.00", "300.00", "400.00", "0.00", "-100.00", "-200.00", "-300.00", "-30.00"},
 		},
 		{
+			name:  "income paid into the asset itself (older data)",
+			asset: asset("a", "THB", 2, 110000),
+			rows: []InvestmentRow{
+				flow("a", transaction.BeginningBalance, "THB", 2, 100000),
+				flow("a", transaction.Income, "THB", 2, 10000),
+			},
+			want: [8]string{"1000.00", "1100.00", "0.00", "0.00", "0.00", "100.00", "100.00", "10.00"},
+		},
+		{
 			name:  "percent rounds half away from zero",
 			asset: asset("a", "THB", 2, 79999),
 			rows: []InvestmentRow{

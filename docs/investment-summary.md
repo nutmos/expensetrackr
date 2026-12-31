@@ -112,6 +112,9 @@ a `value` of 0 and what is left on its balance is **written off** from
   beginning balance. The page explains this next to the missing percentage.
 - **A starting balance** counts as money put in, so the return runs from the day
   the asset was added, not from the original purchase before that.
+- **Income paid straight into an asset** could be recorded until November 2026
+  (issue #120). It raised the asset's value, so it counts as a value change. If it
+  was new money and not a return, change that transaction into a transfer.
 - **Purchase fees** count only if they are part of the purchase amount.
 
 ## API

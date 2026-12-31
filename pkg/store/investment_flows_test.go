@@ -251,3 +251,17 @@ func TestSumInvestmentFlowsNoAssets(t *testing.T) {
 		}
 	}
 }
+
+// TestSumInvestmentFlowsOldIncome: income could be paid into an other_asset
+// until issue #120; such a row still counts.
+func TestSumInvestmentFlowsOldIncome(t *testing.T) {
+	f, _, _, _, names := investmentFixture(t)
+	e := f.tx("income", "25", "THB", f.pay, nil)
+	f.create(e)
+	if _, err := f.st.db.Exec(`UPDATE transactions SET balance_uid = $1 WHERE type = 'income'`, f.gold.UID); err != nil {
+		t.Fatal(err)
+	}
+	wantInvestmentRows(t, f.investmentRows(f.userUID, names, f.gold),
+		"gold beginning_balance THB 2 50000 x1",
+		"gold income THB 2 2500 x1")
+}
