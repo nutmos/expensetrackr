@@ -80,24 +80,7 @@ This shows which files changed and helps identify the type of change.
 
 ## Information Gathering
 
-Before creating the PR, you need the following information. Check if it can be inferred from:
-- Commit messages
-- Branch name (e.g., `fix/issue-123`, `feature/new-login`)
-- Changed files and their content
-
-If any critical information is missing, use `ask_followup_question` to ask the user:
-
-### Required Information
-
-1. **Related Issue Number**: Look for patterns like `#123`, `fixes #123`, or `closes #123` in commit messages
-2. **Description**: What problem does this solve? Why were these changes made?
-3. **Type of Change**: Bug fix, new feature, breaking change, refactor, cosmetic, documentation, or workflow
-4. **Test Procedure**: How was this tested? What could break?
-
-### Example clarifying question
-
-If the issue number is not found:
-> I couldn't find a related issue number in the commit messages or branch name. What GitHub issue does this PR address? (Enter the issue number, e.g., "123" or "N/A" for small fixes)
+Review the branch name, commit messages, and diff for the problem being solved and any linked issue. Gather test commands, manual steps, and observed results. Ask the user only if essential context is still missing. A missing issue number does not block submission.
 
 ## Git Best Practices
 
@@ -137,13 +120,19 @@ git push origin HEAD --force-with-lease
 
 ## Create the Pull Request
 
-**IMPORTANT**: Read and use the PR template at `.github/pull_request_template.md`. The PR body format must **strictly match** the template structure. Do not deviate from the template format.
+Start with the repository's [pull request template](../../.github/pull_request_template.md). From the repository root, copy it to the temporary PR body file:
 
-When filling out the template:
-- Replace `#XXXX` with the actual issue number, or keep as `#XXXX` if no issue exists (for small fixes)
-- Fill in all sections with relevant information gathered from commits and context
-- Mark the appropriate "Type of Change" checkbox(es)
-- Complete the "Pre-flight Checklist" items that apply
+```bash
+cp .github/pull_request_template.md /tmp/pr-body.md
+```
+
+Edit the copy. Keep the template's headings, order, and checkbox labels. Remove the instructional comments after filling in each section.
+
+1. **Related Issue** — Replace `#XXXX` with a verified issue reference such as `#123`. Keep `#XXXX` if no related issue is known.
+2. **Description** — Explain the problem, what changed, and why. Mention any migration steps or effects on the API or existing financial data.
+3. **Type of Change** — Mark every applicable option with `[x]`.
+4. **Test Procedure** — Give reproducible commands or manual steps, expected and observed results, and possible regressions. Identify skipped checks and explain why.
+5. **Pre-flight Checklist** — Mark only completed, applicable checks. Leave skipped or inapplicable items unchecked. Report any failures in Test Procedure.
 
 ### Create PR with gh CLI
 
