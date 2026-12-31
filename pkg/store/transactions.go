@@ -74,6 +74,7 @@ func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Tra
 	}
 	next := e
 	next.UID, next.CreatedAt, next.UpdatedAt, next.Version, next.AdjustsBalances = uid, now, nil, 1, true
+	next.Status, next.AutoPost = transaction.Posted, false // the column defaults
 	next.Scale, next.ToScale = scale, toScale(next)
 	var id int64
 	err = writeChecked(ctx, tx, next, "insert transaction", func() error {
@@ -167,7 +168,7 @@ func cursorOf(e transaction.Transaction) ListCursor {
 const selectCols = `id, uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, note, created_at, updated_at, version, balance_applied, adjustment_direction,
 	to_amount_minor, to_amount_scale, to_currency, exchange_rate, rate_source, rate_date, import_ref,
 	foreign_amount_minor, foreign_amount_scale, foreign_currency, interest_amount_minor, fee_amount_minor,
-	gain_loss_minor, entire_asset_sale, splits, close_account`
+	gain_loss_minor, entire_asset_sale, splits, close_account, status, auto_post`
 
 // List returns rows from transactions owned by userUID, newest first (by spend
 // time, then ID).
@@ -422,6 +423,7 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		now := s.nowRFC3339()
 		next.ID, next.UID, next.CreatedAt, next.UpdatedAt = cur.ID, cur.UID, cur.CreatedAt, &now
 		next.Version, next.AdjustsBalances = cur.Version+1, cur.AdjustsBalances
+		next.Status, next.AutoPost = cur.Status, cur.AutoPost
 		next.Scale, next.ToScale = scale, toScale(next)
 
 		var n int64
@@ -673,7 +675,7 @@ func scan(r scanner) (transaction.Transaction, error) {
 	var splits []byte
 	if err := r.Scan(&e.ID, &e.UID, &typ, &e.AmountMinor, &scale, &e.Currency, &e.BalanceUID, &e.Account, &toUID, &toName, &catUID, &e.SpentAt, &e.Note, &created, &updated,
 		&e.Version, &e.AdjustsBalances, &dir, &toMinor, &toScale, &toCur, &rate, &rateSrc, &rateDate, &importRef,
-		&fMinor, &fScale, &fCur, &interest, &fee, &gainLoss, &e.EntireAssetSale, &splits, &e.CloseAccount); err != nil {
+		&fMinor, &fScale, &fCur, &interest, &fee, &gainLoss, &e.EntireAssetSale, &splits, &e.CloseAccount, &e.Status, &e.AutoPost); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return e, err
 		}

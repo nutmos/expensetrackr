@@ -88,6 +88,8 @@ export interface Transaction {
   created_at: string;
   updated_at: string | null;
   version: number;
+  status: "posted" | "planned";
+  auto_post: boolean;
   adjusts_balances: boolean;
   adjustment_direction: "increase" | "decrease" | null;
   to_amount: string | null;

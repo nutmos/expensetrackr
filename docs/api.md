@@ -114,6 +114,9 @@ Create a payable balance first (or use an existing `uid`), then log a transactio
 with `balance_uid` and a `category_uid` (`$CAT_UID` from the Categories example
 above; required for every type but transfer, repay_debt and asset_sale; on a repay_debt only allowed with `interest_amount` / `fee_amount`, on an asset_sale only with a `gain_loss`). The free-text `account` field is **not** accepted on write
 (unknown field → 400); responses still include `account` as the name snapshot.
+Responses also have `status` and `auto_post` for
+[planned transactions](planned-transactions.md); they are always `"posted"` and
+`false` for now, and requests may not send them (400).
 
 ```bash
 BAL_UID=$(curl -s -X POST http://127.0.0.1:8080/api/balances \

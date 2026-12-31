@@ -39,6 +39,8 @@ Transactions are stored in the Postgres table **`transactions`**, with index
 | close account | `close_account` | `boolean NOT NULL DEFAULT false`; repay_debt only: the last repayment, so saving hid the repaid card or loan. See "Closing the account with the last repayment" |
 | conversion    | `conversion_rates` | **not stored**: computed on every response for cross-currency transfers (both directions, from `amount` and `to_amount`); `null` otherwise. Read-only. See [docs/exchange-rates.md](exchange-rates.md) |
 | splits        | `splits`       | `jsonb` array of `{amount_minor, category_uid, note}` (amounts at `amount_scale`), expense / income only, else `NULL`/`null`. In JSON each split is `{amount, amount_minor, category_uid, note}`. See "Split transactions" |
+| status        | `status`       | `text NOT NULL DEFAULT 'posted'`: `posted` (it happened) or `planned` (not yet, so it moves no balance; never a `balance_adjustment` or `beginning_balance`). Read-only for now: every transaction is `posted`. See [Planned transactions](planned-transactions.md) |
+| auto post     | `auto_post`    | `boolean NOT NULL DEFAULT false`: a planned transaction is posted by the server on its date (`true`) or confirmed by the user (`false`); always `false` when posted |
 | last edited   | `updated_at`   | `timestamptz`, `NULL` (JSON `null`) until the transaction is edited; JSON RFC 3339 in UTC |
 
 ### Split transactions
@@ -527,6 +529,7 @@ versioning lives in `pkg/store/migrate.go`.
 | 13      | close the account with the last repayment: adds `transactions.close_account boolean NOT NULL DEFAULT false` and `transactions_close_account_check` (repay_debt only) |
 | 14      | a second exchange-rate source: adds `fx_rates.source text NOT NULL DEFAULT 'frankfurter'` with `fx_rates_source_check` (`frankfurter` or `currency_api`), and widens `transactions_rate_source_check` to accept `currency_api` |
 | 15      | base currency for users without one (issue #277): sets `users.preferences.base_currency` to the currency of the user's oldest balance where the key is absent; no schema change |
+| 16      | planned transactions (issue #386): adds `transactions.status text NOT NULL DEFAULT 'posted'` and `auto_post boolean NOT NULL DEFAULT false` with `transactions_status_check`, `transactions_planned_check` (a planned row has `balance_applied = false` and is not a server-recorded type) and `transactions_auto_post_check` (planned rows only), and the partial index `transactions_auto_post_idx`. Existing rows become `posted`, also those dated in the future |
 
 **Coming from SQLite?** Earlier versions stored everything in
 `data/expenses.db`. That data is **not migrated**: the Postgres version starts
