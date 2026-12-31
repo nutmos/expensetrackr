@@ -53,7 +53,13 @@ APP=expensetrackr-app
 CADDY=expensetrackr-caddy
 PG_IMAGE=postgres:18.6-alpine
 CADDY_IMAGE=caddy:2.10-alpine
+# Dumps made before a deploy: the newest KEEP_BACKUPS always, and those of the
+# last KEEP_BACKUP_DAYS days up to MAX_BACKUPS in all, so that a day of many
+# deploys (there have been 15) does not push out the days before it and cannot
+# fill the disk. backup.sh looks after the nightly ones.
 KEEP_BACKUPS=5
+KEEP_BACKUP_DAYS=7
+MAX_BACKUPS=40
 KEEP_LOGS=10
 # Local tag of the last image that was healthy: what a rollback starts. A tag,
 # because the app container is gone after an interrupted deploy, and because
@@ -420,10 +426,14 @@ fi
 # that a new app that keeps running is always the marked one.
 docker tag "$(docker inspect -f '{{.Image}}' "$APP")" "$LAST_GOOD"
 APP_DOWN=false
-# Oldest first by name; keep the last ones.
+# Newest first by name, which starts with the time.
 if [[ -d backups ]]; then
-  find backups -maxdepth 1 -name 'expense-*.dump' | sort | head -n "-$KEEP_BACKUPS" | xargs -r rm -f
+  find backups -maxdepth 1 -name 'expense-*.dump' | sort -r |
+    awk -v keep="$KEEP_BACKUPS" -v max="$MAX_BACKUPS" \
+      -v cutoff="backups/expense-$(date -u -d "$KEEP_BACKUP_DAYS days ago" +%Y%m%dT%H%M%SZ)" \
+      'NR > max || (NR > keep && $0 < cutoff)' | xargs -r rm -f
 fi
+# Oldest first by name; keep the last ones.
 if [[ -d logs ]]; then
   find logs -maxdepth 1 -name 'deploy-*.log' | sort | head -n "-$KEEP_LOGS" | xargs -r rm -f
 fi
@@ -500,6 +510,12 @@ fi
 ln -sfn "$CADDY_CONF" caddy/last-good
 CADDY_CHANGED=false
 echo "==> Healthy at https://${SITE_ADDRESS}"
+# The nightly backup, independent of deploys (backup.sh, docs/backups.md). A
+# problem with it is reported, but does not fail a deploy that is already live.
+if [[ -x backup.sh ]]; then
+  ./backup.sh install || echo "warning: could not install the nightly backup timer" >&2
+  ./backup.sh check || true
+fi
 # Where earlier versions of this script kept the origin certificate.
 rm -f certs/origin.pem certs/origin.key
 docker image prune -f >/dev/null
