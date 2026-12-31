@@ -123,11 +123,11 @@ func setStatus(next, cur *transaction.Transaction) error {
 		}
 	}
 	if !next.Status.Valid() {
-		return validate.Field("status", fmt.Sprintf("must be one of: %s, %s", transaction.Posted, transaction.Planned))
+		return validate.NewFieldError("status", fmt.Sprintf("must be one of: %s, %s", transaction.Posted, transaction.Planned))
 	}
 	if next.Status == transaction.Planned {
 		if !next.Type.CanBePlanned() {
-			return validate.Field("status", fmt.Sprintf("a %s cannot be planned", next.Type))
+			return validate.NewFieldError("status", fmt.Sprintf("a %s cannot be planned", next.Type))
 		}
 		next.AdjustsBalances = false
 		return nil
@@ -525,7 +525,7 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if next.Type == transaction.BeginningBalance {
 			// It stays with its balance and comes before its other transactions.
 			if next.BalanceUID != cur.BalanceUID {
-				return validate.Field("balance_uid", transaction.ErrBeginningBalanceMove)
+				return validate.NewFieldError("balance_uid", transaction.ErrBeginningBalanceMove)
 			}
 			if err := checkBeginningBalanceDate(ctx, tx, userUID, id, next); err != nil {
 				return err

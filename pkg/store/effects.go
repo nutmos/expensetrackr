@@ -93,14 +93,14 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 			uid := string(ef.BalanceUID)
 			b, ok := locked[uid]
 			if !ok {
-				return validate.Field(ef.Field, "does not match any balance")
+				return validate.NewFieldError(ef.Field, "does not match any balance")
 			}
 			if want := effectCurrency(*next, ef); b.Currency != want {
 				msg := fmt.Sprintf("balance %q is in %s but the transaction is in %s; the currencies must match", b.Name, b.Currency, want)
 				if ef.Field == "to_balance_uid" && next.Type == transaction.Transfer {
 					msg = fmt.Sprintf("balance %q is in %s but to_currency is %s", b.Name, b.Currency, want)
 				}
-				return validate.Field(ef.Field, msg)
+				return validate.NewFieldError(ef.Field, msg)
 			}
 			if err := checkScale(b, *next, ef); err != nil {
 				return err
@@ -111,7 +111,7 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 		}
 	}
 	if overflow {
-		return validate.Field("amount", "the combined change is out of range")
+		return validate.NewFieldError("amount", "the combined change is out of range")
 	}
 	for _, uid := range order {
 		d := deltas[uid]
@@ -129,7 +129,7 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 		}
 		if err := b.ApplyValueDelta(d); err != nil {
 			if errors.Is(err, balance.ErrOverflow) {
-				return validate.Field("amount", fmt.Sprintf("would put balance %q out of range", b.Name))
+				return validate.NewFieldError("amount", fmt.Sprintf("would put balance %q out of range", b.Name))
 			}
 			return err
 		}
@@ -149,7 +149,7 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 // this happens only when one of them could not be converted exactly.
 func checkScale(b balance.Balance, e transaction.Transaction, ef transaction.Effect) error {
 	if scale := effectScale(e, ef); scale != b.Scale {
-		return validate.Field(ef.Field, fmt.Sprintf(
+		return validate.NewFieldError(ef.Field, fmt.Sprintf(
 			"balance %q is stored with %d decimals of %s but the transaction with %d; edit the one with more decimals so that both have the number %s uses now",
 			b.Name, b.Scale, b.Currency, scale, b.Currency))
 	}

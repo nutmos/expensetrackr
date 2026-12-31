@@ -40,11 +40,11 @@ func TestRequestError(t *testing.T) {
 	}
 }
 
-func TestField(t *testing.T) {
-	err := Field("amount", "is required")
+func TestNewFieldError(t *testing.T) {
+	err := NewFieldError("amount", "is required")
 	ve, ok := err.(*ValidationError)
 	if !ok || len(ve.Fields) != 1 || ve.Fields["amount"] != "is required" {
-		t.Fatalf("Field = %#v", err)
+		t.Fatalf("NewFieldError = %#v", err)
 	}
 }
 

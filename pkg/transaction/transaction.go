@@ -153,7 +153,7 @@ func (in CreateInput) Validate() (Transaction, error) {
 // import_ref are not allowed.
 func (in CreateInput) ValidateAdjustment() (Transaction, error) {
 	if t := normalizeType(in.Type); t != "" && t != BalanceAdjustment {
-		return Transaction{}, validate.Field(FieldType, ErrAdjustmentTypeChange)
+		return Transaction{}, validate.NewFieldError(FieldType, ErrAdjustmentTypeChange)
 	}
 	in.Type = string(BalanceAdjustment)
 	return in.validate(BalanceAdjustment)
@@ -166,7 +166,7 @@ func (in CreateInput) ValidateAdjustment() (Transaction, error) {
 // which knows the stored row.
 func (in CreateInput) ValidateBeginningBalance() (Transaction, error) {
 	if t := normalizeType(in.Type); t != "" && t != BeginningBalance {
-		return Transaction{}, validate.Field(FieldType, ErrBeginningBalanceTypeChange)
+		return Transaction{}, validate.NewFieldError(FieldType, ErrBeginningBalanceTypeChange)
 	}
 	in.Type = string(BeginningBalance)
 	return in.validate(BeginningBalance)
@@ -625,10 +625,10 @@ func (e *Transaction) AttachPaymentBalance(b balance.Balance) error {
 		tt = Expense
 	}
 	if b.UID == "" || !SourceAllowed(tt, b.Type) {
-		return validate.Field(FieldBalanceUID, sourceRule(tt))
+		return validate.NewFieldError(FieldBalanceUID, sourceRule(tt))
 	}
 	if e.BalanceUID != "" && !e.BalanceUID.Matches(b.UID.String()) {
-		return validate.Field(FieldBalanceUID, "does not match the resolved balance")
+		return validate.NewFieldError(FieldBalanceUID, "does not match the resolved balance")
 	}
 	e.BalanceUID = b.UID
 	e.Account = b.Name
@@ -665,13 +665,13 @@ const errDestTypes = "is only allowed when type is transfer, asset_purchase, ret
 // e.Type (see DestinationAllowed) and sets the destination snapshot.
 func (e *Transaction) AttachDestinationBalance(b balance.Balance) error {
 	if !e.Type.HasDestination() || e.ToBalanceUID == nil {
-		return validate.Field(FieldToBalanceUID, errDestTypes)
+		return validate.NewFieldError(FieldToBalanceUID, errDestTypes)
 	}
 	if b.UID == "" || !e.ToBalanceUID.Matches(b.UID.String()) {
-		return validate.Field(FieldToBalanceUID, "does not match any balance")
+		return validate.NewFieldError(FieldToBalanceUID, "does not match any balance")
 	}
 	if !DestinationAllowed(e.Type, b.Type) {
-		return validate.Field(FieldToBalanceUID, destinationRule(e.Type))
+		return validate.NewFieldError(FieldToBalanceUID, destinationRule(e.Type))
 	}
 	uid, name := b.UID, b.Name
 	e.ToBalanceUID, e.ToAccount = &uid, &name
@@ -743,11 +743,11 @@ func (e *Transaction) AttachSplitCategories(cats map[UID]category.Category) erro
 // when needed.
 func (e *Transaction) AttachCategory(c category.Category) error {
 	if e.CategoryUID == nil || c.UID == "" || !e.CategoryUID.Matches(c.UID.String()) {
-		return validate.Field(FieldCategoryUID, "does not match any category")
+		return validate.NewFieldError(FieldCategoryUID, "does not match any category")
 	}
 	want := e.categoryType()
 	if string(c.Type) != want {
-		return validate.Field(FieldCategoryUID, fmt.Sprintf("must be an %s category (this one is %s)", want, c.Type))
+		return validate.NewFieldError(FieldCategoryUID, fmt.Sprintf("must be an %s category (this one is %s)", want, c.Type))
 	}
 	uid := c.UID
 	e.CategoryUID = &uid

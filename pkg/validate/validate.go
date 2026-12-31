@@ -34,8 +34,9 @@ type RequestError struct{ Msg string }
 
 func (e *RequestError) Error() string { return e.Msg }
 
-// Field is a ValidationError for a single field.
-func Field(field, msg string) error {
+// NewFieldError returns a *ValidationError with one problem, msg, for field.
+// To report several problems at once, collect them in Fields instead.
+func NewFieldError(field, msg string) error {
 	return &ValidationError{Fields: map[string]string{field: msg}}
 }
 
