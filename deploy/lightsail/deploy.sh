@@ -636,7 +636,7 @@ fi
 
 # --- Caddy (HTTPS on 443) ---------------------------------------------------
 # Recreated only when its configuration changes (Caddy version, Caddyfile, site
-# address, TLS mode, Cloudflare ranges, origin certificate), so certificates
+# address, TLS mode, Cloudflare ranges, origin certificate, log limit), so certificates
 # (kept in the caddy-data volume) and open connections survive app deploys.
 start_caddy() { # conf
   caddy_args "$1"

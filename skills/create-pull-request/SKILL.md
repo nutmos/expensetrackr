@@ -173,13 +173,33 @@ gh pr create --title "PR_TITLE" --body-file /tmp/pr-body.md --base main --draft
 
 ## Post-Creation
 
-After creating the PR:
+As an agent, after creating your own PR:
 
 1. **Display the PR URL** so the user can review it
 2. **Remind about CI checks**: Tests and linting will run automatically
-3. **Suggest next steps**:
+3. **Watch PR**: For any findings in the comments and CI runs.
+4. **Fix issue**: Based on the comments and CI failure.
+   - The blockers must be fixed immediately.
+   - The rest of the issues can make a decision to fix, or to raise another issue as a follow-up. If the new issues are raised, link the new issues to this PR.
+5. **Suggest next steps**:
    - Add reviewers if needed: `gh pr edit --add-reviewer USERNAME`
    - Add labels if needed: `gh pr edit --add-label "bug"`
+
+## Ready to Merge
+
+The pull requests are ready to merge when they met the following criteria:
+
+* All GitHub Actions checks, builds, linters, and tests are passed with green (success) status.
+* Every review thread is replied to or resolved. With this, you must wait at least 5 minutes for other reviewers to check your comments, in case another reviewer has further comments. If no other comments in 5 minutes, which has to be restarted every time you post the comment or put the new commit, it is considered good to go.
+* No blockers left from the reviewer thread.
+* No merge conflicts.
+* PR is in the open status, not a draft.
+
+1. **Ready to merge**: If the pull request is ready to merge, you must check the size label, for example, `size/M`, `size/S`. The following rule must be applied.
+   - The size M or smaller, you can merge it yourself.
+   - The size L or larger, or when the size label is missing, you must ask over the prompt to let the prompter review it. Do not merge it yourself.
+2. **Merge**: This is the step to merge:
+   - `gh pr merge <pr-number> --squash` to do squash and merge
 
 ## Error Handling
 
