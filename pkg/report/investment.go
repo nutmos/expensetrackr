@@ -1,12 +1,17 @@
 package report
 
 import (
-	"errors"
+	"cmp"
+	"fmt"
+	"maps"
 	"math/big"
+	"slices"
+	"strings"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/fx"
+	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
 )
 
@@ -97,13 +102,36 @@ type InvestmentSummary struct {
 	IncomeRates []fx.Quote `json:"income_rates"`
 }
 
-var errInvestmentTODO = errors.New("not implemented")
+// percentScale is the number of decimals of return_percent.
+const percentScale = 2
 
 // InvestmentIncomeDays lists the daily rates BuildInvestmentSummary needs:
 // for each asset currency, the days of each other currency its assets were
 // paid returns in (days alphabetical, as dayRates in pkg/api takes them).
 func InvestmentIncomeDays(assets []balance.Balance, rows []InvestmentRow) map[string]map[string][]string {
-	return nil
+	currencies := assetCurrencies(assets)
+	need := map[string]map[string]map[string]bool{} // asset currency, paid currency, day
+	for _, r := range rows {
+		cur, ok := currencies[r.AssetUID]
+		if !ok || r.Type != transaction.ReturnOnInvestment || r.Currency == cur {
+			continue
+		}
+		if need[cur] == nil {
+			need[cur] = map[string]map[string]bool{}
+		}
+		if need[cur][r.Currency] == nil {
+			need[cur][r.Currency] = map[string]bool{}
+		}
+		need[cur][r.Currency][r.Day] = true
+	}
+	out := make(map[string]map[string][]string, len(need))
+	for cur, paid := range need {
+		out[cur] = make(map[string][]string, len(paid))
+		for from, days := range paid {
+			out[cur][from] = sortedKeys(days)
+		}
+	}
+	return out
 }
 
 // BuildInvestmentSummary works out the figures of assets (in any order) from
@@ -111,13 +139,338 @@ func InvestmentIncomeDays(assets []balance.Balance, rows []InvestmentRow) map[st
 // InvestmentIncomeDays); one that is missing leaves the figures that need it
 // null. It fills Report, Assets and Currencies.
 func BuildInvestmentSummary(assets []balance.Balance, rows []InvestmentRow, income map[string]DayRates) InvestmentSummary {
-	return InvestmentSummary{Assets: []InvestmentAsset{}, Currencies: []InvestmentTotals{}, IncomeRates: []fx.Quote{}}
+	out := InvestmentSummary{
+		Report: InvestmentSummaryID, Assets: []InvestmentAsset{},
+		Currencies: []InvestmentTotals{}, IncomeRates: []fx.Quote{},
+	}
+	ordered := slices.Clone(assets)
+	slices.SortFunc(ordered, func(a, b balance.Balance) int {
+		return cmp.Or(
+			strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)),
+			strings.Compare(string(a.UID), string(b.UID)))
+	})
+	byAsset := map[common_type.UID][]InvestmentRow{}
+	for _, r := range rows {
+		byAsset[r.AssetUID] = append(byAsset[r.AssetUID], r)
+	}
+	internal := internalTransfers(rows, assetCurrencies(assets), true)
+
+	type total struct {
+		investmentSums
+		scale, count int
+	}
+	totals := map[string]*total{}
+	for _, b := range ordered {
+		asset, sums, scale := buildInvestmentAsset(b, byAsset[b.UID], income[b.Currency])
+		out.Assets = append(out.Assets, asset)
+
+		t := totals[b.Currency]
+		if t == nil {
+			t = &total{}
+			totals[b.Currency] = t
+		}
+		t.scale = max(t.scale, scale)
+		t.count++
+		t.add(&sums)
+		if tr := internal[b.UID]; tr != nil {
+			t.leaveOut(tr)
+		}
+	}
+	for _, cur := range sortedKeys(totals) {
+		t := totals[cur]
+		out.Currencies = append(out.Currencies, InvestmentTotals{
+			Currency: cur, Count: t.count, InvestmentFigures: t.figures(t.scale),
+		})
+	}
+	return out
 }
 
 // CombineInvestments fills s.Combined and each asset's Converted in target,
 // at rates (units of target per 1 unit of each other currency). An asset
 // without Income has Converted null, and so is Combined then. rows are those
-// s was built from, to leave out transfers between its assets.
+// s was built from, to leave out transfers between its assets. On an error s
+// is left as it was.
 func CombineInvestments(s *InvestmentSummary, rows []InvestmentRow, target string, rates map[string]*big.Rat) error {
-	return errInvestmentTODO
+	if len(s.Assets) == 0 {
+		return nil
+	}
+	currencies := make(map[common_type.UID]string, len(s.Assets))
+	for _, a := range s.Assets {
+		currencies[a.Balance.UID] = a.Balance.Currency
+	}
+	internal := internalTransfers(rows, currencies, false)
+
+	scale := targetScale(target)
+	converted := make([]*InvestmentFigures, len(s.Assets))
+	var combined investmentSums
+	for i, a := range s.Assets {
+		rate := big.NewRat(1, 1)
+		if cur := a.Balance.Currency; cur != target {
+			var ok bool
+			if rate, ok = rates[cur]; !ok {
+				return fmt.Errorf("no exchange rate from %s to %s", cur, target)
+			}
+		}
+		if a.Income == nil {
+			combined.noIncome = true
+			continue
+		}
+		sums, err := parseInvestmentFigures(a.InvestmentFigures)
+		if err != nil {
+			return err
+		}
+		own := sums.converted(rate, scale)
+		f := own.figures(scale)
+		converted[i] = &f
+		// The combined figures leave out transfers between the assets before
+		// converting, so that each asset is still rounded only once.
+		if tr := internal[a.Balance.UID]; tr != nil {
+			sums.leaveOut(tr)
+			own = sums.converted(rate, scale)
+		}
+		combined.add(&own)
+	}
+
+	for i := range s.Assets {
+		s.Assets[i].Converted = converted[i]
+	}
+	s.Combined = nil
+	if !combined.noIncome {
+		s.Combined = &InvestmentTotals{Currency: target, Count: len(s.Assets), InvestmentFigures: combined.figures(scale)}
+	}
+	return nil
+}
+
+// assetCurrencies maps each asset to its currency.
+func assetCurrencies(assets []balance.Balance) map[common_type.UID]string {
+	out := make(map[common_type.UID]string, len(assets))
+	for _, b := range assets {
+		out[b.UID] = b.Currency
+	}
+	return out
+}
+
+// buildInvestmentAsset is the return of b from its rows, with the exact sums
+// and the scale they are shown at: b's, or a finer one that b's currency or
+// one of its stored amounts has, so that no digit is lost.
+func buildInvestmentAsset(b balance.Balance, rows []InvestmentRow, rates DayRates) (InvestmentAsset, investmentSums, int) {
+	type paidOn struct{ currency, day string }
+	type paid struct {
+		sum   big.Rat
+		scale int
+		count int64
+	}
+	var sums investmentSums
+	scale := max(targetScale(b.Currency), b.Scale)
+	returns := map[paidOn]*big.Rat{}
+	byCurrency := map[string]*paid{}
+	entireSale := false
+	for _, r := range rows {
+		if r.Currency == b.Currency {
+			scale = max(scale, r.Scale)
+		}
+		v := minorRat(r.SumMinor, r.Scale)
+		switch r.Type {
+		case transaction.BeginningBalance, transaction.AssetPurchase:
+			sums.invested.Add(&sums.invested, v)
+		case transaction.Transfer:
+			if r.Out {
+				sums.takenOut.Add(&sums.takenOut, v)
+			} else {
+				sums.invested.Add(&sums.invested, v)
+			}
+		case transaction.BalanceAdjustment:
+			sums.valueChange.Add(&sums.valueChange, v)
+		case transaction.AssetSale:
+			gain := new(big.Rat)
+			if r.GainMinor != nil {
+				gain = minorRat(r.GainMinor, r.Scale)
+			}
+			sums.saleResult.Add(&sums.saleResult, gain)
+			sums.takenOut.Add(&sums.takenOut, v)
+			sums.takenOut.Add(&sums.takenOut, gain)
+			entireSale = entireSale || r.EntireSale
+		case transaction.ReturnOnInvestment:
+			k := paidOn{r.Currency, r.Day}
+			if returns[k] == nil {
+				returns[k] = new(big.Rat)
+			}
+			returns[k].Add(returns[k], v)
+			p := byCurrency[r.Currency]
+			if p == nil {
+				p = &paid{scale: targetScale(r.Currency)}
+				byCurrency[r.Currency] = p
+			}
+			p.sum.Add(&p.sum, v)
+			p.scale = max(p.scale, r.Scale)
+			p.count += r.Count
+		}
+	}
+
+	current := minorRat(currentValue(b), b.Scale)
+	sold := b.Hidden && entireSale
+	if sold {
+		// What is left on the balance of a sold asset is written off.
+		sums.valueChange.Sub(&sums.valueChange, current)
+	} else {
+		sums.value.Set(current)
+	}
+
+	// Each currency and day is converted and rounded once. In order, so that
+	// the error always names the same missing rate.
+	var missing *string
+	keys := slices.SortedFunc(maps.Keys(returns), func(a, b paidOn) int {
+		return cmp.Or(strings.Compare(a.currency, b.currency), strings.Compare(a.day, b.day))
+	})
+	for _, k := range keys {
+		v := returns[k]
+		if k.currency != b.Currency {
+			rate, ok := rates.get(k.currency, k.day)
+			if !ok {
+				msg := fmt.Sprintf("no exchange rate from %s to %s on %s", k.currency, b.Currency, k.day)
+				missing, sums.noIncome = &msg, true
+				break
+			}
+			v = minorRat(roundToMinor(new(big.Rat).Mul(v, rate), scale), scale)
+		}
+		sums.income.Add(&sums.income, v)
+	}
+
+	asset := InvestmentAsset{
+		Balance: BalanceRef{
+			UID: b.UID, Name: b.Name, Type: b.Type, Kind: b.Type.Kind(),
+			Currency: b.Currency, Hidden: b.Hidden, Amount: formatRat(current, scale),
+		},
+		Sold:              sold,
+		InvestmentFigures: sums.figures(scale),
+		IncomeByCurrency:  []InvestmentIncome{},
+		Error:             missing,
+	}
+	for _, cur := range sortedKeys(byCurrency) {
+		p := byCurrency[cur]
+		at := p.scale
+		if cur == b.Currency {
+			at = scale
+		}
+		asset.IncomeByCurrency = append(asset.IncomeByCurrency, InvestmentIncome{
+			Currency: cur, Amount: formatRat(&p.sum, at), Count: p.count,
+		})
+	}
+	return asset, sums, scale
+}
+
+// investmentSums are InvestmentFigures as exact amounts (in currency units,
+// not minor units), so that amounts of different scales add up.
+type investmentSums struct {
+	invested, value, takenOut, income, saleResult, valueChange big.Rat
+	noIncome                                                   bool // an exchange rate for income is missing
+}
+
+func (s *investmentSums) add(o *investmentSums) {
+	s.invested.Add(&s.invested, &o.invested)
+	s.value.Add(&s.value, &o.value)
+	s.takenOut.Add(&s.takenOut, &o.takenOut)
+	s.income.Add(&s.income, &o.income)
+	s.saleResult.Add(&s.saleResult, &o.saleResult)
+	s.valueChange.Add(&s.valueChange, &o.valueChange)
+	s.noIncome = s.noIncome || o.noIncome
+}
+
+// leaveOut removes transfers from the money put in and taken out.
+func (s *investmentSums) leaveOut(t *transferSums) {
+	s.invested.Sub(&s.invested, &t.in)
+	s.takenOut.Sub(&s.takenOut, &t.out)
+}
+
+// converted is s at rate, each figure rounded once to scale.
+func (s *investmentSums) converted(rate *big.Rat, scale int) investmentSums {
+	out := investmentSums{noIncome: s.noIncome}
+	conv := func(to, v *big.Rat) {
+		to.Set(minorRat(roundToMinor(new(big.Rat).Mul(v, rate), scale), scale))
+	}
+	conv(&out.invested, &s.invested)
+	conv(&out.value, &s.value)
+	conv(&out.takenOut, &s.takenOut)
+	conv(&out.income, &s.income)
+	conv(&out.saleResult, &s.saleResult)
+	conv(&out.valueChange, &s.valueChange)
+	return out
+}
+
+// figures formats s at scale, which must hold every digit of its amounts, and
+// adds the total return and its percentage.
+func (s *investmentSums) figures(scale int) InvestmentFigures {
+	f := InvestmentFigures{
+		Invested:    formatRat(&s.invested, scale),
+		Value:       formatRat(&s.value, scale),
+		TakenOut:    formatRat(&s.takenOut, scale),
+		SaleResult:  formatRat(&s.saleResult, scale),
+		ValueChange: formatRat(&s.valueChange, scale),
+	}
+	if s.noIncome {
+		return f
+	}
+	total := new(big.Rat).Add(&s.income, &s.saleResult)
+	total.Add(total, &s.valueChange)
+	f.Income, f.TotalReturn = new(formatRat(&s.income, scale)), new(formatRat(total, scale))
+	if s.invested.Sign() > 0 {
+		percent := new(big.Rat).Quo(total, &s.invested)
+		percent.Mul(percent, big.NewRat(100, 1))
+		f.ReturnPercent = new(formatRat(percent, percentScale))
+	}
+	return f
+}
+
+// parseInvestmentFigures reads back the amounts of figures that have Income.
+func parseInvestmentFigures(f InvestmentFigures) (investmentSums, error) {
+	var s investmentSums
+	for _, p := range []struct {
+		to     *big.Rat
+		amount string
+	}{
+		{&s.invested, f.Invested}, {&s.value, f.Value}, {&s.takenOut, f.TakenOut},
+		{&s.income, *f.Income}, {&s.saleResult, f.SaleResult}, {&s.valueChange, f.ValueChange},
+	} {
+		if _, ok := p.to.SetString(p.amount); !ok {
+			return s, fmt.Errorf("invalid amount %q", p.amount)
+		}
+	}
+	return s, nil
+}
+
+// transferSums are the transfers between one asset and others of the report.
+type transferSums struct{ in, out big.Rat }
+
+// internalTransfers sums, per asset, its transfers with the other assets of
+// currencies; with sameCurrency only those with an asset of its own currency.
+func internalTransfers(rows []InvestmentRow, currencies map[common_type.UID]string, sameCurrency bool) map[common_type.UID]*transferSums {
+	out := map[common_type.UID]*transferSums{}
+	for _, r := range rows {
+		cur, ok := currencies[r.AssetUID]
+		other, otherOK := currencies[r.OtherUID]
+		if r.Type != transaction.Transfer || !ok || !otherOK || (sameCurrency && other != cur) {
+			continue
+		}
+		t := out[r.AssetUID]
+		if t == nil {
+			t = &transferSums{}
+			out[r.AssetUID] = t
+		}
+		to := &t.in
+		if r.Out {
+			to = &t.out
+		}
+		to.Add(to, minorRat(r.SumMinor, r.Scale))
+	}
+	return out
+}
+
+// minorRat is the amount of v minor units at scale.
+func minorRat(v *big.Int, scale int) *big.Rat {
+	return new(big.Rat).SetFrac(v, money.Pow10(scale))
+}
+
+// formatRat is x as a decimal string at scale, rounded half away from zero.
+func formatRat(x *big.Rat, scale int) string {
+	return money.FormatBigAmount(roundToMinor(x, scale), scale)
 }
