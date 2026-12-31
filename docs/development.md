@@ -57,6 +57,7 @@ make test         # go test ./...
 | `vet`       | `go vet ./...`                                              |
 | `fmt`       | `gofmt -s -w cmd pkg`                                       |
 | `fmt-check` | fails if any file needs gofmt                               |
+| `caddy-check` | `caddy validate` on the production Caddyfile in every TLS mode (needs Docker and openssl) |
 | `check`     | `fmt-check` + `vet` + `lint` + `web-check` + `test`         |
 | `up`        | build the image and start server + Postgres in Docker (`compose.yaml`); wait until healthy |
 | `down`      | stop the Docker server and Postgres; data is kept           |
