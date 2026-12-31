@@ -353,6 +353,39 @@ test.describe("reports", () => {
       await expect(body.locator(result)).toHaveCount(0);
       expect(requests).toEqual([]);
     });
+
+    test(`${report}: failed requests keep the link or explain what was left out (issue #478)`, async ({ page, api }) => {
+      const old = await api.createBalance({ name: "Archived", balance: "5.00" });
+      const wallet = await api.createBalance({ name: "Wallet", balance: "50.00" });
+      expect((await page.request.post(`/api/balances/${old.uid}/hide`)).ok()).toBeTruthy();
+      const body = page.locator("#report-body");
+      const status = page.locator("#report-status");
+      const selection = () => new URL(page.url()).searchParams.get("balance");
+      const omitted = "A balance in the link is hidden or no longer exists";
+
+      // The list fails: the link is untouched, so a reload retries it.
+      await page.route("**/api/balances", (route) => route.fulfill({ status: 500, json: {} }), { times: 1 });
+      await page.goto(`/reports/${report}?balance=${old.uid},${wallet.uid}`);
+      await expect(status).toContainText(/could not load balances/i);
+      expect(selection()).toBe(`${old.uid},${wallet.uid}`);
+      await page.reload();
+      await expect(body.locator(result)).toHaveCount(1);
+      await expect(body).toContainText(omitted);
+      expect(selection()).toBe(wallet.uid);
+
+      // The report fails: the hidden balance has left the URL, so say so.
+      await page.route(`**/api/reports/${report}?*`, (route) => route.fulfill({ status: 500, json: { error: "Report failed" } }), { times: 1 });
+      await page.goto(`/reports/${report}?balance=${old.uid},${wallet.uid}`);
+      await expect(status).toContainText("Report failed");
+      await expect(body).toContainText(omitted);
+      await expect(body.locator(result)).toHaveCount(0);
+      expect(selection()).toBe(wallet.uid);
+
+      // So does a range the page refuses to load.
+      await page.goto(`/reports/${report}?balance=${old.uid},${wallet.uid}&from=2026-02-01&to=2026-01-01`);
+      await expect(page.locator(`#${prefix}-to`)).toHaveAttribute("aria-invalid", "true");
+      await expect(body).toContainText(omitted);
+    });
   }
 
   test("report filters apply at once and mark the preset in use (issue #328)", async ({ page, api }) => {

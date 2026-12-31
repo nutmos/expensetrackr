@@ -528,8 +528,8 @@ function balancePlaceholder(sel: HTMLSelectElement, text: string) {
 function setBalanceOptions(sel: HTMLSelectElement, list: Balance[], keep: string[], empty: string): number {
   const want = new Set(keep);
   sel._balances = list;
-  sel.replaceChildren();
-  if (!list.length) sel.append(Object.assign(document.createElement("option"), { value: "", textContent: empty }));
+  if (list.length) sel.replaceChildren();
+  else balancePlaceholder(sel, empty);
   for (const [type, heading] of Object.entries(TYPE_GROUP)) {
     const items = list.filter((b) => b.type === type);
     if (!items.length) continue;
@@ -566,7 +566,7 @@ async function enterBalanceReport(id: "rb" | "rm", query: URLSearchParams) {
     const res = await fetch("/api/balances");
     if (res.ok) {
       const body: BalanceList = await res.json();
-      list = body.balances.filter((b) => !b.hidden);
+      list = (body.balances || []).filter((b) => !b.hidden);
     }
   } catch (_) { /* show the load error below */ }
   if (!currentReport(myGen)) return;
@@ -587,11 +587,15 @@ async function enterBalanceReport(id: "rb" | "rm", query: URLSearchParams) {
     sel._msel?.sync();
   }
   updateQuery();
-  if (invalidRange(id)) return;
+  if (invalidRange(id)) {
+    noteDropped(dropped);
+    return;
+  }
   const loading = id === "rb" ? loadBalanceTransactions() : loadBalanceMovement();
   const reportGen = gen;
   await loading;
-  if (currentReport(reportGen) && bodyEl.childElementCount) noteDropped(dropped);
+  // Also when the report failed to load: the URL no longer names them.
+  if (currentReport(reportGen)) noteDropped(dropped);
 }
 
 async function enterBalanceTransactions(query: URLSearchParams) {
@@ -1732,7 +1736,7 @@ async function enterInvestments(query: URLSearchParams) {
   const loading = loadInvestments();
   const reportGen = gen;
   await loading;
-  if (currentReport(reportGen) && bodyEl.childElementCount) noteDropped(dropped, "asset", riHidden.checked ? "" : "Tick “Include sold and hidden assets” to report on hidden ones.");
+  if (currentReport(reportGen) && (riUIDs().length || bodyEl.childElementCount)) noteDropped(dropped, "asset", riHidden.checked ? "" : "Tick “Include sold and hidden assets” to report on hidden ones.");
 }
 
 function selectAssets(pick: (uid: string) => boolean) {
