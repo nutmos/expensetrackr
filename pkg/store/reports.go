@@ -86,3 +86,10 @@ func (s *Store) SumFlows(ctx context.Context, userUID string, status StatusFilte
 	}
 	return out, rows.Err()
 }
+
+// SumInvestmentFlows aggregates userUID's posted transactions on assets (uids
+// of other_asset balances; others give no rows) for the investment summary:
+// see report.InvestmentRow for what each group holds.
+func (s *Store) SumInvestmentFlows(ctx context.Context, userUID string, assets []common_type.UID) ([]report.InvestmentRow, error) {
+	return nil, fmt.Errorf("not implemented")
+}

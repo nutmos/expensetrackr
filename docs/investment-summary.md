@@ -97,7 +97,9 @@ a `value` of 0 and what is left on its balance is **written off** from
   percentage is worked out from the sums, not averaged.
 - **Transfers between two selected assets** (switching from one fund to another)
   are left out of `invested` and `taken_out` in the totals, because no new money
-  was put in. Each asset still counts them in its own figures.
+  was put in. Each asset still counts them in its own figures. A transfer between
+  assets in different currencies is left out of the base currency total only: for
+  each of the two currencies it is money in or out.
 - **Base currency:** each asset's figures are converted at the latest rate and
   rounded once, then summed. `total_return` is the sum of the three converted
   parts, so those always add up. The check above may differ by a rounding.
@@ -140,6 +142,7 @@ balance that does not exist or belongs to someone else.
       "total_return": "2735.00", "return_percent": "22.79",
       "income_by_currency": [ { "currency": "THB", "amount": "300.00", "count": 1 },
                               { "currency": "USD", "amount": "10.00", "count": 1 } ],
+      "converted": { "invested": "358.20", "total_return": "81.64", "…": "…" },
       "error": null
     }
   ],
@@ -153,11 +156,13 @@ balance that does not exist or belongs to someone else.
 
 - `assets` are ordered by name. `hidden_count` is how many hidden assets were left
   out; 0 when `balance_uid` is given.
+- `converted` is an asset's figures in `conversion.currency`, so that assets in
+  different currencies can be compared; `null` when a rate is missing.
 - **Missing rate for a return in another currency:** that asset's `income`,
   `total_return` and `return_percent` are `null` and its `error` says why. The same
   three are `null` in its currency's totals, and `combined` is `null`. The other
   figures and `income_by_currency` are still there.
-- **Missing rate to the base currency:** only `combined` is `null`, and
+- **Missing rate to the base currency:** `combined` and every `converted` are `null`, and
   `conversion.error` says why.
 - No assets: empty lists, and `combined` and `conversion` are `null`.
 
@@ -187,7 +192,8 @@ balance that does not exist or belongs to someone else.
    taken out.
 3. **Where it came from:** income, sale results and value changes, which add up to
    the total.
-4. **By asset:** a bar per asset with its total return, then a table with every
+4. **By asset:** a bar per asset with its total return (in the base
+   currency, from `converted`), then a table with every
    figure. A sold asset has a *sold* badge. Each name links to `/balances/<uid>`,
    where the transactions behind the figures are.
 5. **How to read it:** the formula, that the percentage ignores time, and that

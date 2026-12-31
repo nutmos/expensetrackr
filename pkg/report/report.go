@@ -30,6 +30,7 @@ const (
 	BalanceTransactionsID = "balance-transactions"
 	BudgetsID             = "budgets"
 	BalanceMovementID     = "balance-movement"
+	InvestmentSummaryID   = "investment-summary"
 )
 
 // Info describes one available report (GET /api/reports).
