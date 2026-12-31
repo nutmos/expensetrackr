@@ -63,16 +63,16 @@ If this section disagrees with them, the files are right: say so.
 - **Postgres version** is set in `compose.yaml`, in three jobs in `ci.yml` and
   in `PG_IMAGE` in `deploy.sh`. Dependabot only updates `compose.yaml`, so
   compare them all.
-- **Postgres in production**: `deploy.sh` creates the database container only
-  if it is missing, so changing `PG_IMAGE` does not upgrade an existing
-  instance. A new major version also can't read the old data directory: it
-  needs a planned dump and restore, locally too. Never present it as a
-  version bump.
+- **Postgres in production**: changing `PG_IMAGE` in `deploy.sh` makes the next
+  deploy create the database container again on the same data. It refuses a new
+  major version, which can't read the old data directory: that needs a planned
+  dump and restore, locally too. Never present it as a version bump.
 - **Migrations** run when the server starts, and older builds refuse a newer
   schema. Rolling back past one needs the matching dump restored first
   (`docs/deploy.md`).
-- **Backups** are on the same disk as the database, and only the newest five
-  are kept. They don't survive losing the instance.
+- **Backups**: `backup.sh` dumps nightly and `deploy.sh` before each deploy.
+  They stay on the database's disk unless a bucket is configured
+  (`docs/backups.md`).
 - **App and Caddy roll back separately.** If the site does not answer through
   a new Caddy configuration, the last working one comes back, but the workflow
   fails with the new app still running.
