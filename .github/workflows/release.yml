@@ -72,7 +72,7 @@ jobs:
             echo "::notice::$IMAGE:$tag is already published; keeping it"
             digest=sha256:$(sha256sum manifest.json | cut -d' ' -f1)
           elif grep -qiE 'manifest unknown|name unknown' inspect.err; then
-            skopeo copy --all --preserve-digests --digestfile digest.txt \
+            skopeo copy --retry-times 3 --all --preserve-digests --digestfile digest.txt \
               "oci-archive:$RUNNER_TEMP/image/image.tar" "docker://$IMAGE:$tag"
             digest=$(cat digest.txt)
           else
@@ -139,7 +139,7 @@ jobs:
             exit 1
           fi
           if [[ $newest == true ]]; then
-            skopeo copy --all --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:latest"
+            skopeo copy --retry-times 3 --all --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:latest"
           else
             echo "::notice::Not moving latest or deploying: latest is already at the newer commit $latest"
           fi
