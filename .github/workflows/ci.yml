@@ -101,6 +101,9 @@ jobs:
           labels: ${{ env.LABELS }}
           build-args: REVISION=${{ github.sha }} # reported by GET /api/readyz
       - run: docker run --rm --entrypoint /usr/local/bin/expense-server expensetrackr:ci -h 2>&1 | grep -q database-url
+      # On a real Postgres it gets healthy and serves, and data made on the
+      # published image is still there after upgrading to this one.
+      - run: make image-test TEST_IMAGE=expensetrackr:ci
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: inputs.export-image == true
@@ -283,6 +286,17 @@ jobs:
           go-version-file: go.mod
       - run: make vulncheck
 
+  # deploy.sh itself, run on this runner's Docker with stub app images:
+  # install, deploy, rollback, interruptions and Caddy settings
+  # (deploy/lightsail/test/deploy-test.sh).
+  deploy-test:
+    name: Deploy script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: make deploy-test
+
   # The one check the `main` ruleset requires (.github/rulesets/main.json,
   # issue #210): it fails when any job above failed or was cancelled, so a
   # pull request with a failing build, test, vet, format or lint run cannot
@@ -291,7 +305,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [build, docker, fmt-check, vet, web-check, test, race, e2e, lint, govulncheck]
+    needs: [build, docker, fmt-check, vet, web-check, test, race, e2e, lint, govulncheck, deploy-test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
