@@ -254,38 +254,106 @@ test.describe("reports", () => {
     await expect(rowWith(page.locator("#report-body"), "Gold").locator("td.type")).toHaveText("Asset sale");
   });
 
-  test("balance transactions: several balances, select all, no hidden ones", async ({ page, api }) => {
-    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
-    const bank = await api.createBalance({ name: "Bank", currency: "USD", balance: "200.00" });
-    const old = await api.createBalance({ name: "Old account", currency: "USD", balance: "5.00" });
-    expect((await page.request.post(`/api/balances/${old.uid}/hide`)).ok()).toBeTruthy();
+  for (const [report, prefix, result] of [
+    ["balance-transactions", "rb", ".report-statement"],
+    ["balance-movement", "rm", ".line-chart svg path.lc-line"],
+  ]) {
+    test(`${report}: default, select all and saved links omit hidden balances (issue #478)`, async ({ page, api }) => {
+      // The hidden account would sort first if it were offered.
+      const old = await api.createBalance({ name: "Archived", balance: "5.00" });
+      const wallet = await api.createBalance({ name: "Wallet", balance: "50.00" });
+      const bank = await api.createBalance({ name: "Bank", balance: "200.00" });
+      expect((await page.request.post(`/api/balances/${old.uid}/hide`)).ok()).toBeTruthy();
 
-    await page.goto(`/reports/balance-transactions?balance=${wallet.uid}`);
-    const body = page.locator("#report-body");
-    const picker = page.locator("#rb-filter-form .msel");
-    await expect(picker.locator(".msel-summary")).toHaveText("Wallet");
-    await expect(body.locator(".report-statement")).toHaveCount(1);
+      const body = page.locator("#report-body");
+      const picker = page.locator(`#${prefix}-filter-form .msel`);
+      const selection = () => new URL(page.url()).searchParams.get("balance");
+      const requested: string[] = [];
+      page.on("request", (req) => {
+        const url = new URL(req.url());
+        if (url.pathname === `/api/reports/${report}`) requested.push(url.searchParams.get("balance_uid")!);
+      });
+      await page.goto(`/reports/${report}`);
+      await expect(body.locator(result)).toHaveCount(1);
+      await expect(picker.locator(".msel-summary")).toHaveText("Bank");
+      expect(selection()).toBe(bank.uid);
 
-    await picker.locator(".msel-button").click();
-    // The hidden balance is not offered.
-    await expect(picker.locator(".msel-option")).toHaveCount(2);
-    await picker.getByRole("searchbox").fill("old");
-    await expect(picker.locator(".msel-option")).toHaveCount(0);
-    await picker.getByRole("searchbox").fill("");
-    await picker.getByRole("button", { name: "Select all" }).click();
-    await page.keyboard.press("Escape");
-    await expect(picker.locator(".msel-summary")).toHaveText("All balances (2)");
-    await expect(body.locator(".report-statement")).toHaveCount(2);
-    await expect(rowWith(body, "Bank")).toContainText("200.00");
-    await expect(body).not.toContainText("Old account");
-    await expect(page).toHaveURL(new RegExp(`balance=[^&]*${bank.uid}`));
-    await expect(page.locator("#rb-export")).toBeEnabled();
+      await picker.locator(".msel-button").click();
+      await expect(picker.locator(".msel-option")).toHaveCount(2);
+      await picker.getByRole("searchbox").fill("archived");
+      await expect(picker.locator(".msel-option")).toHaveCount(0);
+      await picker.getByRole("searchbox").fill("");
+      await picker.getByRole("button", { name: "Select all" }).click();
+      await page.keyboard.press("Escape");
+      await expect(picker.locator(".msel-summary")).toHaveText("All balances (2)");
+      await expect(body.locator(result)).toHaveCount(2);
+      await expect(rowWith(body, "Bank")).toContainText("200.00");
+      await expect(body).not.toContainText("Archived");
+      expect(selection()).toBe(`${bank.uid},${wallet.uid}`);
+      if (prefix === "rb") await expect(page.locator("#rb-export")).toBeEnabled();
 
-    // A link naming the hidden balance says it was left out.
-    await page.goto(`/reports/balance-transactions?balance=${old.uid},${wallet.uid}`);
-    await expect(body.locator(".report-statement")).toHaveCount(1);
-    await expect(body).toContainText("A balance in the link is hidden or no longer exists");
-  });
+      await page.goto(`/reports/${report}?balance=${old.uid},${wallet.uid}`);
+      await expect(body.locator(result)).toHaveCount(1);
+      await expect(body).toContainText("A balance in the link is hidden or no longer exists");
+      await expect(picker.locator(".msel-summary")).toHaveText("Wallet");
+      expect(selection()).toBe(wallet.uid);
+      expect(new Set(requested)).toEqual(new Set([bank.uid, wallet.uid]));
+    });
+
+    test(`${report}: refreshing never reuses a hidden or stale balance (issue #478)`, async ({ page, api }) => {
+      const wallet = await api.createBalance({ name: "Wallet", balance: "50.00" });
+      const body = page.locator("#report-body");
+      const status = page.locator("#report-status");
+      const picker = page.locator(`#${prefix}-filter-form .msel-button`);
+      const tab = page.locator(`#report-tabs a[href="/reports/${report}"]`);
+      await page.goto(`/reports/${report}?balance=${wallet.uid}`);
+      await expect(body.locator(result)).toHaveCount(1);
+      await page.locator('#report-tabs a[href="/reports/income-expense"]').click();
+      expect((await page.request.post(`/api/balances/${wallet.uid}/hide`)).ok()).toBeTruthy();
+
+      // Back keeps the old picker in the DOM and restores the now-hidden UID.
+      const requests: string[] = [];
+      page.on("request", (req) => {
+        if (new URL(req.url()).pathname === `/api/reports/${report}`) requests.push(req.url());
+      });
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
+      await page.route("**/api/balances", async (route) => {
+        await pending;
+        await route.continue();
+      }, { times: 1 });
+      await page.goBack();
+      try {
+        await expect(status).toContainText("Loading balances");
+        await expect(picker).toBeDisabled();
+        await expect(picker).not.toContainText("Wallet");
+        if (prefix === "rb") await expect(page.locator("#rb-export")).toBeDisabled();
+      } finally {
+        release();
+      }
+      await expect(status).toContainText(/add a balance or unhide/i);
+      await expect(body).toContainText("A balance in the link is hidden or no longer exists");
+      await expect(body.locator(result)).toHaveCount(0);
+      await expect(picker).toBeDisabled();
+      expect(new URL(page.url()).searchParams.has("balance")).toBe(false);
+      expect(requests).toEqual([]);
+
+      expect((await page.request.post(`/api/balances/${wallet.uid}/unhide`)).ok()).toBeTruthy();
+      await tab.click();
+      await expect(picker).toBeEnabled();
+      await expect(picker).toContainText("Wallet");
+      await expect(body.locator(result)).toHaveCount(1);
+
+      requests.length = 0;
+      await page.route("**/api/balances", (route) => route.fulfill({ status: 500, json: {} }), { times: 1 });
+      await tab.click();
+      await expect(status).toContainText(/could not load balances/i);
+      await expect(picker).toBeDisabled();
+      await expect(picker).not.toContainText("Wallet");
+      await expect(body.locator(result)).toHaveCount(0);
+      expect(requests).toEqual([]);
+    });
+  }
 
   test("report filters apply at once and mark the preset in use (issue #328)", async ({ page, api }) => {
     await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
