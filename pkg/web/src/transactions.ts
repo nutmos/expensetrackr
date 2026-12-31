@@ -1921,7 +1921,7 @@ function showListState() {
   } else if (nextCursor) {
     listStatus.textContent = `Showing the ${loaded.length} most recent transactions, newest first.`;
   } else {
-    listStatus.textContent = `${loaded.length} transaction(s), newest first.`;
+    listStatus.textContent = `${loaded.length} transaction${loaded.length === 1 ? "" : "s"}, newest first.`;
   }
   loadMoreBtn.hidden = !nextCursor;
   loadMoreBtn.disabled = false;
