@@ -35,6 +35,9 @@ info:
       immutable UUID v4 (lowercase in responses; path uids are matched case-insensitively).
       Internal numeric row ids never appear in URLs or JSON. A path `{uid}` that is not
       UUID-shaped (e.g. `/api/transactions/1`) is **400**; an unknown uid is **404**.
+    - **Text** (notes, names, descriptions, display name, `import_ref`) must be valid UTF-8
+      without NUL characters (422 on that field). Invalid UTF-8 in a JSON body is replaced with
+      U+FFFD while it is decoded.
     - **Amounts** are exact. Clients send a decimal **string** (`"120.50"`, recommended) or a
       JSON number, which is read as its literal text and never as a float. Responses carry both the
       decimal string (`amount`, `balance`, `debt`, …) and the **integer minor units**
@@ -215,7 +218,7 @@ paths:
             (e.g. `asset sale`), a currency code, or a split's note or category name. A word that is a
             number (`120`, `120.50`, `1,250.50`) also matches `amount`, `to_amount`, `foreign_amount`
             or a split's amount exactly. `%` and `_`
-            are matched literally.
+            are matched literally. Invalid UTF-8 or a NUL character is 400.
           schema: { type: string, maxLength: 200, example: lunch food }
         - name: limit
           in: query

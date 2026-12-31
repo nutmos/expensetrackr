@@ -302,7 +302,9 @@ func parseListFilter(c *gin.Context) (store.ListFilter, map[string]string) {
 	}
 
 	if raw := strings.TrimSpace(c.Query("q")); raw != "" {
-		if utf8.RuneCountInString(raw) > maxSearchLen {
+		if msg := validate.BadText(raw); msg != "" {
+			fields["q"] = msg
+		} else if utf8.RuneCountInString(raw) > maxSearchLen {
 			fields["q"] = fmt.Sprintf("must be at most %d characters", maxSearchLen)
 		} else if len(store.SearchTerms(raw)) > store.MaxSearchTerms {
 			fields["q"] = fmt.Sprintf("must have at most %d words", store.MaxSearchTerms)

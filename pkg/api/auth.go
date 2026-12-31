@@ -345,7 +345,13 @@ func (s *Server) login(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	u, err := s.Store.GetUserByUsername(ctx, username)
+	// A name Postgres cannot take belongs to no account. It is answered and
+	// throttled like any other unknown name, not reported as invalid.
+	var u user.User
+	err := store.ErrNotFound
+	if validate.BadText(username) == "" {
+		u, err = s.Store.GetUserByUsername(ctx, username)
+	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.auth.throttle.Release(key) // no password was checked
 		internalError(c, err)
