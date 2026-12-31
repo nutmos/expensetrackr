@@ -9,9 +9,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nutmos/expensetrackr/pkg/balance"
-	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
+	"github.com/nutmos/expensetrackr/pkg/fx"
+	"github.com/nutmos/expensetrackr/pkg/helper"
+	"github.com/nutmos/expensetrackr/pkg/posting"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/timerange"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
@@ -25,36 +26,6 @@ const (
 	maxLimit     = 5000
 )
 
-// attachCategory resolves e.CategoryUID (if any) among the logged-in user's
-// categories and checks it matches the transaction type, and does the same
-// for the category of every split. Only the uids are stored.
-func (s *Server) attachCategory(c *gin.Context, e *transaction.Transaction) error {
-	if len(e.Splits) > 0 {
-		cats, err := s.Store.ListCategories(c.Request.Context(), sessionUserUID(c), "")
-		if err != nil {
-			return err
-		}
-		byUID := make(map[common_type.UID]category.Category, len(cats))
-		for _, cat := range cats {
-			byUID[cat.UID] = cat
-		}
-		if err := e.AttachSplitCategories(byUID); err != nil {
-			return err
-		}
-	}
-	if e.CategoryUID == nil {
-		return nil
-	}
-	cat, err := s.Store.GetCategoryByUID(c.Request.Context(), sessionUserUID(c), *e.CategoryUID)
-	if errors.Is(err, store.ErrNotFound) {
-		return validate.Field("category_uid", "does not match any category")
-	}
-	if err != nil {
-		return err
-	}
-	return e.AttachCategory(cat)
-}
-
 // registerTransactionRoutes mounts /api/transactions under the given group.
 func (s *Server) registerTransactionRoutes(api *gin.RouterGroup) {
 	api.POST("/transactions", s.createTransaction)
@@ -62,50 +33,17 @@ func (s *Server) registerTransactionRoutes(api *gin.RouterGroup) {
 	api.GET("/transactions", s.listTransactions)
 	api.GET("/transactions/:uid", s.getTransaction)
 	api.PUT("/transactions/:uid", s.replaceTransaction)
+	api.POST("/transactions/:uid/confirm", s.confirmTransaction)
 	api.DELETE("/transactions/:uid", s.deleteTransaction)
 }
 
-// attachPaymentBalance resolves everything a validated transaction refers to,
-// among the logged-in user's records:
-//
-//   - balance_uid: must exist and be allowed for e.Type; sets e.Account;
-//   - category_uid (if any): must exist and match the type (attachCategory);
-//   - to_balance_uid (transfer, asset purchase, return on investment): must
-//     exist and be allowed as destination; sets e.ToAccount;
-//   - for a transfer, the cross-currency fields (convertTransfer), which may
-//     fetch an exchange rate. prev is the stored transaction on PUT.
-//
-// A missing or unsuitable reference is a *validate.ValidationError on that
-// field.
+// attachPaymentBalance is posting.Attach for the logged-in user, looking
+// rates up through s.rate so they are cached and, in a bulk request, memoized
+// and time-bounded.
 func (s *Server) attachPaymentBalance(c *gin.Context, e *transaction.Transaction, in transaction.CreateInput, prev *transaction.Transaction) error {
-	b, err := s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), e.BalanceUID)
-	if errors.Is(err, store.ErrNotFound) {
-		return validate.Field("balance_uid", "does not match any balance")
-	}
-	if err != nil {
-		return err
-	}
-	if err := e.AttachPaymentBalance(b); err != nil {
-		return err
-	}
-	if err := s.attachCategory(c, e); err != nil {
-		return err
-	}
-	if !e.Type.HasDestination() || e.ToBalanceUID == nil {
-		e.ToBalanceUID, e.ToAccount = nil, nil
-		return s.convertTransfer(c, e, in, b, balance.Balance{}, prev)
-	}
-	to, err := s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), *e.ToBalanceUID)
-	if errors.Is(err, store.ErrNotFound) {
-		return validate.Field("to_balance_uid", "does not match any balance")
-	}
-	if err != nil {
-		return err
-	}
-	if err := e.AttachDestinationBalance(to); err != nil {
-		return err
-	}
-	return s.convertTransfer(c, e, in, b, to, prev)
+	return posting.Attach(c.Request.Context(), s.Store, sessionUserUID(c), e, in, prev, func(from, to, date string, loc *time.Location) (fx.Quote, error) {
+		return s.rate(c, from, to, date, loc)
+	})
 }
 
 func (s *Server) createTransaction(c *gin.Context) {
@@ -195,6 +133,102 @@ func (s *Server) replaceTransaction(c *gin.Context) {
 	})
 }
 
+// confirmInput is the optional body of POST /api/transactions/:uid/confirm.
+type confirmInput struct {
+	// SpentAt is when it really happened; nil means omitted.
+	SpentAt *string `json:"spent_at"`
+}
+
+// confirmTransaction handles POST .../confirm: a planned transaction is posted
+// now, as it is. One that is already posted is returned unchanged, whatever
+// version the client sends, so a repeated request or a race with the posting
+// job moves money once. If-Match is optional (409 if stale).
+func (s *Server) confirmTransaction(c *gin.Context) {
+	cur, ok := s.resolveTransaction(c)
+	if !ok {
+		return
+	}
+	var in confirmInput
+	if !decodeOptionalBody(c, &in) {
+		return
+	}
+	version, ok := clientVersion(c, nil, false)
+	if !ok {
+		return
+	}
+	if cur.Status == transaction.Posted {
+		writeConfirmed(c, cur)
+		return
+	}
+	if version != 0 && version != cur.Version {
+		s.confirmConflict(c, cur)
+		return
+	}
+	spentAt, err := s.confirmTime(cur, in)
+	if err != nil {
+		writeTransactionError(c, err)
+		return
+	}
+	poster := posting.Poster{Store: s.Store, FX: s.FX}
+	posted, err := poster.Post(c.Request.Context(), sessionUserUID(c), cur, spentAt)
+	if errors.Is(err, store.ErrVersionConflict) {
+		s.confirmConflict(c, cur)
+		return
+	}
+	if err != nil {
+		writeTransactionError(c, err)
+		return
+	}
+	writeConfirmed(c, posted)
+}
+
+// confirmClockSkew is how far ahead of the server a confirmed spent_at may be:
+// clients send their own clock's "now".
+const confirmClockSkew = 5 * time.Minute
+
+// confirmTime is the spent_at to post cur with: the one sent (it has happened,
+// so not a future one), else nil (keep the planned time) if that has passed,
+// else now in the planned offset.
+func (s *Server) confirmTime(cur transaction.Transaction, in confirmInput) (*time.Time, error) {
+	now := s.Clock.Now()
+	if in.SpentAt != nil {
+		t, err := transaction.ParseTimestamp(*in.SpentAt)
+		if err != nil {
+			return nil, validate.Field("spent_at", err.Error())
+		}
+		if t.After(now.Add(confirmClockSkew)) {
+			return nil, validate.Field("spent_at", "cannot be in the future: confirming means it has happened")
+		}
+		return &t, nil
+	}
+	if !cur.SpentTime.After(now) {
+		return nil, nil
+	}
+	_, offset := cur.SpentTime.Zone()
+	now = now.In(time.FixedZone("", offset))
+	return &now, nil
+}
+
+// confirmConflict answers a confirm of cur, which changed since it was read:
+// 200 if it has been posted meanwhile, else 409.
+func (s *Server) confirmConflict(c *gin.Context, cur transaction.Transaction) {
+	now, err := s.transactions().reload(c, cur)
+	if err != nil {
+		writeTransactionError(c, err)
+		return
+	}
+	if now.Status == transaction.Posted {
+		writeConfirmed(c, now)
+		return
+	}
+	writeVersionConflict(c, "transaction", now, now.Version)
+}
+
+func writeConfirmed(c *gin.Context, e transaction.Transaction) {
+	setETag(c, e.Version)
+	c.JSON(http.StatusOK, e)
+}
+
 func (s *Server) listTransactions(c *gin.Context) {
 	f, fields := parseListFilter(c)
 	if len(fields) > 0 {
@@ -219,7 +253,14 @@ func (s *Server) listTransactions(c *gin.Context) {
 // maxSearchLen is the longest ?q= accepted, in characters.
 const maxSearchLen = 200
 
-// parseListFilter reads the GET /api/transactions query (from, to, type,
+// listStatuses are the values of GET /api/transactions?status=.
+var listStatuses = map[string]store.StatusFilter{
+	string(transaction.Posted):  store.PostedOnly,
+	string(transaction.Planned): store.PlannedOnly,
+	"all":                       store.AnyStatus,
+}
+
+// parseListFilter reads the GET /api/transactions query (from, to, status, type,
 // category_uid, balance_uid, q, limit, cursor) into a store.ListFilter. Invalid parameters are
 // returned as field messages (the handler answers 400 with them).
 func parseListFilter(c *gin.Context) (store.ListFilter, map[string]string) {
@@ -227,6 +268,14 @@ func parseListFilter(c *gin.Context) (store.ListFilter, map[string]string) {
 	var f store.ListFilter
 
 	f.From, f.To = parseTimeRange(c, fields)
+
+	if raw := helper.Normalize(c.Query("status")); raw != "" {
+		if st, ok := listStatuses[raw]; ok {
+			f.Status = st
+		} else {
+			fields["status"] = "must be one of: posted, planned, all"
+		}
+	}
 
 	if raw := c.Query("type"); raw != "" {
 		if t, ok := transaction.ParseFilterType(raw); ok {

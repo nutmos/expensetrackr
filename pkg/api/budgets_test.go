@@ -1,8 +1,13 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/nutmos/expensetrackr/pkg/store"
+	"github.com/nutmos/expensetrackr/pkg/transaction"
 )
 
 // TestCategoryBudget covers the budget fields of a category (issue #250).
@@ -179,4 +184,104 @@ func TestMeBaseCurrencyChosen(t *testing.T) {
 	if me["base_currency_chosen"] != true || me["preferences"].(map[string]any)["base_currency"] != "THB" {
 		t.Fatalf("after first balance: %v", me)
 	}
+}
+
+// TestBudgetsReportPlanned: issue #407. Planned expenses of the month are
+// counted like spending, but apart from it, and posting one moves its amount
+// from planned to spent.
+func TestBudgetsReportPlanned(t *testing.T) {
+	fake, _ := fakeFrankfurter(t) // no rate for EUR
+	h, st := newFXServer(t, fake.URL)
+	ctx := context.Background()
+	_, me := do(t, h, "GET", "/api/auth/me", "")
+	user := me["uid"].(string)
+	thb := seedPayable(t, h, "Baht", "THB")
+	usd := seedPayable(t, h, "Dollars", "USD")
+	eur := seedPayable(t, h, "Euros", "EUR")
+	card := seedCard(t, h, "Card", "THB")
+	_, food := do(t, h, "POST", "/api/categories", `{"name":"Food","type":"expense","budget":"500","budget_currency":"THB"}`)
+	f := food["uid"].(string)
+	other := mkCat(t, h, "Other", "expense")["uid"].(string)
+
+	plan := func(body string) transaction.Transaction {
+		t.Helper()
+		var in transaction.CreateInput
+		if err := json.Unmarshal([]byte(body), &in); err != nil {
+			t.Fatal(err)
+		}
+		e, err := in.Validate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := "Balance" // set by the handler; reports don't use it
+		e.Status, e.Account = transaction.Planned, name
+		if e.ToBalanceUID != nil {
+			e.ToAccount = &name
+		}
+		if err := st.Create(ctx, user, &e); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	budget := func() (b, body map[string]any) {
+		t.Helper()
+		rec, body := do(t, h, "GET", "/api/reports/budgets?month=2026-10&tz=Asia/Bangkok", "")
+		if rec.Code != 200 {
+			t.Fatalf("budgets: %d %v", rec.Code, body)
+		}
+		return body["budgets"].([]any)[0].(map[string]any), body
+	}
+	want := func(b, fields map[string]any) {
+		t.Helper()
+		for k, v := range fields {
+			if b[k] != v {
+				t.Errorf("%s = %v, want %v", k, b[k], v)
+			}
+		}
+	}
+	expense := func(amount, cur, balance, at string) string {
+		return `{"type":"expense","amount":"` + amount + `","currency":"` + cur + `","balance_uid":"` + balance + `","category_uid":"` + f + `","spent_at":"` + at + `"}`
+	}
+
+	mustTx(t, h, expense("100", "THB", thb, "2026-10-05T12:00:00+07:00"))
+	b, body := budget()
+	want(b, map[string]any{"spent": "100.00", "planned": "0.00", "planned_minor": "0", "planned_count": 0.0})
+	if len(b["planned_unconverted"].([]any)) != 0 || len(body["rates"].([]any)) != 0 {
+		t.Errorf("nothing planned: %v", body)
+	}
+
+	// The clock of the rates says 13 October: one date has passed, one is ahead.
+	plan(expense("50", "THB", thb, "2026-10-06T12:00:00+07:00"))
+	ahead := plan(expense("10", "USD", usd, "2026-10-28T12:00:00+07:00")) // 336.15 THB at the latest rate
+	// A split counts its part, a repayment its interest and fee.
+	plan(`{"type":"expense","amount":"30","currency":"THB","balance_uid":"` + thb + `","spent_at":"2026-10-20T12:00:00+07:00",` +
+		`"splits":[{"category_uid":"` + f + `","amount":"20"},{"category_uid":"` + other + `","amount":"10"}]}`)
+	plan(`{"type":"repay_debt","amount":"200","interest_amount":"5","fee_amount":"1","currency":"THB","balance_uid":"` + thb +
+		`","to_balance_uid":"` + card + `","category_uid":"` + f + `","spent_at":"2026-10-21T12:00:00+07:00"}`)
+	plan(expense("7", "EUR", eur, "2026-10-22T12:00:00+07:00"))   // no rate
+	plan(expense("999", "THB", thb, "2026-11-01T00:30:00+07:00")) // another month
+	b, body = budget()
+	spentPart := map[string]any{
+		"spent": "100.00", "remaining": "400.00", "percent": 20.0, "over_budget": false, "count": 1.0, "error": nil,
+	}
+	want(b, spentPart)
+	want(b, map[string]any{"planned": "412.15", "planned_minor": "41215", "planned_count": 5.0})
+	unconv := b["planned_unconverted"].([]any)
+	if len(unconv) != 1 || len(b["unconverted"].([]any)) != 0 || body["conversion_error"] != nil {
+		t.Fatalf("a planned amount without a rate: %v", body)
+	}
+	want(unconv[0].(map[string]any), map[string]any{"currency": "EUR", "amount": "7.00", "amount_minor": "700"})
+	if rates := body["rates"].([]any); len(rates) != 1 || rates[0].(map[string]any)["date"] != "2026-10-12" {
+		t.Errorf("rates: %v", rates)
+	}
+
+	// Posting one, as the server or the user does, moves it to spent.
+	if _, err := st.UpdateWith(ctx, user, ahead.ID, store.WriteOptions{}, func(cur transaction.Transaction) (transaction.Transaction, error) {
+		cur.Status = transaction.Posted
+		return cur, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = budget()
+	want(b, map[string]any{"spent": "436.15", "remaining": "63.85", "count": 2.0, "planned": "76.00", "planned_count": 4.0})
 }

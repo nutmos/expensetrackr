@@ -203,6 +203,14 @@ type CreateInput struct {
 	// ValidateAdjustment and ValidateBeginningBalance) and must be empty or
 	// null otherwise.
 	AdjustmentDirection *string `json:"adjustment_direction"`
+	// Status is "posted" or "planned". Omitted (or "") means posted on create
+	// and keeps the stored status on PUT (see ResolveStatus). "planned" is not
+	// allowed for a balance_adjustment or beginning_balance.
+	Status *string `json:"status"`
+	// AutoPost says whether a planned transaction is posted by the server on
+	// its date. Omitted means true when it becomes planned and keeps the
+	// stored value when it already is. Ignored for a posted transaction.
+	AutoPost *bool `json:"auto_post"`
 
 	// IgnoredUID accepts a "uid" in PUT bodies so a previous response can be
 	// round-tripped; it is never used (the uid is server-assigned, immutable).

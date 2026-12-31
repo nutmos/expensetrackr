@@ -39,7 +39,7 @@ Transactions are stored in the Postgres table **`transactions`**, with index
 | close account | `close_account` | `boolean NOT NULL DEFAULT false`; repay_debt only: the last repayment, so saving hid the repaid card or loan. See "Closing the account with the last repayment" |
 | conversion    | `conversion_rates` | **not stored**: computed on every response for cross-currency transfers (both directions, from `amount` and `to_amount`); `null` otherwise. Read-only. See [docs/exchange-rates.md](exchange-rates.md) |
 | splits        | `splits`       | `jsonb` array of `{amount_minor, category_uid, note}` (amounts at `amount_scale`), expense / income only, else `NULL`/`null`. In JSON each split is `{amount, amount_minor, category_uid, note}`. See "Split transactions" |
-| status        | `status`       | `text NOT NULL DEFAULT 'posted'`: `posted` (it happened) or `planned` (not yet, so it moves no balance; never a `balance_adjustment` or `beginning_balance`). Read-only for now: every transaction is `posted`. See [Planned transactions](planned-transactions.md) |
+| status        | `status`       | `text NOT NULL DEFAULT 'posted'`: `posted` (it happened) or `planned` (not yet, so it moves no balance; never a `balance_adjustment` or `beginning_balance`). See [Planned transactions](planned-transactions.md) |
 | auto post     | `auto_post`    | `boolean NOT NULL DEFAULT false`: a planned transaction is posted by the server on its date (`true`) or confirmed by the user (`false`); always `false` when posted |
 | last edited   | `updated_at`   | `timestamptz`, `NULL` (JSON `null`) until the transaction is edited; JSON RFC 3339 in UTC |
 
