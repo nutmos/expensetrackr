@@ -149,6 +149,23 @@ func TestPlannedEditWhilePosting(t *testing.T) {
 	f.want(f.card, "100.00", 3)
 }
 
+// TestPlannedTransferToAnotherBalance: moving a planned transfer to another
+// destination touches neither destination; posting moves only the last one.
+func TestPlannedTransferToAnotherBalance(t *testing.T) {
+	f := newFixture(t)
+	e := f.create(planned(f.tx("transfer", "30", "THB", f.pay, &f.card)))
+	f.update(e.ID, func(transaction.Transaction) transaction.Transaction {
+		return planned(f.tx("transfer", "30", "THB", f.pay, &f.gold))
+	})
+	f.want(f.pay, "1000.00", 1)
+	f.want(f.card, "100.00", 1)
+	f.want(f.gold, "500.00", 1)
+	f.update(e.ID, posted)
+	f.want(f.pay, "970.00", 2)
+	f.want(f.card, "100.00", 1)
+	f.want(f.gold, "530.00", 2)
+}
+
 // TestPlannedCrossCurrencyTransfer: the destination moves by to_amount, and
 // only while posted.
 func TestPlannedCrossCurrencyTransfer(t *testing.T) {
@@ -250,9 +267,10 @@ func TestPlannedIsValidated(t *testing.T) {
 	}
 }
 
+// list returns every transaction, planned ones included.
 func (f *fixture) list() []transaction.Transaction {
 	f.t.Helper()
-	items, err := f.st.List(context.Background(), f.userUID, ListFilter{})
+	items, err := f.st.List(context.Background(), f.userUID, ListFilter{Status: AnyStatus})
 	if err != nil {
 		f.t.Fatal(err)
 	}
