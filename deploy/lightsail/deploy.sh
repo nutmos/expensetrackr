@@ -31,12 +31,13 @@
 # data, so both go to files in logs/ (readable by the deploy user only) and
 # only their paths are printed.
 #
-# Before the new image starts, the database is dumped to backups/ (the last
-# KEEP_BACKUPS are kept). If the new app container does not become healthy, or
-# the script is stopped before that, the last healthy image is started again and
-# the script fails; if the new image had already migrated the database, which
-# the previous one could not open, the dump is restored first. A new Caddy
-# configuration is checked before anything is stopped, and the last working one
+# Before the new image starts, the database is dumped to backups/ (kept by
+# number and age, see KEEP_BACKUPS; backup.sh makes the nightly ones). If the
+# new app container does not become healthy, or the script is stopped before
+# that, the last healthy image is started again and the script fails; if the new
+# image had already migrated the database, which the previous one could not
+# open, the dump is restored first. A new Caddy configuration is checked before
+# anything is stopped, and the last working one
 # comes back if the site does not answer with it. After a successful deploy only
 # the running and the previous healthy app image are kept.
 #
@@ -69,7 +70,13 @@ DB_OLD=expensetrackr-db-previous
 # because the limits are options of this one.
 LOG_OPTS=(--log-driver json-file --log-opt max-size=10m --log-opt max-file=3)
 CADDY_IMAGE=caddy:2.10-alpine
+# Dumps made before a deploy: the newest KEEP_BACKUPS always, and those of the
+# last KEEP_BACKUP_DAYS days up to MAX_BACKUPS in all, so that a day of many
+# deploys (there have been 15) does not push out the days before it and cannot
+# fill the disk. backup.sh looks after the nightly ones.
 KEEP_BACKUPS=5
+KEEP_BACKUP_DAYS=7
+MAX_BACKUPS=40
 KEEP_LOGS=10
 # Local tag of the last image that was healthy: what a rollback starts. A tag,
 # because the app container is gone after an interrupted deploy, and because
@@ -364,16 +371,16 @@ caddy_args() { # conf; sets CADDY_ARGS
 # there is something to go back to. Read from inside the container, because the
 # workflow has already replaced the file next to this script.
 if [[ -n $CURRENT_CONF && ! -e caddy/last-good ]]; then
- if RUNNING=$(docker exec "$CADDY" cat /etc/caddy/Caddyfile 2>/dev/null); then
-  save_caddy_conf "$CURRENT_CONF" "$(docker inspect -f '{{.Config.Image}}' "$CADDY")" \
-    "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CADDY" | grep -E '^(SITE_ADDRESS|TLS_MODE|TRUSTED_PROXIES|ALLOWED_REMOTES)=')" \
-    "$RUNNING" \
-    "$(docker exec "$CADDY" cat /certs/origin.pem 2>/dev/null || true)" \
-    "$(docker exec "$CADDY" cat /certs/origin.key 2>/dev/null || true)"
-  ln -sfn "$CURRENT_CONF" caddy/last-good
- else
-  echo "warning: could not read the running Caddy's configuration, so it is not saved: there is nothing to go back to if the new one fails" >&2
- fi
+  if RUNNING=$(docker exec "$CADDY" cat /etc/caddy/Caddyfile 2>/dev/null); then
+    save_caddy_conf "$CURRENT_CONF" "$(docker inspect -f '{{.Config.Image}}' "$CADDY")" \
+      "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CADDY" | grep -E '^(SITE_ADDRESS|TLS_MODE|TRUSTED_PROXIES|ALLOWED_REMOTES)=')" \
+      "$RUNNING" \
+      "$(docker exec "$CADDY" cat /certs/origin.pem 2>/dev/null || true)" \
+      "$(docker exec "$CADDY" cat /certs/origin.key 2>/dev/null || true)"
+    ln -sfn "$CURRENT_CONF" caddy/last-good
+  else
+    echo "warning: could not read the running Caddy's configuration, so it is not saved: there is nothing to go back to if the new one fails" >&2
+  fi
 fi
 
 if [[ $CADDY_CONF != "$CURRENT_CONF" ]]; then
@@ -595,10 +602,14 @@ if [[ -n $OLD_IMAGE && $OLD_IMAGE != "$(docker image inspect -f '{{.Id}}' "$NEW_
 fi
 docker tag "$NEW_IMAGE" "$LAST_GOOD"
 APP_DOWN=false
-# Oldest first by name; keep the last ones.
+# Newest first by name, which starts with the time.
 if [[ -d backups ]]; then
-  find backups -maxdepth 1 -name 'expense-*.dump' | sort | head -n "-$KEEP_BACKUPS" | xargs -r rm -f
+  find backups -maxdepth 1 -name 'expense-*.dump' | sort -r |
+    awk -v keep="$KEEP_BACKUPS" -v max="$MAX_BACKUPS" \
+      -v cutoff="backups/expense-$(date -u -d "$KEEP_BACKUP_DAYS days ago" +%Y%m%dT%H%M%SZ)" \
+      'NR > max || (NR > keep && $0 < cutoff)' | xargs -r rm -f
 fi
+# Oldest first by name; keep the last ones.
 if [[ -d logs ]]; then
   find logs -maxdepth 1 -name 'deploy-*.log' | sort | head -n "-$KEEP_LOGS" | xargs -r rm -f
 fi
@@ -678,6 +689,12 @@ fi
 ln -sfn "$CADDY_CONF" caddy/last-good
 CADDY_CHANGED=false
 echo "==> Healthy at https://${SITE_ADDRESS}"
+# The nightly backup, independent of deploys (backup.sh, docs/backups.md). A
+# problem with it is reported, but does not fail a deploy that is already live.
+if [[ -x backup.sh ]]; then
+  ./backup.sh install || echo "warning: could not install the nightly backup timer" >&2
+  ./backup.sh check || true
+fi
 # Where earlier versions of this script kept the origin certificate.
 rm -f certs/origin.pem certs/origin.key
 

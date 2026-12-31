@@ -38,9 +38,11 @@ script stops the app and dumps the database before it starts the new image.
 If the dump fails, nothing is deployed and the previous image starts again.
 
 Dumps are kept in `~/expensetrackr/backups/` on the instance, readable only by
-the deploy user, as `expense-<UTC time>-v<schema version>-<image tag>.dump`. A successful
-deploy keeps the newest five. They are on the same disk as the database, so
-they do not protect against losing the instance.
+the deploy user, as `expense-<UTC time>-v<schema version>-<image tag>.dump`.
+A successful deploy keeps the newest five, and those of the last seven days up to 40 in all.
+They are on the same disk as the database, so they do not protect against
+losing the instance: see [Backups and restore](backups.md) for the nightly
+dumps and the copy off the instance.
 
 The tag in the name is that of the image that was running when the dump was
 made: the one to deploy with it. Dumps made by older versions of the script have

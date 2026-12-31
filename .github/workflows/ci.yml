@@ -186,11 +186,13 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
-      # Syntax and errors only; what the script does needs an instance.
-      - name: Check the deploy script
+      # Syntax and errors only; what they do needs an instance.
+      - name: Check the deploy scripts
         run: |
           bash -n deploy/lightsail/deploy.sh
+          bash -n deploy/lightsail/backup.sh
           shellcheck --severity=error deploy/lightsail/deploy.sh
+          shellcheck --severity=warning deploy/lightsail/backup.sh
       - run: make caddy-check
 
   # The one check the `main` ruleset requires (.github/rulesets/main.json,
