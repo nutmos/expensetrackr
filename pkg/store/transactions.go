@@ -23,6 +23,8 @@ import (
 // referenced balances (see applyBalanceEffects), all in one database
 // transaction. A referenced balance that is missing, owned by another user, or
 // in another currency is a *validate.ValidationError and nothing is written.
+// An empty Status means posted; a planned transaction moves no balance (see
+// setStatus).
 func (s *Store) Create(ctx context.Context, userUID string, e *transaction.Transaction) error {
 	if e.Type.ServerRecorded() {
 		return ErrReadOnly
@@ -60,7 +62,8 @@ func (s *Store) Create(ctx context.Context, userUID string, e *transaction.Trans
 
 // insertTx inserts e (already validated, not a server-recorded type) inside
 // tx, applies its balance effects and moves the beginning balances of its
-// balances back to its date when it is earlier. The caller must hold the
+// balances back to its date when it is earlier. A planned e does none of that
+// until it is posted (see setStatus). The caller must hold the
 // locks on e's balances (lockBalances). A duplicate (balance_uid, import_ref) is a
 // *DuplicateImportRefError.
 func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) (transaction.Transaction, error) {
@@ -73,19 +76,22 @@ func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Tra
 		return e, err
 	}
 	next := e
-	next.UID, next.CreatedAt, next.UpdatedAt, next.Version, next.AdjustsBalances = uid, now, nil, 1, true
-	next.Status, next.AutoPost = transaction.Posted, false // the column defaults
+	next.UID, next.CreatedAt, next.UpdatedAt, next.Version = uid, now, nil, 1
+	if err := setStatus(&next, nil); err != nil {
+		return e, err
+	}
 	next.Scale, next.ToScale = scale, toScale(next)
 	var id int64
 	err = writeChecked(ctx, tx, next, "insert transaction", func() error {
 		return tx.QueryRowContext(ctx,
-			`INSERT INTO transactions (uid, user_uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, spent_at_utc, note, created_at, version, balance_applied,
+			`INSERT INTO transactions (uid, user_uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, spent_at_utc, note, created_at, version, status, auto_post, balance_applied,
 			                           to_amount_minor, to_amount_scale, to_currency, exchange_rate, rate_source, rate_date, import_ref,
 			                           foreign_amount_minor, foreign_amount_scale, foreign_currency, interest_amount_minor, fee_amount_minor,
 			                           gain_loss_minor, entire_asset_sale, splits, close_account)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, true, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34)
 			 RETURNING id`,
-			append(append(append(append([]any{next.UID, userUID, string(next.Type), next.AmountMinor, scale, next.Currency, next.BalanceUID, next.Account, next.ToBalanceUID, next.ToAccount, next.CategoryUID, next.SpentAt, spentUTC(next), next.Note, next.CreatedAt},
+			append(append(append(append([]any{next.UID, userUID, string(next.Type), next.AmountMinor, scale, next.Currency, next.BalanceUID, next.Account, next.ToBalanceUID, next.ToAccount, next.CategoryUID, next.SpentAt, spentUTC(next), next.Note, next.CreatedAt,
+				string(next.Status), next.AutoPost, next.AdjustsBalances},
 				fxArgs(next)...), next.ImportRef), foreignArgs(next)...), next.InterestAmountMinor, next.FeeAmountMinor, next.GainLossMinor, next.EntireAssetSale, splitsArg(next), next.CloseAccount)...).Scan(&id)
 	})
 	if err != nil {
@@ -95,13 +101,52 @@ func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Tra
 	if err := applyBalanceEffects(ctx, tx, userUID, nil, &next, now); err != nil {
 		return e, err
 	}
-	if err := hideClosedBalance(ctx, tx, userUID, next, now); err != nil {
-		return e, err
-	}
-	if err := pullBeginningBalances(ctx, tx, userUID, next, now); err != nil {
+	if err := applyPostedSideEffects(ctx, tx, userUID, next, now); err != nil {
 		return e, err
 	}
 	return next, nil
+}
+
+// setStatus fills in the status fields of next before it is written; cur is
+// the stored row, nil on create. An empty Status keeps cur's status and
+// AutoPost (posted on create). A planned transaction is never in its
+// balances: AdjustsBalances is false until it is posted, so
+// applyBalanceEffects applies its effect when it is posted and reverses it
+// when it is planned again. AutoPost is always false once posted.
+func setStatus(next, cur *transaction.Transaction) error {
+	if next.Status == "" {
+		next.Status, next.AutoPost = transaction.Posted, false
+		if cur != nil {
+			next.Status, next.AutoPost = cur.Status, cur.AutoPost
+		}
+	}
+	if !next.Status.Valid() {
+		return validate.Field("status", "must be one of: posted, planned")
+	}
+	if next.Status == transaction.Planned {
+		if !next.Type.CanBePlanned() {
+			return validate.Field("status", fmt.Sprintf("a %s cannot be planned", next.Type))
+		}
+		next.AdjustsBalances = false
+		return nil
+	}
+	next.AutoPost = false
+	// A posted row that never moved its balances stays that way.
+	next.AdjustsBalances = cur == nil || cur.Status == transaction.Planned || cur.AdjustsBalances
+	return nil
+}
+
+// applyPostedSideEffects does what saving a posted transaction changes besides
+// the amounts: it hides the balance e closes and moves beginning balances back
+// to e's date. A planned e changes nothing yet.
+func applyPostedSideEffects(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) error {
+	if e.Status == transaction.Planned {
+		return nil
+	}
+	if err := hideClosedBalance(ctx, tx, userUID, e, now); err != nil {
+		return err
+	}
+	return pullBeginningBalances(ctx, tx, userUID, e, now)
 }
 
 // ListFilter restricts List results. Zero values mean "no restriction".
@@ -349,7 +394,9 @@ func (s *Store) GetByUID(ctx context.Context, userUID string, uid common_type.UI
 //
 // If opts.Version > 0 and differs from the stored version, ErrVersionConflict
 // is returned. The old balance effect is reversed and the new one applied in
-// the same database transaction (amount, type and account changes all work);
+// the same database transaction (amount, type and account changes all work),
+// so posting a planned transaction applies its effect and planning a posted
+// one takes it out (see setStatus; an empty Status keeps the stored one);
 // a new balance that is missing or in another currency is a
 // *validate.ValidationError. Returns ErrNotFound if the row does not exist.
 func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts WriteOptions, fn func(cur transaction.Transaction) (transaction.Transaction, error)) (transaction.Transaction, error) {
@@ -422,8 +469,10 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		}
 		now := s.nowRFC3339()
 		next.ID, next.UID, next.CreatedAt, next.UpdatedAt = cur.ID, cur.UID, cur.CreatedAt, &now
-		next.Version, next.AdjustsBalances = cur.Version+1, cur.AdjustsBalances
-		next.Status, next.AutoPost = cur.Status, cur.AutoPost
+		next.Version = cur.Version + 1
+		if err := setStatus(&next, &cur); err != nil {
+			return err
+		}
 		next.Scale, next.ToScale = scale, toScale(next)
 
 		var n int64
@@ -434,11 +483,13 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 			        to_amount_minor = $15, to_amount_scale = $16, to_currency = $17, exchange_rate = $18, rate_source = $19, rate_date = $20, import_ref = $21,
 			        foreign_amount_minor = $22, foreign_amount_scale = $23, foreign_currency = $24,
 			        interest_amount_minor = $25, fee_amount_minor = $26, adjustment_direction = $27,
-			        gain_loss_minor = $28, entire_asset_sale = $29, splits = $30, close_account = $31
-			 WHERE id = $32 AND version = $33`,
+			        gain_loss_minor = $28, entire_asset_sale = $29, splits = $30, close_account = $31,
+			        status = $32, auto_post = $33, balance_applied = $34
+			 WHERE id = $35 AND version = $36`,
 				append(append(append(append([]any{string(next.Type), next.AmountMinor, scale, next.Currency, next.BalanceUID, next.Account, next.ToBalanceUID, next.ToAccount, next.CategoryUID,
 					next.SpentAt, spentUTC(next), next.Note, now, next.Version}, fxArgs(next)...), next.ImportRef), foreignArgs(next)...), next.InterestAmountMinor, next.FeeAmountMinor, directionArg(next),
-					next.GainLossMinor, next.EntireAssetSale, splitsArg(next), next.CloseAccount, id, cur.Version)...)
+					next.GainLossMinor, next.EntireAssetSale, splitsArg(next), next.CloseAccount,
+					string(next.Status), next.AutoPost, next.AdjustsBalances, id, cur.Version)...)
 			if err != nil {
 				return err
 			}
@@ -454,10 +505,7 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if err := applyBalanceEffects(ctx, tx, userUID, &cur, &next, now); err != nil {
 			return err
 		}
-		if err := hideClosedBalance(ctx, tx, userUID, next, now); err != nil {
-			return err
-		}
-		if err := pullBeginningBalances(ctx, tx, userUID, next, now); err != nil {
+		if err := applyPostedSideEffects(ctx, tx, userUID, next, now); err != nil {
 			return err
 		}
 		saved = next

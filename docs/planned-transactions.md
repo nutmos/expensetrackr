@@ -2,8 +2,8 @@
 
 [← Back to the README](../README.md) · [All docs](README.md)
 
-> **Status: in progress.** Only step 1 of the [work breakdown](#work-breakdown)
-> is implemented, so nothing can be planned yet. This page is the plan for issue
+> **Status: in progress.** Steps 1 and 2 of the [work breakdown](#work-breakdown)
+> are implemented, but the API cannot create a planned transaction yet. This page is the plan for issue
 > [#386](https://github.com/nutmos/expensetrackr/issues/386): transactions that
 > are planned but have not happened yet. Each part is a sub-issue of it.
 
