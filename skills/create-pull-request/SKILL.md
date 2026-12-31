@@ -186,7 +186,7 @@ As an agent, after creating your own PR:
    - Add labels if needed: `gh pr edit --add-label "bug"`
 6. **Ready to merge**: If the pull request is ready to merge, the following rule must be applied.
    - The size M or smaller, you can merge it yourself.
-   - The size L or larger, you must ask the reviewer to review. Do not merge it yourself.
+   - The size L or larger, or when the size label is missing, you must ask the reviewer to review. Do not merge it yourself.
 
 ## Error Handling
 
