@@ -196,7 +196,7 @@ unique per balance: 409 `duplicate_import_ref` on POST/PUT. On PUT, omitting it 
 and `""` clears it.
 
 `status` is `posted` (default) or `planned`: not happened yet, so no balance
-moves until it is posted (PUT `"status":"posted"`). `auto_post` (default `true`)
+moves until it is posted (confirm it, or PUT `"status":"posted"`). `auto_post` (default `true`)
 says whether the server posts it on its date. On PUT, omitting either keeps it.
 The list shows posted only; use `?status=planned` or `?status=all`. Not allowed
 as `planned`: balance adjustments and beginning balances (422).
@@ -292,6 +292,14 @@ Same body rules as POST, plus the version (SKILL.md "Edit"). Notes:
 Reverses the balance effect; for a `balance_adjustment` that reverts the
 manual change it recorded. A `beginning_balance` cannot be deleted (409
 `beginning_balance_undeletable`).
+
+### Confirm: `POST /api/transactions/{uid}/confirm` → 200 + `ETag`
+
+Posts a planned transaction now, as it is. No body needed; `{"spent_at":"…"}`
+says when it really happened (otherwise the planned time if it has passed, else
+now). A posted one is returned unchanged, so retrying is safe. Optional
+`If-Match` (409 if it changed while still planned). To change other fields too,
+use PUT with `"status":"posted"`.
 
 ### Same-currency transfer with `to_amount`
 

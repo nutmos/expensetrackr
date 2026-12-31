@@ -72,6 +72,9 @@ bulk import ([api.md](api.md)).
   same 422 errors as below.
 - **Planned → posted:** the full effect is applied, as if it had just been
   created. **Posted → planned:** the full effect is reversed.
+- **Confirmed by the user:** `POST /api/transactions/:uid/confirm` posts it now
+  ([api.md](api.md)). Confirming a posted one changes nothing, so the effect
+  is applied once.
 - **Only when posted** does it hide a balance (`close_account`,
   `entire_asset_sale`) or move a beginning balance back (§2a). Planning it
   again undoes neither.

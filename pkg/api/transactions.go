@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/timerange"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
+	"github.com/nutmos/expensetrackr/pkg/validate"
 
 	"github.com/gin-gonic/gin"
 )
@@ -31,6 +33,7 @@ func (s *Server) registerTransactionRoutes(api *gin.RouterGroup) {
 	api.GET("/transactions", s.listTransactions)
 	api.GET("/transactions/:uid", s.getTransaction)
 	api.PUT("/transactions/:uid", s.replaceTransaction)
+	api.POST("/transactions/:uid/confirm", s.confirmTransaction)
 	api.DELETE("/transactions/:uid", s.deleteTransaction)
 }
 
@@ -128,6 +131,94 @@ func (s *Server) replaceTransaction(c *gin.Context) {
 			return next, nil
 		})
 	})
+}
+
+// confirmInput is the optional body of POST /api/transactions/:uid/confirm.
+type confirmInput struct {
+	// SpentAt is when it really happened; nil means omitted.
+	SpentAt *string `json:"spent_at"`
+}
+
+// confirmTransaction handles POST .../confirm: a planned transaction is posted
+// now, as it is. One that is already posted is returned unchanged, whatever
+// version the client sends, so a repeated request or a race with the posting
+// job moves money once. If-Match is optional (409 if stale).
+func (s *Server) confirmTransaction(c *gin.Context) {
+	cur, ok := s.resolveTransaction(c)
+	if !ok {
+		return
+	}
+	var in confirmInput
+	if !decodeOptionalBody(c, &in) {
+		return
+	}
+	version, ok := clientVersion(c, nil, false)
+	if !ok {
+		return
+	}
+	if cur.Status == transaction.Posted {
+		writeConfirmed(c, cur)
+		return
+	}
+	if version != 0 && version != cur.Version {
+		s.confirmConflict(c, cur)
+		return
+	}
+	spentAt, err := s.confirmTime(cur, in)
+	if err != nil {
+		writeTransactionError(c, err)
+		return
+	}
+	poster := posting.Poster{Store: s.Store, FX: s.FX}
+	posted, err := poster.Post(c.Request.Context(), sessionUserUID(c), cur, spentAt)
+	if errors.Is(err, store.ErrVersionConflict) {
+		s.confirmConflict(c, cur)
+		return
+	}
+	if err != nil {
+		writeTransactionError(c, err)
+		return
+	}
+	writeConfirmed(c, posted)
+}
+
+// confirmTime is the spent_at to post cur with: the one sent, else nil (keep
+// the planned time) if that has passed, else now in the planned offset.
+func (s *Server) confirmTime(cur transaction.Transaction, in confirmInput) (*time.Time, error) {
+	if in.SpentAt != nil {
+		t, err := transaction.ParseTimestamp(*in.SpentAt)
+		if err != nil {
+			return nil, validate.Field("spent_at", err.Error())
+		}
+		return &t, nil
+	}
+	now := s.Clock.Now()
+	if !cur.SpentTime.After(now) {
+		return nil, nil
+	}
+	_, offset := cur.SpentTime.Zone()
+	now = now.In(time.FixedZone("", offset))
+	return &now, nil
+}
+
+// confirmConflict answers a confirm of cur, which changed since it was read:
+// 200 if it has been posted meanwhile, else 409.
+func (s *Server) confirmConflict(c *gin.Context, cur transaction.Transaction) {
+	now, err := s.transactions().reload(c, cur)
+	if err != nil {
+		writeTransactionError(c, err)
+		return
+	}
+	if now.Status == transaction.Posted {
+		writeConfirmed(c, now)
+		return
+	}
+	writeVersionConflict(c, "transaction", now, now.Version)
+}
+
+func writeConfirmed(c *gin.Context, e transaction.Transaction) {
+	setETag(c, e.Version)
+	c.JSON(http.StatusOK, e)
 }
 
 func (s *Server) listTransactions(c *gin.Context) {

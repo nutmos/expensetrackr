@@ -454,6 +454,62 @@ paths:
         '409': { $ref: '#/components/responses/TransactionConflict' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/transactions/{uid}/confirm:
+    parameters:
+      - $ref: '#/components/parameters/TransactionUid'
+    post:
+      tags: [transactions]
+      operationId: confirmTransaction
+      summary: Confirm a planned transaction
+      description: |
+        Posts a `planned` transaction now, as it is: a manual one that happened, or an automatic one
+        ahead of its date. Its balances move and `auto_post` becomes `false`. To change the amount or
+        anything else at the same time, `PUT` with `"status": "posted"` instead.
+
+        **`spent_at`** is when it really happened. Omitted: the planned time is kept if it has passed,
+        else the current time is used, in the stored offset.
+
+        **Safe to repeat.** A `posted` transaction is returned unchanged (200), whatever `If-Match`
+        or `spent_at` says, so a double click, or a race with the server posting it, moves money once.
+        For a planned one `If-Match` is optional; a stale one is a 409 and nothing is posted. An edit
+        made while the request is running is a 409 too.
+
+        A cross-currency transfer keeps a manual `to_amount`; otherwise the market rate is looked up
+        for the date of `spent_at`. On any error the transaction stays planned.
+      parameters:
+        - $ref: '#/components/parameters/IfMatchOptional'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                spent_at:
+                  type: string
+                  format: date-time
+                  description: RFC 3339 with a timezone offset.
+                  example: '2026-10-05T09:15:00+07:00'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: The posted transaction. `ETag` carries its version.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transaction' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/TransactionNotFound' }
+        '409': { $ref: '#/components/responses/TransactionConflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/TransactionValidationFailed' }
+        '502': { $ref: '#/components/responses/FXBadGateway' }
+        '503': { $ref: '#/components/responses/FXUnavailable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/balances:
     post:
       tags: [balances]
