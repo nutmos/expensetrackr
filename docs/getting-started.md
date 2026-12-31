@@ -53,7 +53,7 @@ wraps these steps with checks.
 Every commit on `main` that passes CI is published to GitHub Packages as
 **`ghcr.io/nutmos/expensetrackr`** (tags `latest` and `sha-<commit>`, for
 `linux/amd64` and `linux/arm64`) by
-[`.github/workflows/publish-image.yml`](../.github/workflows/publish-image.yml).
+[`.github/workflows/release.yml`](../.github/workflows/release.yml).
 It is the same image `make up` builds locally. To run it against the local
 Postgres:
 
@@ -177,6 +177,9 @@ docker compose exec -T db psql -U expense -d expense -q -v ON_ERROR_STOP=1 --sin
 make up
 ```
 
+- Postgres does not promise that a dump made by 19 loads into 18. If 18 rejects
+  a line, nothing is loaded: keep the dump and the old data, and edit that line
+  out of a copy of the dump.
 - If the restore says that something `already exists`, the server ran on 18
   before the dump was loaded and created empty tables. If you have entered
   nothing since that you want to keep, empty the database and repeat the

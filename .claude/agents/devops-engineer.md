@@ -34,13 +34,17 @@ prove.
 Read the files your task touches, and their comments, before changing them.
 If this section disagrees with them, the files are right: say so.
 
-- `ci.yml`: every job feeds `ci-passed`, the only check the `main` ruleset
-  requires. `govulncheck.yml` runs separately and does not block a merge.
-- `publish-image.yml`: after CI succeeds on `main`, pushes the amd64 and arm64
-  image to ghcr.io as `latest` and `sha-<7-character commit>`, then calls
-  `deploy.yml`. Pull requests that touch the image build it without pushing.
+- `ci.yml`: runs on pull requests and as the first step of a release. Every
+  job, `govulncheck` included, feeds `ci-passed`, the only check the `main`
+  ruleset requires. `govulncheck.yml` is only the weekly scan.
+- `release.yml`: on a push to `main`, calls `ci.yml`, pushes the image CI built
+  (not a rebuild) to ghcr.io as `sha-<7-character commit>` and `latest`, then
+  calls `deploy.yml`.
 - `deploy.yml`: copies `deploy/lightsail/` to the instance over SSH and runs
-  `deploy.sh`. A manual run takes any published tag, which is how to roll back.
+  `deploy.sh`, in the `production` environment. A release skips it on
+  `DEPLOY_HOLD`, an older commit, or no change to the image or
+  `deploy/lightsail` since the deployed commit (a GitHub deployment with task
+  `deploy:image`). A manual run takes a `sha-` tag, which is how to roll back.
 - `deploy.sh`: runs Postgres, the app and Caddy with plain `docker run`, not
   compose. It stops the app, dumps the database, starts the new image, and
   goes back to the previous one if the app does not become healthy.
@@ -51,8 +55,9 @@ If this section disagrees with them, the files are right: say so.
 
 - **New CI job**: add it to `needs:` of `ci-passed`, or its failure won't
   block a merge.
-- **Renaming the `CI` workflow** breaks the `workflow_run` trigger in
-  `publish-image.yml`. Renaming the `CI passed` job breaks the ruleset.
+- **Renaming the `CI passed` job** breaks the ruleset.
+- **A new file that goes into the image** must be added to the paths in
+  `deploy.yml` that decide whether a release deploys.
 - **Go version**: `toolchain` in `go.mod` and the `golang` image in the
   `Dockerfile` must match. `GOTOOLCHAIN=local` means neither corrects the other.
 - **Postgres version** is set in `compose.yaml`, in three jobs in `ci.yml` and

@@ -1,16 +1,24 @@
 name: CI
 
+# Runs on every pull request, and as the first step of a release: release.yml
+# calls it for the commit on main, so a push to main has no run of its own.
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      export-image:
+        description: Upload the tested image (artifact "image") for release.yml to publish
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # A new push to a pull request replaces its run. A release has a group of its
+  # own (the run ID), so that nothing here can cancel it.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -20,31 +28,100 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - run: make build
 
+  # Builds the server image from the Dockerfile (what `make up` and the
+  # expensetrackr-run-server skill use), so a broken Dockerfile fails CI. A
+  # release publishes this very build: it is exported here, and release.yml
+  # pushes it without building again.
   docker:
     name: Docker image
-    needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # deploy.sh reads the revision label to name the commit it runs.
+      LABELS: |
+        org.opencontainers.image.revision=${{ github.sha }}
+        org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+        org.opencontainers.image.title=expensetrackr
+        org.opencontainers.image.description=Small personal-finance server (Go + Postgres)
+        org.opencontainers.image.licenses=MIT
     steps:
-      - uses: actions/checkout@v7
-      # Builds the server image from the Dockerfile (what `make up` and the
-      # expensetrackr-run-server skill use), so a broken Dockerfile fails CI.
-      - run: docker build --pull -t expensetrackr:ci .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2 # the pull request's base, to see what it changes
+
+      # Both published platforms for a release, and for a pull request that
+      # changes what the image is built with; else amd64 only, which is faster.
+      - id: platforms
+        env:
+          RELEASE: ${{ inputs.export-image == true }}
+        run: |
+          platforms=linux/amd64
+          # A failing diff also means both.
+          if [[ $RELEASE == true ]] || ! git diff --quiet HEAD^1 HEAD -- \
+            Dockerfile .dockerignore go.mod go.sum .github/workflows/ci.yml .github/workflows/release.yml; then
+            platforms=linux/amd64,linux/arm64
+          fi
+          echo "platforms=$platforms" | tee -a "$GITHUB_OUTPUT"
+
+      # QEMU only runs the small final stage for arm64 (apk, adduser); Go
+      # cross-compiles natively (see the Dockerfile).
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: ${{ steps.platforms.outputs.platforms }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
+          labels: ${{ env.LABELS }}
+          build-args: REVISION=${{ github.sha }} # reported by GET /api/readyz
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The amd64 image of the build above (from the builder's cache), loaded
+      # into Docker to be run.
+      - name: Load the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: expensetrackr:ci
+          labels: ${{ env.LABELS }}
+          build-args: REVISION=${{ github.sha }} # reported by GET /api/readyz
       - run: docker run --rm --entrypoint /usr/local/bin/expense-server expensetrackr:ci -h 2>&1 | grep -q database-url
+      # On a real Postgres it gets healthy and serves, and data made on the
+      # published image is still there after upgrading to this one.
+      - run: make image-test TEST_IMAGE=expensetrackr:ci
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: inputs.export-image == true
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar
+          compression-level: 0 # the layers are compressed already
+          retention-days: 7
+          overwrite: true # "Re-run all jobs" uploads it again
+          if-no-files-found: error
 
   fmt-check:
     name: Format check
-    needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - run: make fmt-check
@@ -52,11 +129,11 @@ jobs:
 
   vet:
     name: Vet
-    needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - run: make vet
@@ -65,11 +142,11 @@ jobs:
   # only strips the types.
   web-check:
     name: Web type check
-    needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -78,8 +155,8 @@ jobs:
 
   test:
     name: Test
-    needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # Postgres for the store and API tests (compose.yaml is the local
     # equivalent; each test uses its own schema, see pkg/store/storetest).
     services:
@@ -96,16 +173,16 @@ jobs:
     env:
       EXPENSE_TEST_DATABASE_URL: postgres://expense:expense@localhost:5432/expense_test?sslmode=disable
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - run: make test
 
   race:
     name: Test (race detector)
-    needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18.6-alpine
@@ -121,8 +198,8 @@ jobs:
       CGO_ENABLED: "1"
       EXPENSE_TEST_DATABASE_URL: postgres://expense:expense@localhost:5432/expense_test?sslmode=disable
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - run: make test-race
@@ -132,8 +209,8 @@ jobs:
   # Playwright (e2e/, docs/development.md "End-to-end tests").
   e2e:
     name: E2E tests
-    needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18.6-alpine
@@ -148,11 +225,11 @@ jobs:
     env:
       EXPENSE_TEST_DATABASE_URL: postgres://expense:expense@localhost:5432/expense_test?sslmode=disable
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -166,7 +243,7 @@ jobs:
       - run: make e2e
       # The HTML report, traces and screenshots of failed tests, and the
       # server log.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
           name: e2e-report
@@ -177,14 +254,14 @@ jobs:
 
   lint:
     name: Lint
-    needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.15.0
       # Syntax and errors only; what they do needs an instance.
@@ -195,16 +272,19 @@ jobs:
           shellcheck --severity=warning deploy/lightsail/*.sh deploy/lightsail/test/*.sh deploy/lightsail/test/stub/*.sh
       - run: make caddy-check
 
-  # The image on a real Postgres: it gets healthy and serves, and the data an
-  # account made on the published image is still there after upgrading
-  # (deploy/lightsail/test/image-test.sh).
-  image-test:
-    name: Image and upgrade tests
+  # Known vulnerabilities the code can reach (issue #81). A newly published
+  # advisory therefore blocks merges and releases until it is fixed;
+  # govulncheck.yml also scans weekly and opens an issue.
+  govulncheck:
+    name: govulncheck
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: make image-test
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - run: make vulncheck
 
   # deploy.sh itself, run on this runner's Docker with stub app images:
   # install, deploy, rollback, interruptions and Caddy settings
@@ -225,8 +305,9 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [build, docker, fmt-check, vet, web-check, test, race, e2e, lint, image-test, deploy-test]
+    needs: [build, docker, fmt-check, vet, web-check, test, race, e2e, lint, govulncheck, deploy-test]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Check job results
         env:

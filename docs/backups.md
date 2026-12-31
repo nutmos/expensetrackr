@@ -99,7 +99,8 @@ Turn on object versioning, and check how you will expire old copies.
 
 ### 3. Give the instance the settings
 
-Repository settings, passed on by the deploy workflow:
+Repository settings, passed on by the deploy workflow (put the two secrets in
+the `production` environment, see [Setting up GitHub](deploy.md#setting-up-github)):
 
 | Setting | Meaning |
 |---|---|
