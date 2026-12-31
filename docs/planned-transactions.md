@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md) · [All docs](README.md)
 
-> **Status: in progress.** Steps 1 and 2 of the [work breakdown](#work-breakdown)
+> **Status: in progress.** Steps 1 to 3 of the [work breakdown](#work-breakdown)
 > are implemented, but the API cannot create a planned transaction yet. This page is the plan for issue
 > [#386](https://github.com/nutmos/expensetrackr/issues/386): transactions that
 > are planned but have not happened yet. Each part is a sub-issue of it.
@@ -135,7 +135,7 @@ store is closed. No extra container or cron entry is needed.
 
 Leaving out the status must be safe, so **posted is the default everywhere** and
 planned rows are returned only on request. In the store the zero value of
-`ListFilter.Status` means posted.
+`ListFilter.Status` means posted, and `SumFlows` takes the status.
 
 | Reader | Statuses |
 |---|---|

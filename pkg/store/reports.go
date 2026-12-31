@@ -14,7 +14,7 @@ import (
 )
 
 // SumFlows aggregates userUID's expense, income and return-on-investment
-// transactions spent in [from, to] (either bound may be nil) by type,
+// transactions with the given status spent in [from, to] (either bound may be nil) by type,
 // currency, category, stored scale and day (the date part of spent_at, in
 // the offset it was entered with), for the income & expense report. The
 // interest and fees of debt repayments are included as expense rows (under
@@ -23,7 +23,7 @@ import (
 // (under the sale's category, if any); its principal is not. A split
 // transaction is counted once per split, under the split's category.
 // Sums are computed by Postgres as numeric, so they never overflow.
-func (s *Store) SumFlows(ctx context.Context, userUID string, from, to *time.Time) ([]report.FlowRow, error) {
+func (s *Store) SumFlows(ctx context.Context, userUID string, status StatusFilter, from, to *time.Time) ([]report.FlowRow, error) {
 	args := []any{userUID}
 	arg := func(v any) string {
 		args = append(args, v)
@@ -48,7 +48,7 @@ func (s *Store) SumFlows(ctx context.Context, userUID string, from, to *time.Tim
 		FROM transactions LEFT JOIN LATERAL jsonb_array_elements(splits) WITH ORDINALITY sp(value, n) ON true
 		WHERE user_uid = $1
 		AND (type = ANY(` + arg(types) + `) OR (type = 'repay_debt' AND (interest_amount_minor IS NOT NULL OR fee_amount_minor IS NOT NULL))
-			OR (type = 'asset_sale' AND gain_loss_minor IS NOT NULL))`
+			OR (type = 'asset_sale' AND gain_loss_minor IS NOT NULL))` + status.cond()
 	if from != nil {
 		query += ` AND spent_at_utc >= ` + arg(from.UTC())
 	}

@@ -55,7 +55,7 @@ func TestSplitTransactions(t *testing.T) {
 		}
 	}
 
-	rows, err := f.st.SumFlows(ctx, f.userUID, nil, nil)
+	rows, err := f.st.SumFlows(ctx, f.userUID, PostedOnly, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
