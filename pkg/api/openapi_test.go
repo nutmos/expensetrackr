@@ -62,7 +62,7 @@ func TestOpenAPIRoutes(t *testing.T) {
 		}
 		for method := range item {
 			switch strings.ToLower(method) {
-			case "get", "put", "post", "patch", "delete":
+			case "get", "head", "put", "post", "patch", "delete":
 				ops = append(ops, strings.ToUpper(method)+" "+p)
 			case "parameters", "servers", "summary", "description":
 			default:

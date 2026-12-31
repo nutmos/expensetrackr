@@ -16,7 +16,7 @@ info:
     `session` cookie (HttpOnly, SameSite=Lax), or a personal API token
     (`Authorization: Bearer ext_…`). Every `/api` route needs a valid session or token
     (401 otherwise) except `POST /api/auth/login`, `POST /api/auth/register` (first-run only),
-    `POST /api/auth/logout`, `GET /api/healthz` and the API description itself.
+    `POST /api/auth/logout`, `GET /api/healthz`, `GET /api/readyz` and the API description itself.
     **Ownership:** transactions, balances and categories are per user. Lists and writes
     are scoped to the authenticated account; another user's uid is **404**. A transaction
     may only reference that user's balances and categories.
@@ -1382,6 +1382,54 @@ paths:
                   status: { type: string, enum: [ok] }
                 additionalProperties: false
 
+  /api/readyz:
+    get:
+      tags: [meta]
+      operationId: getReadiness
+      summary: Readiness check and build commit
+      description: |
+        Asks the database for an answer (2 second limit) and says which commit the
+        server was built from. The result is reused for 1 second, one check runs at a
+        time, and credentials are ignored. `GET /api/healthz` only says the process
+        is up. Sent with `Cache-Control: no-store`.
+      security: []
+      responses:
+        '200':
+          description: The server can use its database.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, commit]
+                properties:
+                  status: { type: string, enum: [ok] }
+                  commit: { $ref: '#/components/schemas/Commit' }
+                additionalProperties: false
+        '503':
+          description: The database did not answer. The reason is in the server's log only.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, commit, error]
+                properties:
+                  status: { type: string, enum: [unavailable] }
+                  commit: { $ref: '#/components/schemas/Commit' }
+                  error: { type: string, enum: [database unavailable] }
+                additionalProperties: false
+    head:
+      tags: [meta]
+      operationId: headReadiness
+      summary: Readiness check, status only
+      security: []
+      responses:
+        '200': { description: The server can use its database. }
+        '503': { description: The database did not answer. }
+
   /api/openapi.yaml:
     get:
       tags: [meta]
@@ -1955,6 +2003,9 @@ components:
           example: { error: internal server error }
 
   schemas:
+    Commit:
+      type: string
+      description: Git commit the server was built from (full hash), or `unknown`.
     APITokenScope:
       type: string
       enum: [read, write]

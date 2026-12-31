@@ -5,6 +5,12 @@
 What you need, how to run expensetrackr (in Docker or from source), its
 flags, and the local Postgres used for development.
 
+> **Warning: local data created with Postgres 19 does not open with
+> Postgres 18.** `compose.yaml` named Postgres 19 for a while and is back on
+> 18. If `make up` or `make db-up` now fails, do **not** run `make db-reset`:
+> it deletes the data. Follow
+> [Data created with Postgres 19](#data-created-with-postgres-19) first.
+
 ## Requirements
 
 - Go 1.26+ (`go.mod` sets the minimum `go 1.26.0` and the toolchain
@@ -36,7 +42,9 @@ make db-reset                    # stop both and DELETE all local data
 Run `make up` again after changing code: it rebuilds the image and replaces
 the server container. Both ports are published on `127.0.0.1` only. The
 image runs the server as a non-root user, health-checks `GET /api/healthz`
-and creates or upgrades the schema on start. For agents, the
+and creates or upgrades the schema on start.
+`GET /api/readyz` also checks the database and reports the commit the server
+was built from ([docs/api.md](api.md#readiness-and-version)). For agents, the
 [expensetrackr-run-server](../skills/expensetrackr-run-server/SKILL.md) skill
 wraps these steps with checks.
 
@@ -115,6 +123,8 @@ make db-down      # stop it; data stays in the "pgdata" volume
 make db-reset     # stop it and delete all local data
 ```
 
+(See the warning at the top before `make db-reset` if `db-up` fails.)
+
 It creates two databases, both owned by user `expense` (password `expense`,
 local only, port bound to `127.0.0.1`):
 
@@ -125,4 +135,62 @@ local only, port bound to `127.0.0.1`):
 
 Set `PG_PORT` (e.g. `make db-up PG_PORT=55432`) if port 5432 is taken, or
 set the two URLs yourself to use another Postgres server. CI runs the same
-`postgres:18.6-alpine` image as a service for the test jobs.
+`postgres:18.6-alpine` image as a service for the test jobs, and production
+runs it too; `make versions-check` fails if `compose.yaml`, the workflows and
+`deploy/lightsail/deploy.sh` name different versions.
+
+### Data created with Postgres 19
+
+This applies if `make db-up` or `make up` fails and `docker compose logs db`
+says there is PostgreSQL data in `/var/lib/postgresql/19/docker`. Postgres
+cannot read the data of a newer major version, so copy it out with 19 and load
+it into 18. Nothing below deletes the old data. Run it from the repo root, in
+this order, and stop if a step fails.
+
+```bash
+# 1. Stop the stack. The data stays in the volume.
+make down
+
+# 2. Start Postgres 19 on that volume, on its own, and wait until it answers
+#    "accepting connections" (run the second command again until it does).
+docker run -d --name expense-pg19 -v expensetrackr_pgdata:/var/lib/postgresql postgres:19.0-alpine
+docker exec expense-pg19 pg_isready -h 127.0.0.1 -U expense
+
+# 3. Dump the development database to a file outside the repository that only
+#    you can read. The last lines must say "PostgreSQL database dump complete".
+(umask 077 && docker exec expense-pg19 pg_dump -U expense expense > ~/expense-pg19.sql)
+tail -n 5 ~/expense-pg19.sql
+
+# 4. Stop Postgres 19.
+docker stop expense-pg19 && docker rm expense-pg19
+
+# 5. Rename the 19 data directory, so that Postgres 18 starts beside it.
+docker run --rm -v expensetrackr_pgdata:/var/lib/postgresql postgres:18.6-alpine \
+  mv /var/lib/postgresql/19/docker /var/lib/postgresql/19/set-aside
+
+# 6. Start Postgres 18 (only the database, not the server) and load the dump.
+#    It is all or nothing: on an error, nothing is loaded.
+make db-up
+docker compose exec -T db psql -U expense -d expense -q -v ON_ERROR_STOP=1 --single-transaction < ~/expense-pg19.sql
+
+# 7. Start the server and check your data at http://127.0.0.1:8080.
+make up
+```
+
+- If the restore says that something `already exists`, the server ran on 18
+  before the dump was loaded and created empty tables. If you have entered
+  nothing since that you want to keep, empty the database and repeat the
+  restore. `dropdb` deletes what is in the 18 database, not the 19 data or the
+  dump:
+
+  ```bash
+  docker compose stop app
+  docker compose exec db dropdb -U expense expense
+  docker compose exec db createdb -U expense expense
+  ```
+
+- Only the `expense` database is copied. `expense_test` holds nothing worth
+  keeping and is created again. Dump any database you added yourself in step 3
+  too.
+- The old data stays in the volume, in `19/set-aside`, until `make db-reset`.
+  Keep it, and `~/expense-pg19.sql`, until you have checked your data.

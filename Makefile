@@ -70,6 +70,10 @@ e2e: build ## Run the end-to-end tests (Playwright, e2e/) on $(BIN) against EXPE
 vulncheck: ## Report known vulnerabilities reachable from the code (govulncheck).
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
+.PHONY: versions-check
+versions-check: ## Fail if the Postgres or Go versions written in different files differ.
+	dev/check-versions.sh
+
 .PHONY: vet
 vet: ## Run go vet.
 	$(GO) vet ./...
@@ -128,7 +132,7 @@ check: fmt-check vet lint web-check test ## fmt-check + vet + lint + web-check +
 
 .PHONY: up
 up: ## Build and start the server + Postgres in Docker (compose.yaml); wait until healthy.
-	docker compose up -d --build --wait
+	REVISION=$$(git describe --always --abbrev=40 --exclude='*' --dirty 2>/dev/null) docker compose up -d --build --wait
 
 .PHONY: down
 down: ## Stop the Docker server and Postgres; data is kept.

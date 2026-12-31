@@ -48,6 +48,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make fmt-check
+      - run: make versions-check
 
   vet:
     name: Vet

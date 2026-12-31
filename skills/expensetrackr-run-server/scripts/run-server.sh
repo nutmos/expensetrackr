@@ -87,7 +87,9 @@ cmd_up() {
 		die "port $PORT is already in use on 127.0.0.1 (another server?); pick a free one: run-server.sh up --port 18080"
 	fi
 	echo "run-server: starting (this builds the image the first time; a few minutes)..."
-	if ! EXPENSE_PORT=$PORT docker compose up -d $build --wait; then
+	local revision # what GET /api/readyz reports
+	revision=$(git describe --always --abbrev=40 --exclude='*' --dirty 2>/dev/null) || revision=
+	if ! REVISION=$revision EXPENSE_PORT=$PORT docker compose up -d $build --wait; then
 		echo "run-server: the stack did not become healthy; recent server logs:" >&2
 		docker compose logs --tail 30 app >&2 || true
 		exit 1
