@@ -70,6 +70,10 @@ e2e: build ## Run the end-to-end tests (Playwright, e2e/) on $(BIN) against EXPE
 vulncheck: ## Report known vulnerabilities reachable from the code (govulncheck).
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
+.PHONY: versions-check
+versions-check: ## Fail if the Postgres or Go versions written in different files differ.
+	dev/check-versions.sh
+
 .PHONY: vet
 vet: ## Run go vet.
 	$(GO) vet ./...
