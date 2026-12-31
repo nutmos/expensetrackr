@@ -80,24 +80,7 @@ This shows which files changed and helps identify the type of change.
 
 ## Information Gathering
 
-Before creating the PR, you need the following information. Check if it can be inferred from:
-- Commit messages
-- Branch name (e.g., `fix/issue-123`, `feature/new-login`)
-- Changed files and their content
-
-If any critical information is missing, use `ask_followup_question` to ask the user:
-
-### Required Information
-
-1. **Related Issue Number**: Look for patterns like `#123`, `fixes #123`, or `closes #123` in commit messages
-2. **Description**: What problem does this solve? Why were these changes made?
-3. **Type of Change**: Bug fix, new feature, breaking change, refactor, cosmetic, documentation, or workflow
-4. **Test Procedure**: How was this tested? What could break?
-
-### Example clarifying question
-
-If the issue number is not found:
-> I couldn't find a related issue number in the commit messages or branch name. What GitHub issue does this PR address? (Enter the issue number, e.g., "123" or "N/A" for small fixes)
+Review the branch name, commit messages, and diff for the problem being solved and any linked issue. Gather test commands, manual steps, and observed results. Ask the user only if essential context is still missing. A missing issue number does not block submission.
 
 ## Git Best Practices
 
@@ -137,39 +120,29 @@ git push origin HEAD --force-with-lease
 
 ## Create the Pull Request
 
-**IMPORTANT**: Read and use the PR template at `.github/pull_request_template.md`. The PR body format must **strictly match** the template structure. Do not deviate from the template format.
+Start with the repository's [pull request template](../../.github/pull_request_template.md). From the repository root, copy it to the temporary PR body file:
 
-When filling out the template:
-- Replace `#XXXX` with the actual issue number, or keep as `#XXXX` if no issue exists (for small fixes)
-- Fill in all sections with relevant information gathered from commits and context
-- Mark the appropriate "Type of Change" checkbox(es)
-- Complete the "Pre-flight Checklist" items that apply
+```bash
+body=$(mktemp) && cp .github/pull_request_template.md "$body"
+```
+
+Keep the same shell session for the commands below. Edit the file at `$body`. Keep the template's headings, order, and checkbox labels. Remove the instructional comments after filling in each section.
+
+1. **Related Issue** — Replace `#XXXX` with a verified issue reference such as `#123`. Keep `#XXXX` if no related issue is known.
+2. **Description** — Explain the problem, what changed, and why. Mention any migration steps or effects on the API or existing financial data.
+3. **Type of Change** — Mark every applicable option with `[x]`.
+4. **Test Procedure** — Give reproducible commands or manual steps, expected and observed results, and possible regressions. Identify skipped checks and explain why.
+5. **Pre-flight Checklist** — Mark only completed, applicable checks. Leave skipped or inapplicable items unchecked. Report any failures in Test Procedure.
 
 ### Create PR with gh CLI
 
-**Use a temporary file for the PR body** to avoid shell escaping issues, newline problems, and other command-line flakiness:
+Review the edited file and confirm that the checklist matches the reported tests. Pass it directly to GitHub CLI to preserve Markdown formatting. For a draft, append `--draft` to the command.
 
-1. Write the PR body to a temporary file:
-   ```
-   /tmp/pr-body.md
-   ```
-
-2. Create the PR using the file:
-   ```bash
-   gh pr create --title "PR_TITLE" --body-file /tmp/pr-body.md --base main
-   ```
-
-3. Clean up the temporary file:
-   ```bash
-   rm /tmp/pr-body.md
-   ```
-
-For draft PRs:
 ```bash
-gh pr create --title "PR_TITLE" --body-file /tmp/pr-body.md --base main --draft
+gh pr create --title "PR_TITLE" --body-file "$body" --base main
 ```
 
-**Why use a file?** Passing complex markdown with newlines, special characters, and checkboxes directly via `--body` is error-prone. The `--body-file` flag handles all content reliably.
+After successful creation, remove the temporary file with `rm -- "$body"`. If creation fails, keep it for the retry.
 
 ## Post-Creation
 
@@ -226,6 +199,6 @@ Before finalizing, ensure:
 - [ ] All commits are pushed
 - [ ] Branch is up-to-date with base branch
 - [ ] Related issue number is identified, or placeholder is used
-- [ ] PR description follows the template exactly
+- [ ] PR description keeps the template's headings, order, and checkbox labels
 - [ ] Appropriate type of change is selected
 - [ ] Pre-flight checklist items are addressed
