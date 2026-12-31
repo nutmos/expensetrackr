@@ -11,7 +11,7 @@
 import type {
   ApiError, AssetsLiabilitiesReport, Balance, BalanceList, BalanceMovementReport, BalanceTransactionsReport, BalanceType, BudgetsReport,
   ExchangeRate, IncomeExpenseReport, Reply, ReportBalanceRef, ReportConversion, ReportCurrencyFlow, ReportCurrencyPosition,
-  ReportMovementPoint, TransactionType,
+  ReportMovementPoint, ReportProjectedPoint, TransactionType,
 } from "./api";
 import { $, $button, $form, $input, $select, errText } from "./dom";
 import { Multiselect } from "./multiselect";
@@ -57,6 +57,7 @@ interface ChartSeries {
   cls: string;
   area?: boolean;
   points: (ReportMovementPoint | null)[]; // may stop before the last period
+  projected: (ReportProjectedPoint | null)[]; // drawn dashed; empty without planned transactions
 }
 
 interface ChartSpec {
@@ -830,7 +831,8 @@ function periodText(p: Period, interval: Interval) {
 }
 
 function movementURL(uid: string, from: string, to: string, interval: string) {
-  const params = new URLSearchParams({ balance_uid: uid, interval, tz: deviceTZ() });
+  // Always with the projection: the server leaves it out of a range that ends before today.
+  const params = new URLSearchParams({ balance_uid: uid, interval, tz: deviceTZ(), projected: "true" });
   App.setDateRange(params, from, to); // whole days in this device's time zone
   return "/api/reports/balance-movement?" + params;
 }
@@ -924,7 +926,8 @@ function inBase(bodies: BalanceMovementReport[]): [MovementView[], HTMLElement |
   const views = bodies.map((b): MovementView => {
     if (!b.converted || b.balance.currency === target) return b;
     const { currency, ...amounts } = b.converted;
-    return { ...b, ...amounts, balance: { ...b.balance, currency }, original: b };
+    const projection = b.projection?.converted ? { ...b.projection, ...b.projection.converted } : null;
+    return { ...b, ...amounts, projection, balance: { ...b.balance, currency }, original: b };
   });
   const rates = new Map(bodies.flatMap((b) => b.conversion.rates).map((r) => [`${r.from} ${r.rate} ${r.date}`, r]));
   return [views, el("p", "muted small report-rates",
@@ -935,6 +938,41 @@ function inBase(bodies: BalanceMovementReport[]): [MovementView[], HTMLElement |
 // A converted amount's own, under it: "30.00 EUR".
 function ownAmount(view: MovementView, amount: (b: BalanceMovementReport) => string) {
   return view.original ? [el("span", "muted note-line own-amount", `${fmtNeg(amount(view.original))} ${view.original.balance.currency}`)] : [];
+}
+
+// The projected points of body, matched with periods by date. None when no
+// planned transaction changes them, so that such a balance looks as recorded.
+function projectedPoints(body: BalanceMovementReport, periods: Period[]) {
+  if (!body.projection?.count) return [];
+  const byDate = new Map(body.projection.points.map((p) => [p.date, p]));
+  return periods.map((p) => byDate.get(p.date) || null);
+}
+
+// Where the planned transactions take a balance, in words: the lowest amount
+// of an asset, the highest debt of a liability.
+function projectionText(body: BalanceMovementReport) {
+  if (!body.projection?.count) return [];
+  const { count, low, high } = body.projection, b = body.balance;
+  const liability = b.kind === "liability", worst = liability ? high : low;
+  return [el("p", "report-projection", `${b.name}: with ${count} planned transaction${count === 1 ? "" : "s"}, ` +
+    `the ${liability ? "highest projected debt" : "lowest projected balance"} is ${fmtNeg(worst.amount)} ${b.currency} on ${fmtDay(worst.date)}` +
+    `${!liability && isNeg(worst.amount) ? ", below zero" : ""}.`)];
+}
+
+// The key of the two kinds of line.
+function projectionKey() {
+  return [["Recorded", ""], ["Projected", " lc-projected"]].map(([name, cls]) => {
+    const key = el("span", "lc-key");
+    key.append(swatch("lc-any" + cls), el("span", "", name));
+    return key;
+  });
+}
+
+function legendOf(keys: HTMLElement[]) {
+  const legend = el("div", "lc-legend");
+  legend.setAttribute("aria-hidden", "true"); // the text and the tables name every line
+  legend.append(...keys);
+  return legend;
 }
 
 function summaryList() {
@@ -959,7 +997,7 @@ function showOneMovement([body]: MovementView[], note: HTMLElement | null, from:
   const liability = b.kind === "liability";
   const what = liability ? "Debt" : "Balance";
   const periods = body.points || [];
-  const points = knownPoints(periods);
+  const points = knownPoints(periods), projected = projectedPoints(body, periods);
   const head = el("div", "report-statement-head");
   head.append(el("h3", "report-cur", `${b.name} · ${App.currencyText(b.currency)}`));
   head.append(el("p", "report-range muted",
@@ -974,21 +1012,25 @@ function showOneMovement([body]: MovementView[], note: HTMLElement | null, from:
   item("Lowest", `${fmtNeg(body.low.amount)} (${fmtDay(body.low.date)})`);
   item("Highest", `${fmtNeg(body.high.amount)} (${fmtDay(body.high.date)})`);
   item("Transactions", String(body.count));
-  bodyEl.append(summary);
+  bodyEl.append(summary, ...projectionText(body));
 
-  if (!points.length) {
+  if (!points.length && !projected.length) {
     bodyEl.append(el("p", "group-empty", NOTHING_KNOWN));
     if (note) bodyEl.append(note);
     return;
   }
+  if (projected.length) bodyEl.append(legendOf(projectionKey()));
   const box = el("div", "line-chart");
   bodyEl.append(box);
   addChart(box, {
     interval: body.interval,
     periods,
-    series: [{ name: b.name, currency: b.currency, liability, points, cls: liability ? "lc-debt" : "", area: true }],
-    label: `${what} of ${b.name} from ${points.length ? fmtDay(points[0].date) : ""} to ${points.length ? fmtDay(points[points.length - 1].end_date) : ""}: ` +
-      `${body.opening_amount} to ${body.closing_amount} ${b.currency}`,
+    series: [{ name: b.name, currency: b.currency, liability, points, projected, cls: liability ? "lc-debt" : "", area: true }],
+    label: [
+      ...(points.length ? [`${what} of ${b.name} from ${fmtDay(points[0].date)} to ${fmtDay(points[points.length - 1].end_date)}: ` +
+        `${body.opening_amount} to ${body.closing_amount} ${b.currency}`] : []),
+      ...projectedLabel(b.name, projected, b.currency),
+    ].join("; "),
   });
 
   // Table view of the same points (accessible, and exact amounts).
@@ -996,24 +1038,33 @@ function showOneMovement([body]: MovementView[], note: HTMLElement | null, from:
   const thead = el("thead");
   const hr = el("tr");
   for (const [t, cls] of [[intervalTitle(body.interval), ""],
-    ["In", "num"], ["Out", "num"], ["Transactions", "num"], [what, "num"]]) {
+    ["In", "num"], ["Out", "num"], ["Transactions", "num"], [what, "num"], ...(projected.length ? [[`Projected ${what.toLowerCase()}`, "num"]] : [])]) {
     hr.append(el("th", cls, t));
   }
   thead.append(hr);
   const tbody = el("tbody");
-  for (const p of points) {
-    const tr = el("tr");
-    tr.append(el("td", "time", periodText(p, body.interval)));
-    tr.append(el("td", "num pos-text", isZero(p.money_in) ? "" : fmtAmount(p.money_in)));
-    tr.append(el("td", "num neg-text", isZero(p.money_out) ? "" : fmtAmount(p.money_out)));
-    tr.append(el("td", "num", p.count ? String(p.count) : ""));
-    tr.append(el("td", "num", fmtNeg(p.amount)));
+  periods.slice(0, Math.max(points.length, projected.length)).forEach((period, i) => {
+    const tr = el("tr"), p = points.at(i);
+    tr.append(el("td", "time", periodText(period, body.interval)));
+    tr.append(el("td", "num pos-text", !p || isZero(p.money_in) ? "" : fmtAmount(p.money_in)));
+    tr.append(el("td", "num neg-text", !p || isZero(p.money_out) ? "" : fmtAmount(p.money_out)));
+    tr.append(el("td", "num", p?.count ? String(p.count) : ""));
+    tr.append(el("td", "num", p ? fmtNeg(p.amount) : ""));
+    if (projected.length) tr.append(projectedCell(projected[i]));
     tbody.append(tr);
-  }
+  });
   table.append(thead, tbody);
   App.labelCells(table);
   bodyEl.append(det);
   if (note) bodyEl.append(note);
+}
+
+const projectedCell = (p: ReportProjectedPoint | null) => el("td", "num", p ? fmtNeg(p.amount) : "");
+
+// The projected end of a line, for a chart's label.
+function projectedLabel(name: string, projected: (ReportProjectedPoint | null)[], currency: string) {
+  const last = projected.at(-1);
+  return last ? [`${name} projected to be ${last.amount} ${currency} on ${fmtDay(last.end_date)}`] : [];
 }
 
 const intervalTitle = (interval: Interval) => (interval === "day" ? "Day" : interval === "week" ? "Week" : "Month");
@@ -1070,7 +1121,7 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
       const byDate = new Map((body.points || []).map((p) => [p.date, p]));
       return {
         body, name: body.balance.name, currency: cur, liability: body.balance.kind === "liability",
-        points: knownPoints(periods.map((p) => byDate.get(p.date) || null)), cls: seriesClass(body.balance),
+        points: knownPoints(periods.map((p) => byDate.get(p.date) || null)), projected: projectedPoints(body, periods), cls: seriesClass(body.balance),
       };
     });
 
@@ -1110,9 +1161,9 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
     sum.append(sthead, sbody);
     App.labelCells(sum);
     sumWrap.append(sum);
-    sec.append(sumWrap);
+    sec.append(sumWrap, ...series.flatMap((s) => projectionText(s.body)));
 
-    const knownPeriods = Math.max(...series.map((s) => s.points.length));
+    const knownPeriods = Math.max(...series.map((s) => Math.max(s.points.length, s.projected.length)));
     if (!knownPeriods) {
       sec.append(el("p", "group-empty", NOTHING_KNOWN));
       bodyEl.append(sec);
@@ -1120,22 +1171,20 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
     }
 
     // Chart, with a legend when there is more than one line.
-    if (series.length > 1) {
-      const legend = el("div", "lc-legend");
-      legend.setAttribute("aria-hidden", "true"); // the summary table names every line
-      for (const s of series) {
-        const key = el("span", "lc-key");
-        key.append(swatch(s.cls), el("span", "", s.name));
-        legend.append(key);
-      }
-      sec.append(legend);
-    }
+    const keys = series.length > 1 ? series.map((s) => {
+      const key = el("span", "lc-key");
+      key.append(swatch(s.cls), el("span", "", s.name));
+      return key;
+    }) : [];
+    if (series.some((s) => s.projected.length)) keys.push(...projectionKey());
+    if (keys.length) sec.append(legendOf(keys));
     const box = el("div", "line-chart");
     sec.append(box);
     addChart(box, {
       interval, periods, series,
       label: `${series.map((s) => s.name).join(", ")} in ${cur}` + (periods.length
-        ? ` from ${fmtDay(periods[0].date)} to ${fmtDay(periods[periods.length - 1].end_date)}` : ""),
+        ? ` from ${fmtDay(periods[0].date)} to ${fmtDay(periods[periods.length - 1].end_date)}` : "") +
+        series.flatMap((s) => projectedLabel(s.name, s.projected, cur)).map((t) => `; ${t}`).join(""),
     });
 
     // Table view: the amount of every balance at the end of each period.
@@ -1143,13 +1192,19 @@ function showManyMovements(bodies: BalanceMovementReport[], from: string, to: st
     const thead = el("thead");
     const hr = el("tr");
     hr.append(el("th", "", intervalTitle(interval)));
-    for (const s of series) hr.append(el("th", "num", s.name));
+    for (const s of series) {
+      hr.append(el("th", "num", s.name));
+      if (s.projected.length) hr.append(el("th", "num", `${s.name} (projected)`));
+    }
     thead.append(hr);
     const tbody = el("tbody");
     periods.slice(0, knownPeriods).forEach((p, i) => {
       const tr = el("tr");
       tr.append(el("td", "time", periodText(p, interval)));
-      for (const s of series) tr.append(el("td", "num", s.points[i] ? fmtNeg(s.points[i].amount) : ""));
+      for (const s of series) {
+        tr.append(el("td", "num", s.points[i] ? fmtNeg(s.points[i].amount) : ""));
+        if (s.projected.length) tr.append(projectedCell(s.projected[i]));
+      }
       tbody.append(tr);
     });
     table.append(thead, tbody);
@@ -1244,7 +1299,8 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
   const M = { top: 12, right: endLabels ? Math.min(120, Math.round(W * 0.24)) : 16, bottom: 28, left: 58 };
   const iw = W - M.left - M.right, ih = H - M.top - M.bottom;
   const vals = series.map((s) => s.points.map((p) => (p ? Number(p.amount) || 0 : null)));
-  const all = vals.flat().filter((v): v is number => v !== null);
+  const plans = series.map((s) => s.projected.map((p) => (p ? Number(p.amount) || 0 : null)));
+  const all = [...vals, ...plans].flat().filter((v): v is number => v !== null);
   let lo = all.length ? Math.min(...all) : 0, hi = all.length ? Math.max(...all) : 0;
   if (lo > 0 && lo > hi * 0.5) { /* keep the line readable: don't force 0 in */ } else { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
   const yt = niceTicks(lo, hi, W < 500 ? 4 : 5);
@@ -1272,6 +1328,16 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
   series.forEach((s, k) => {
     const coords = vals[k].map((v, i): [number, number] | null => (v === null ? null : [x(i), y(v)]));
     const present = coords.filter((c) => c !== null);
+    // The projection starts at the recorded amount of its first period, so a
+    // plan due in it shows as a step there. It goes under the recorded line.
+    const plan = plans[k].map((v, i): [number, number] | null => (v === null ? null : [x(i), y(v)])).filter((c) => c !== null);
+    if (plan.length) {
+      const from = coords[plans[k].findIndex((v) => v !== null)];
+      svg.append(svgEl("path", { d: "M" + [...(from ? [from] : []), ...plan].map((c) => `${c[0].toFixed(1)},${c[1].toFixed(1)}`).join("L"), class: "lc-line lc-projected " + s.cls }));
+      if (dots) for (const [px, py] of plan) svg.append(svgEl("circle", { cx: px, cy: py, r: 3, class: "lc-dot lc-projected " + s.cls }));
+    }
+    const end = plan.at(-1) || present.at(-1);
+    if (end) ends.push({ x: end[0], y: end[1], ly: 0, name: s.name });
     if (!present.length) return;
     // A gap (no point for a period) breaks the line.
     let d = "", pen = false;
@@ -1287,7 +1353,6 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
     }
     svg.append(svgEl("path", { d, class: "lc-line " + s.cls }));
     if (dots) for (const [px, py] of present) svg.append(svgEl("circle", { cx: px, cy: py, r: 3, class: "lc-dot " + s.cls }));
-    ends.push({ x: present[present.length - 1][0], y: present[present.length - 1][1], ly: 0, name: s.name });
   });
   if (endLabels) {
     // Stack the names in the order of their line ends, at least a line apart.
@@ -1315,7 +1380,7 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
   tip.hidden = true;
   box.append(svg, tip);
 
-  const last = Math.max(...series.map((s) => s.points.length)) - 1; // the last period with a point
+  const last = Math.max(...series.map((s) => Math.max(s.points.length, s.projected.length))) - 1; // the last period with a point
   const show = (ev: PointerEvent) => {
     if (last < 0) return;
     const r = svg.getBoundingClientRect();
@@ -1326,7 +1391,7 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
     cross.setAttribute("visibility", "visible");
     let cy = M.top + ih;
     series.forEach((s, k) => {
-      const v = vals[k][i];
+      const v = vals[k][i] ?? plans[k][i];
       if (v == null) { focus[k].setAttribute("visibility", "hidden"); return; }
       focus[k].setAttribute("cx", String(cx)); focus[k].setAttribute("cy", String(y(v)));
       focus[k].setAttribute("visibility", "visible");
@@ -1334,8 +1399,10 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
     });
     tip.replaceChildren();
     tip.append(el("div", "lc-tip-when", periodText(periods[i], interval)));
+    // A projected amount is shown where it differs from the recorded one.
+    const planAt = (s: ChartSeries) => { const p = s.projected[i]; return p && p.amount !== s.points[i]?.amount ? p : null; };
     if (!many) {
-      const s = series[0], p = s.points[i];
+      const s = series[0], p = s.points[i], plan = planAt(s);
       if (p) {
         tip.append(el("div", "lc-tip-amt", `${s.liability ? "Debt" : "Balance"} ${fmtNeg(p.amount)} ${s.currency}`));
         const moves: string[] = [];
@@ -1344,14 +1411,19 @@ function drawChart(box: HTMLElement, spec: ChartSpec) {
         moves.push(`${p.count} transaction${p.count === 1 ? "" : "s"}`);
         tip.append(el("div", "muted", moves.join(" · ")));
       }
+      if (plan) {
+        tip.append(el("div", "lc-tip-amt", `Projected ${s.liability ? "debt" : "balance"} ${fmtNeg(plan.amount)} ${s.currency}`));
+        if (plan.count) tip.append(el("div", "muted", `${plan.count} planned`));
+      }
     } else {
       // Highest first, like the lines.
-      const rows = series.map((s, k) => ({ s, p: s.points[i], v: vals[k][i] }))
-        .flatMap(({ s, p, v }) => (p && v != null ? [{ s, p, v }] : []))
+      const rows = series.flatMap((s, k) => [
+        { s, p: s.points[i], v: vals[k][i], projected: false }, { s, p: planAt(s), v: plans[k][i], projected: true },
+      ]).flatMap(({ s, p, v, projected }) => (p && v != null ? [{ s, p, v, projected }] : []))
         .sort((a, b) => b.v - a.v);
-      for (const { s, p } of rows) {
-        const row = el("div", "lc-tip-row");
-        row.append(swatch(s.cls), el("span", "lc-tip-name", s.name + (s.liability ? " (debt)" : "")),
+      for (const { s, p, projected } of rows) {
+        const row = el("div", "lc-tip-row"), what = [...(projected ? ["projected"] : []), ...(s.liability ? ["debt"] : [])].join(" ");
+        row.append(swatch(s.cls + (projected ? " lc-projected" : "")), el("span", "lc-tip-name", s.name + (what ? ` (${what})` : "")),
           el("span", "lc-tip-amt", `${fmtNeg(p.amount)} ${s.currency}`));
         tip.append(row);
       }
@@ -1415,6 +1487,19 @@ function deviceTZ() {
   return `${off >= 0 ? "+" : "-"}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
 }
 
+type Budget = BudgetsReport["budgets"][number];
+
+// By how much spent and planned together go over the budget, as a decimal
+// string; "" when they don't, or when spent alone already does.
+function plannedOver(b: Budget) {
+  if (b.over_budget || !b.spent_minor) return "";
+  const over = BigInt(b.spent_minor) + BigInt(b.planned_minor) - BigInt(b.budget_minor);
+  if (over <= 0n) return "";
+  const scale = (b.budget.split(".")[1] || "").length;
+  const digits = String(over).padStart(scale + 1, "0");
+  return scale ? `${digits.slice(0, -scale)}.${digits.slice(-scale)}` : digits;
+}
+
 async function enterBudgets(query: URLSearchParams) {
   let month = query.get("month");
   if (!isYM(month)) {
@@ -1439,13 +1524,15 @@ async function loadBudgets() {
     return;
   }
   // Overspent first, then the closest to it (issue #330).
-  const used = (b: (typeof list)[number]) => (b.spent === null ? -1 : num(b.spent) / (num(b.budget) || 1));
+  const used = (b: Budget) => (b.spent === null ? -1 : num(b.spent) / (num(b.budget) || 1));
   list.sort((a, b) => used(b) - used(a));
   const oneCurrency = new Set(list.map((b) => b.currency)).size === 1;
   bodyEl.append(el("p", "report-range muted",
     `Month: ${monthTitle(body.month)}` + (oneCurrency ? ` · amounts in ${App.currencyText(list[0].currency)}` : "")));
   const over = list.filter((b) => b.over_budget).length;
   if (over) bodyEl.append(el("p", "report-net neg-text", `${over} categor${over === 1 ? "y is" : "ies are"} over budget.`));
+  const willBeOver = list.filter(plannedOver).length;
+  if (willBeOver) bodyEl.append(el("p", "report-net warn-text", `${willBeOver} categor${willBeOver === 1 ? "y goes" : "ies go"} over budget with planned spending.`));
   // Missing exchange rates are stated once (issue #277); each budget still
   // shows what it could count, and lists what it couldn't.
   if (body.conversion_error) {
@@ -1454,12 +1541,20 @@ async function loadBudgets() {
     note.setAttribute("role", "status");
     bodyEl.append(note);
   }
+  if (list.some((b) => b.planned_unconverted.length)) {
+    const note = el("p", "report-notice", "Some planned spending isn't counted, because an exchange rate is missing. " +
+      "It is listed on its budget in its own currency.");
+    note.setAttribute("role", "status");
+    bodyEl.append(note);
+  }
   const chart = el("div", "bar-chart budget-chart");
   chart.setAttribute("role", "list");
   chart.setAttribute("aria-label", `Budgets for ${monthTitle(body.month)}`);
   // Every bar has the same scale, with room past the budget (up to twice it)
-  // when one is overspent; a mark on each bar shows where the budget ends.
-  const scale = Math.min(2, Math.max(1, ...list.map(used)));
+  // when one is overspent, or will be with its planned expenses; a mark on
+  // each bar shows where the budget ends.
+  const plannedPart = (b: Budget) => num(b.planned) / (num(b.budget) || 1);
+  const scale = Math.min(2, Math.max(1, ...list.map((b) => used(b) + plannedPart(b))));
   for (const b of list) {
     const row = el("div", "bar-row");
     row.setAttribute("role", "listitem");
@@ -1484,6 +1579,13 @@ async function loadBudgets() {
       const w = Math.min(100, (used(b) / scale) * 100);
       fill.style.width = (w > 0 && w < 0.5 ? 0.5 : w) + "%";
       track.append(fill);
+      const plannedW = Math.min(100 - w, (plannedPart(b) / scale) * 100);
+      if (plannedW > 0) {
+        const planned = el("div", fill.className + " bar-planned");
+        planned.style.left = w + "%";
+        planned.style.width = Math.max(0.5, plannedW) + "%";
+        track.append(planned);
+      }
       if (scale > 1) {
         const limit = el("div", "bar-limit");
         limit.style.left = 100 / scale + "%";
@@ -1497,9 +1599,15 @@ async function loadBudgets() {
       } else {
         value.append(el("span", "bar-note muted", `${fmtAmount(b.remaining)} left`));
       }
+      if (!isZero(b.planned)) value.append(el("span", "bar-note muted", `+ ${fmtAmount(b.planned)} planned`));
+      const over = plannedOver(b);
+      if (over) value.append(el("span", "bar-note warn-text", `${fmtAmount(over)} over with planned`));
+      const plannedUncounted = b.planned_unconverted.map((u) => `${fmtAmount(u.amount)} ${u.currency}`).join(", ");
+      if (plannedUncounted) value.append(el("span", "bar-note warn-text", `+ ${plannedUncounted} planned, not counted`));
       row.title = `${b.category_name}: spent ${uncounted ? "at least " : ""}${b.spent} of ${b.budget} ${b.currency} (${pct}%), ${b.count} transaction${b.count === 1 ? "" : "s"}` +
         (uncounted ? `; ${uncounted} not counted (${b.error})` :
-          b.other_currencies && b.other_currencies.length ? `, incl. ${b.other_currencies.join(", ")} converted` : "");
+          b.other_currencies && b.other_currencies.length ? `, incl. ${b.other_currencies.join(", ")} converted` : "") +
+        (b.planned_count ? `; ${b.planned} planned, ${b.planned_count} transaction${b.planned_count === 1 ? "" : "s"}` : "");
     }
     track.setAttribute("aria-hidden", "true");
     row.append(label, track, value);

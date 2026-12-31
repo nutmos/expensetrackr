@@ -34,13 +34,17 @@ prove.
 Read the files your task touches, and their comments, before changing them.
 If this section disagrees with them, the files are right: say so.
 
-- `ci.yml`: every job feeds `ci-passed`, the only check the `main` ruleset
-  requires. `govulncheck.yml` runs separately and does not block a merge.
-- `publish-image.yml`: after CI succeeds on `main`, pushes the amd64 and arm64
-  image to ghcr.io as `latest` and `sha-<7-character commit>`, then calls
-  `deploy.yml`. Pull requests that touch the image build it without pushing.
+- `ci.yml`: runs on pull requests and as the first step of a release. Every
+  job, `govulncheck` included, feeds `ci-passed`, the only check the `main`
+  ruleset requires. `govulncheck.yml` is only the weekly scan.
+- `release.yml`: on a push to `main`, calls `ci.yml`, pushes the image CI built
+  (not a rebuild) to ghcr.io as `sha-<7-character commit>` and `latest`, then
+  calls `deploy.yml`.
 - `deploy.yml`: copies `deploy/lightsail/` to the instance over SSH and runs
-  `deploy.sh`. A manual run takes any published tag, which is how to roll back.
+  `deploy.sh`, in the `production` environment. A release skips it on
+  `DEPLOY_HOLD`, an older commit, or no change to the image or
+  `deploy/lightsail` since the deployed commit (a GitHub deployment with task
+  `deploy:image`). A manual run takes a `sha-` tag, which is how to roll back.
 - `deploy.sh`: runs Postgres, the app and Caddy with plain `docker run`, not
   compose. It stops the app, dumps the database, starts the new image, and
   goes back to the previous one if the app does not become healthy.
@@ -51,25 +55,26 @@ If this section disagrees with them, the files are right: say so.
 
 - **New CI job**: add it to `needs:` of `ci-passed`, or its failure won't
   block a merge.
-- **Renaming the `CI` workflow** breaks the `workflow_run` trigger in
-  `publish-image.yml`. Renaming the `CI passed` job breaks the ruleset.
+- **Renaming the `CI passed` job** breaks the ruleset.
+- **A new file that goes into the image** must be added to the paths in
+  `deploy.yml` that decide whether a release deploys.
 - **Go version**: `toolchain` in `go.mod` and the `golang` image in the
   `Dockerfile` must match. `GOTOOLCHAIN=local` means neither corrects the other.
   `make versions-check` compares them.
 - **Postgres version** is set in `compose.yaml`, in three jobs in `ci.yml` and
   in `PG_IMAGE` in `deploy.sh`. Dependabot only updates `compose.yaml`
-  (never to a new major), so its pull requests fail `make versions-check`
-  until you change the others.
-- **Postgres in production**: `deploy.sh` creates the database container only
-  if it is missing, so changing `PG_IMAGE` does not upgrade an existing
-  instance. A new major version also can't read the old data directory: it
-  needs a planned dump and restore, locally too. Never present it as a
-  version bump.
+  (never to a new major), so its pull request fails `make versions-check`
+  until you change the others in it.
+- **Postgres in production**: changing `PG_IMAGE` in `deploy.sh` makes the next
+  deploy create the database container again on the same data. It refuses a new
+  major version, which can't read the old data directory: that needs a planned
+  dump and restore, locally too. Never present it as a version bump.
 - **Migrations** run when the server starts, and older builds refuse a newer
   schema. Rolling back past one needs the matching dump restored first
   (`docs/deploy.md`).
-- **Backups** are on the same disk as the database, and only the newest five
-  are kept. They don't survive losing the instance.
+- **Backups**: `backup.sh` dumps nightly and `deploy.sh` before each deploy.
+  They stay on the database's disk unless a bucket is configured
+  (`docs/backups.md`).
 - **App and Caddy roll back separately.** If the site does not answer through
   a new Caddy configuration, the last working one comes back, but the workflow
   fails with the new app still running.

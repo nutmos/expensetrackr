@@ -13,12 +13,23 @@ import (
 )
 
 func TestSearchNumber(t *testing.T) {
-	for in, want := range map[string]string{"120": "120", "1,250.50": "1250.50", ".5": ".5", "12.": "12."} {
+	for in, want := range map[string]string{
+		"120":           "120",
+		"1,250":         "1250",
+		"1,250.50":      "1250.50",
+		"12,050.00":     "12050.00",
+		"-123,456,789.": "-123456789.",
+		".5":            ".5",
+		"12.":           "12.",
+	} {
 		if got, ok := searchNumber(in); !ok || got != want {
 			t.Errorf("%q: %q %v, want %q", in, got, ok, want)
 		}
 	}
-	for _, in := range []string{"", ".", "-", ",", "12a", "1.2.3", "1-2", "1e5", strings.Repeat("9", 31)} {
+	for _, in := range []string{
+		"", ".", "-", ",", "12a", "1.2.3", "1-2", "1e5", strings.Repeat("9", 31),
+		"120,50", "12,5", "1,2,3", "1234,567", "1,234,56", "1.234,567", "1,234.5,67", ",123", "123,", "1,,250",
+	} {
 		if got, ok := searchNumber(in); ok {
 			t.Errorf("%q: %q is a number", in, got)
 		}
@@ -63,13 +74,17 @@ func TestListSearch(t *testing.T) {
 		}
 	}
 	ref := "STMT-2026-10"
-	lunch := searchTx(t, st, me, transaction.CreateInput{Type: "expense", Amount: "120.50", Currency: "THB", CategoryUID: string(food.UID), Note: "Lunch at 50% off_sale"}, f.pay, nil)
+	lunch := searchTx(t, st, me, transaction.CreateInput{Type: "expense", Amount: "120.50", Currency: "THB", CategoryUID: string(food.UID), Note: "Lunch at 50% off_sale, reference 120,50"}, f.pay, nil)
 	coffee := searchTx(t, st, me, transaction.CreateInput{Type: "expense", Amount: "85", Currency: "THB", CategoryUID: string(food.UID), Note: "Coffee", ForeignAmount: "2.50", ForeignCurrency: "USD"}, f.card, nil)
 	move := searchTx(t, st, me, transaction.CreateInput{Type: "transfer", Amount: "1000", ToAmount: "1000", Currency: "THB"}, f.pay, &f.gold)
-	pay := searchTx(t, st, me, transaction.CreateInput{Type: "income", Amount: "3000", Currency: "THB", CategoryUID: string(salary.UID), ImportRef: &ref}, f.pay, nil)
+	pay := searchTx(t, st, me, transaction.CreateInput{Type: "income", Amount: "12050", Currency: "THB", CategoryUID: string(salary.UID), ImportRef: &ref}, f.pay, nil)
 
-	// A renamed balance is found by its old (snapshot) and its new name.
+	// A renamed balance is found by its old (snapshot) and its new name, as
+	// the destination (gold) and as the source (card).
 	if _, err := st.db.Exec(`UPDATE balances SET name = 'Bullion' WHERE uid = $1`, f.gold.UID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE balances SET name = 'Visa' WHERE uid = $1`, f.card.UID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,8 +121,11 @@ func TestListSearch(t *testing.T) {
 		"85.00":        {coffee},
 		"120.5":        {lunch},
 		"1,000":        {move},
+		"120,50":       {lunch},
+		"12,050.00":    {pay},
 		"gold":         {move},
 		"bullion":      {move},
+		"visa":         {coffee},
 		"transfer":     {move},
 		"stmt-2026":    {pay},
 		"salary pay":   {pay},

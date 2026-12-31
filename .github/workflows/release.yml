@@ -1,0 +1,162 @@
+name: Release
+
+# One run takes one commit of main all the way: CI (ci.yml), then publish, then
+# deploy (deploy.yml).
+#
+# - A push to main, or "Run workflow" on main. On another branch nothing is
+#   published.
+# - Publish: the image that CI built and tested, for linux/amd64 and
+#   linux/arm64, is pushed to ghcr.io/<owner>/<repo> as `sha-<commit>`, and
+#   `latest` moves to it. It is not built again. An existing `sha-` tag is
+#   never overwritten.
+# - Deploy: that image, by digest, to the Lightsail instance. deploy.yml skips
+#   it while deploys are on hold, or when there is nothing new to deploy.
+#
+# Every commit that passes CI gets its `sha-` image, so that it can be deployed by
+# hand later. Moving `latest` and deploying happen one at a time, and a running
+# one is never cancelled; of several waiting, GitHub keeps only the last. The
+# limits are on those jobs, not on the whole run, so that a run whose CI fails
+# never takes the place of one that is waiting.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    with:
+      export-image: ${{ github.ref == 'refs/heads/main' }}
+
+  publish:
+    name: Publish image
+    needs: ci
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # download the image that CI uploaded
+      packages: write # push to ghcr.io with GITHUB_TOKEN
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download the image CI tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name image --dir "$RUNNER_TEMP/image"
+
+      - name: Push
+        id: push
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
+          tag=sha-${GITHUB_SHA:0:7}
+
+          # The tag of a commit that was published before (a re-run) is left as
+          # it is: it must keep naming the image that was deployed under it.
+          if skopeo inspect --raw "docker://$IMAGE:$tag" > manifest.json 2> inspect.err; then
+            echo "::notice::$IMAGE:$tag is already published; keeping it"
+            digest=sha256:$(sha256sum manifest.json | cut -d' ' -f1)
+          elif grep -qiE 'manifest unknown|name unknown' inspect.err; then
+            skopeo copy --retry-times 3 --all --preserve-digests --digestfile digest.txt \
+              "oci-archive:$RUNNER_TEMP/image/image.tar" "docker://$IMAGE:$tag"
+            digest=$(cat digest.txt)
+          else
+            cat inspect.err >&2
+            echo "::error::Cannot tell whether $IMAGE:$tag already exists; nothing was published"
+            exit 1
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "digest=$digest"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Published $IMAGE:$tag"
+            echo
+            echo "\`$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  latest:
+    name: Move latest
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-latest
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io with GITHUB_TOKEN
+    outputs:
+      newest: ${{ steps.move.outputs.newest }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      DIGEST: ${{ needs.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # to tell whether `latest` is newer than this commit
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Move latest
+        id: move
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
+
+          # Not the newest when `latest` already holds a later commit: an old
+          # run that was run again, or CI that finished out of order. Then
+          # neither `latest` nor the deployment goes back to this commit.
+          newest=true
+          if latest=$(skopeo inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' "docker://$IMAGE:latest" 2> inspect.err); then
+            if [[ -n $latest && $latest != "$GITHUB_SHA" ]] && git merge-base --is-ancestor "$GITHUB_SHA" "$latest"; then
+              newest=false
+            fi
+          elif ! grep -qiE 'manifest unknown|name unknown' inspect.err; then
+            cat inspect.err >&2
+            echo "::error::Cannot read $IMAGE:latest"
+            exit 1
+          fi
+          if [[ $newest == true ]]; then
+            skopeo copy --retry-times 3 --all --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:latest"
+          else
+            echo "::notice::Not moving latest or deploying: latest is already at the newer commit $latest"
+          fi
+
+          echo "newest=$newest" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy
+    needs: [publish, latest]
+    if: github.ref == 'refs/heads/main' && needs.latest.outputs.newest == 'true'
+    permissions:
+      contents: read
+      packages: read
+      deployments: write # record which commit is deployed
+    uses: ./.github/workflows/deploy.yml
+    with:
+      tag: ${{ needs.publish.outputs.tag }}
+      digest: ${{ needs.publish.outputs.digest }}
+      automatic: true
+    secrets: inherit

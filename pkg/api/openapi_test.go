@@ -62,7 +62,7 @@ func TestOpenAPIRoutes(t *testing.T) {
 		}
 		for method := range item {
 			switch strings.ToLower(method) {
-			case "get", "put", "post", "patch", "delete":
+			case "get", "head", "put", "post", "patch", "delete":
 				ops = append(ops, strings.ToUpper(method)+" "+p)
 			case "parameters", "servers", "summary", "description":
 			default:
@@ -186,6 +186,9 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 	check("BalanceTransactionsReport", report.BalanceTransactions{})
 	check("BalanceMovementReport", report.BalanceMovement{})
 	check("ReportMovementAmounts", report.MovementAmounts{})
+	check("ReportMovementProjection", report.MovementProjection{})
+	check("ReportProjectionAmounts", report.ProjectionAmounts{})
+	check("ReportProjectedPoint", report.ProjectedPoint{})
 	check("ReportMovementPoint", report.MovementPoint{})
 	check("ReportMovementExtreme", report.MovementExtreme{})
 	check("BudgetsReport", report.Budgets{})

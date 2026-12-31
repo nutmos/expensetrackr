@@ -16,7 +16,7 @@ info:
     `session` cookie (HttpOnly, SameSite=Lax), or a personal API token
     (`Authorization: Bearer ext_…`). Every `/api` route needs a valid session or token
     (401 otherwise) except `POST /api/auth/login`, `POST /api/auth/register` (first-run only),
-    `POST /api/auth/logout`, `GET /api/healthz` and the API description itself.
+    `POST /api/auth/logout`, `GET /api/healthz`, `GET /api/readyz` and the API description itself.
     **Ownership:** transactions, balances and categories are per user. Lists and writes
     are scoped to the authenticated account; another user's uid is **404**. A transaction
     may only reference that user's balances and categories.
@@ -142,6 +142,9 @@ paths:
         `type: beginning_balance` are rejected (422). A transaction dated before the beginning balance
         of one of its balances moves that beginning balance back to its `spent_at`. The transaction currency must match the balance currency (422 on `balance_uid` /
         `to_balance_uid`). A `version` in the body is ignored.
+
+        With `status: planned` the transaction is validated the same way but moves no balance until
+        it is posted. Omitted `status` means `posted`, also for a future `spent_at`.
       requestBody:
         required: true
         content:
@@ -154,7 +157,7 @@ paths:
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '201':
-          description: Created. Balances have been moved.
+          description: Created. Balances have been moved (not for a `planned` transaction).
           headers:
             ETag: { $ref: '#/components/headers/ETag' }
             Location: { $ref: '#/components/headers/LocationTransaction' }
@@ -176,7 +179,8 @@ paths:
       summary: List transactions
       description: |
         Newest first (by the absolute instant of `spent_at`, then most recently created).
-        All filters are optional and combine with AND.
+        All filters are optional and combine with AND. Only `posted` transactions are listed unless
+        `status` asks for others.
 
         **Pagination:** a response holds at most `limit` rows. When more match, `next_cursor`
         is set: send it back as `cursor` with the same filters to get the next page, until
@@ -186,6 +190,10 @@ paths:
         - $ref: '#/components/parameters/FromFilter'
         - $ref: '#/components/parameters/ToFilter'
         - $ref: '#/components/parameters/TzFilter'
+        - name: status
+          in: query
+          description: Which transactions to list (case-insensitive); `all` is posted and planned.
+          schema: { type: string, enum: [posted, planned, all], default: posted }
         - name: type
           in: query
           description: Only transactions of this type (case-insensitive). `balance_adjustment` and `beginning_balance` are allowed here.
@@ -234,6 +242,7 @@ paths:
                 fields:
                   type: 'must be one of: expense, income, transfer, asset_purchase, return_on_investment, asset_sale, repay_debt, balance_adjustment, beginning_balance'
                   limit: must be an integer between 1 and 5000
+                  status: 'must be one of: posted, planned, all'
                   cursor: is not a cursor from this API (use next_cursor from the previous page)
         '500': { $ref: '#/components/responses/InternalError' }
 
@@ -362,6 +371,13 @@ paths:
         `beginning_balance`), except that `balance_uid` must stay the balance it belongs to (422),
         `amount` may be `0`, and `spent_at` may not be later than the balance's other transactions
         (422 on `spent_at`).
+
+        **Status.** `status` and `auto_post` are exceptions to the full replace: omitted `status`
+        keeps the stored one, and omitted `auto_post` keeps the stored value of a planned
+        transaction. Changing `planned` to `posted` moves the balances, and the reverse takes the
+        change out again. Posting a cross-currency transfer without `to_amount` looks a market rate
+        up again for the date of `spent_at` and keeps a manual `to_amount`; without a rate it is a
+        422 / 502 / 503 and stays planned.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -436,6 +452,63 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/TransactionNotFound' }
         '409': { $ref: '#/components/responses/TransactionConflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/transactions/{uid}/confirm:
+    parameters:
+      - $ref: '#/components/parameters/TransactionUid'
+    post:
+      tags: [transactions]
+      operationId: confirmTransaction
+      summary: Confirm a planned transaction
+      description: |
+        Posts a `planned` transaction now, as it is: a manual one that happened, or an automatic one
+        ahead of its date. Its balances move and `auto_post` becomes `false`. To change the amount or
+        anything else at the same time, `PUT` with `"status": "posted"` instead.
+
+        **`spent_at`** is when it really happened; one in the future is a 422 (5 minutes are allowed
+        for clocks that differ). Omitted: the planned time is kept if it has passed,
+        else the current time is used, in the stored offset.
+
+        **Safe to repeat.** A `posted` transaction is returned unchanged (200), whatever `If-Match`
+        or `spent_at` says, so a double click, or a race with the server posting it, moves money once.
+        For a planned one `If-Match` is optional; a stale one is a 409 and nothing is posted. An edit
+        made while the request is running is a 409 too.
+
+        A cross-currency transfer keeps a manual `to_amount`; otherwise the market rate is looked up
+        for the date of `spent_at`. On any error the transaction stays planned.
+      parameters:
+        - $ref: '#/components/parameters/IfMatchOptional'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                spent_at:
+                  type: string
+                  format: date-time
+                  description: RFC 3339 with a timezone offset.
+                  example: '2026-10-05T09:15:00+07:00'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: The posted transaction. `ETag` carries its version.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transaction' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/TransactionNotFound' }
+        '409': { $ref: '#/components/responses/TransactionConflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/TransactionValidationFailed' }
+        '502': { $ref: '#/components/responses/FXBadGateway' }
+        '503': { $ref: '#/components/responses/FXUnavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/balances:
@@ -1084,8 +1157,13 @@ paths:
         (each split part under its own category, debt repayment interest and fees, asset sale
         losses). Expenses in another currency are converted into the budget's currency at the rate
         of the day they were spent on (like the combined income & expense report), listed in
-        `rates`; when a rate is unavailable, that budget's `spent`, `remaining` and `percent` are
-        null and `error` says why.
+        `rates`; when a rate is unavailable, that spending is left out of the budget's `spent`,
+        `remaining` and `percent` and listed in `unconverted`, and `error` says why.
+
+        Planned expenses dated in the month, also those whose date has passed, are counted by the
+        same rules in `planned`. No other amount includes them: a planned expense moves from
+        `planned` to `spent` when it is posted. `rates` also lists the rates they used (the latest
+        rate for a date in the future).
       parameters:
         - name: month
           in: query
@@ -1172,6 +1250,9 @@ paths:
         at the latest rate (`conversion.method` `latest`), whatever its date, so exchange rate
         changes do not show up as movement; null with `conversion.error` set when the rate is
         unavailable.
+
+        `projected=true` adds `projection`: the amounts from today on with the planned
+        transactions counted in. The other fields never include planned transactions.
       parameters:
         - name: balance_uid
           in: query
@@ -1189,15 +1270,28 @@ paths:
             Length of one point: `day`, `week`, `month` or `auto` (the default: days up to 62 days,
             weeks up to two years, months beyond).
           schema: { type: string, enum: [auto, day, week, month], default: auto }
+        - name: projected
+          in: query
+          required: false
+          description: Add `projection`, where the balance is heading with the planned transactions (issue #409).
+          schema: { type: boolean, default: false }
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '200':
           description: The report.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/BalanceMovementReport' }
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BalanceMovementReport'
+                  - type: object
+                    properties:
+                      projection:
+                        description: Only with `projected=true`; null when the range ends before today (in `tz`).
+                        nullable: true
+                        allOf: [{ $ref: '#/components/schemas/ReportMovementProjection' }]
         '400':
-          description: Missing or invalid `balance_uid`, invalid `from` / `to` / `tz` / `interval` / `currency`, `to` earlier than `from`, or more than 1000 periods.
+          description: Missing or invalid `balance_uid`, invalid `from` / `to` / `tz` / `interval` / `currency` / `projected`, `to` earlier than `from`, or more than 1000 periods.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1287,6 +1381,54 @@ paths:
                 properties:
                   status: { type: string, enum: [ok] }
                 additionalProperties: false
+
+  /api/readyz:
+    get:
+      tags: [meta]
+      operationId: getReadiness
+      summary: Readiness check and build commit
+      description: |
+        Asks the database for an answer (2 second limit) and says which commit the
+        server was built from. The result is reused for 1 second, one check runs at a
+        time, and credentials are ignored. `GET /api/healthz` only says the process
+        is up. Sent with `Cache-Control: no-store`.
+      security: []
+      responses:
+        '200':
+          description: The server can use its database.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, commit]
+                properties:
+                  status: { type: string, enum: [ok] }
+                  commit: { $ref: '#/components/schemas/Commit' }
+                additionalProperties: false
+        '503':
+          description: The database did not answer. The reason is in the server's log only.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, commit, error]
+                properties:
+                  status: { type: string, enum: [unavailable] }
+                  commit: { $ref: '#/components/schemas/Commit' }
+                  error: { type: string, enum: [database unavailable] }
+                additionalProperties: false
+    head:
+      tags: [meta]
+      operationId: headReadiness
+      summary: Readiness check, status only
+      security: []
+      responses:
+        '200': { description: The server can use its database. }
+        '503': { description: The database did not answer. }
 
   /api/openapi.yaml:
     get:
@@ -1861,6 +2003,9 @@ components:
           example: { error: internal server error }
 
   schemas:
+    Commit:
+      type: string
+      description: Git commit the server was built from (full hash; `-dirty` after it means a local build with uncommitted changes), or `unknown`.
     APITokenScope:
       type: string
       enum: [read, write]
@@ -2102,7 +2247,7 @@ components:
           enum: [posted, planned]
           description: |
             `posted`: the transaction happened and its change is in its balances. `planned`: it has not
-            happened yet and moves no balance. Read-only for now: every transaction is `posted`.
+            happened yet and moves no balance.
           example: posted
         auto_post:
           type: boolean
@@ -2363,6 +2508,8 @@ components:
             rounded half-up to the destination currency's scale (422 if the pair is unsupported,
             503/502 if Frankfurter is unreachable — then send `to_amount`). On PUT, omitting it keeps
             the stored conversion if amount, currency, date and balances are unchanged, else refetches.
+            A planned transfer's market `to_amount` is an estimate: sent back unchanged it counts as
+            omitted, and posting it looks the rate up again (a manual `to_amount` is kept).
             Same-currency transfer: must be omitted or equal `amount`.
         to_currency:
           type: string
@@ -2493,6 +2640,22 @@ components:
           format: int64
           minimum: 1
           description: PUT only, as an alternative to `If-Match`. Ignored on POST.
+        status:
+          type: string
+          enum: [posted, planned]
+          description: |
+            `planned` for a transaction that has not happened yet: it moves no balance until posted.
+            On POST and bulk items omitted means `posted`, also for a future `spent_at`. On PUT
+            omitted keeps the stored status. `planned` is a 422 on a `balance_adjustment` or
+            `beginning_balance`.
+          example: planned
+        auto_post:
+          type: boolean
+          description: |
+            Whether the server posts a planned transaction when its `spent_at` arrives (`true`) or it
+            waits to be confirmed (`false`). Omitted means `true` when a transaction becomes planned,
+            and keeps the stored value when it already is. Ignored for a `posted` one.
+          example: true
       additionalProperties: false
     BulkTransactionRequest:
       type: object
@@ -2869,11 +3032,12 @@ components:
           nullable: true
           description: >-
             Every missing exchange rate, stated once (issue #277); null when every amount was converted.
-            The budgets it affects list the spending left out in `unconverted`.
+            The budgets it affects list the spending left out in `unconverted`. Planned expenses
+            without a rate are not part of it: see `planned_unconverted`.
           example: null
     ReportBudget:
       type: object
-      required: [category_uid, category_name, currency, budget, budget_minor, spent, spent_minor, remaining, remaining_minor, percent, over_budget, count, other_currencies, unconverted, error]
+      required: [category_uid, category_name, currency, budget, budget_minor, spent, spent_minor, remaining, remaining_minor, percent, over_budget, count, other_currencies, unconverted, error, planned, planned_minor, planned_count, planned_unconverted]
       properties:
         category_uid: { $ref: '#/components/schemas/Uid' }
         category_name: { type: string, example: Food }
@@ -2903,6 +3067,19 @@ components:
               amount: { type: string, description: In `currency` of this entry., example: '42.80' }
               amount_minor: { type: string, example: '4280' }
         error: { type: string, nullable: true, description: 'Why some spending is unconverted (e.g. "no exchange rate to THB for SGD"); null otherwise.', example: null }
+        planned: { type: string, description: 'Planned expenses dated in the month, in `currency` and not in any amount above; without those in `planned_unconverted`.', example: '1200.00' }
+        planned_minor: { type: string, description: Integer minor units, as a string., example: '120000' }
+        planned_count: { type: integer, description: Planned expenses in the category (a split transaction once per part)., example: 2 }
+        planned_unconverted:
+          type: array
+          description: Planned expenses not counted in `planned` because no exchange rate into `currency` was available, per currency (by code). They don't set `error`. Empty when everything was counted.
+          items:
+            type: object
+            required: [currency, amount, amount_minor]
+            properties:
+              currency: { type: string, example: SGD }
+              amount: { type: string, description: In `currency` of this entry., example: '42.80' }
+              amount_minor: { type: string, example: '4280' }
 
     BalanceTransactionsReport:
       type: object
@@ -2969,6 +3146,49 @@ components:
           type: array
           description: The same periods as the report's `points`.
           items: { $ref: '#/components/schemas/ReportMovementPoint' }
+    ReportMovementProjection:
+      type: object
+      description: |
+        The recorded amounts from today to the end of the range plus every planned transaction up
+        to then. One whose date has passed counts from today.
+      required: [count, low, high, points, converted]
+      properties:
+        count: { type: integer, description: Planned transactions counted., example: 3 }
+        low:
+          description: |
+            The lowest projected end-of-day amount and its day (the first one on a tie), whatever the
+            interval, so that a long period doesn't hide a day an account runs short.
+          allOf: [{ $ref: '#/components/schemas/ReportMovementExtreme' }]
+        high:
+          description: The highest projected end-of-day amount and its day. For a liability this is the most debt, its worst day.
+          allOf: [{ $ref: '#/components/schemas/ReportMovementExtreme' }]
+        points:
+          type: array
+          description: Oldest first; the report's periods from the one today is in.
+          items: { $ref: '#/components/schemas/ReportProjectedPoint' }
+        converted:
+          description: The same amounts in `conversion.currency`; null when the rate could not be looked up.
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ReportProjectionAmounts' }]
+    ReportProjectionAmounts:
+      type: object
+      description: The amounts of a projection converted at one rate, like `ReportMovementAmounts`.
+      required: [currency, low, high, points]
+      properties:
+        currency: { type: string, example: USD }
+        low: { $ref: '#/components/schemas/ReportMovementExtreme' }
+        high: { $ref: '#/components/schemas/ReportMovementExtreme' }
+        points:
+          type: array
+          items: { $ref: '#/components/schemas/ReportProjectedPoint' }
+    ReportProjectedPoint:
+      type: object
+      required: [date, end_date, amount, count]
+      properties:
+        date: { type: string, format: date, description: First day of the period., example: '2026-11-02' }
+        end_date: { type: string, format: date, description: Last day of the period., example: '2026-11-08' }
+        amount: { type: string, description: Projected balance (asset) or debt (liability) at the end of the period., example: '9250.00' }
+        count: { type: integer, description: Planned transactions that first count in the period., example: 1 }
     ReportMovementPoint:
       type: object
       required: [date, end_date, amount, money_in, money_out, count]

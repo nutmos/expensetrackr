@@ -43,6 +43,9 @@
 #   --entire              asset_sale only: the whole asset was sold (hides it)
 #   --close               repay_debt only: the last repayment, which closes the
 #                         card or loan (hides it)
+#   --planned             not happened yet: no balance moves until it is posted
+#                         (on its date, --at, unless --manual)
+#   --manual              with --planned: wait to be confirmed by hand
 #
 # Environment:
 #   EXPENSETRACKR_TOKEN   write-scoped personal API token (ext_…) — required
@@ -112,6 +115,8 @@ FEE=""
 GAIN_LOSS=""
 ENTIRE=""
 CLOSE=""
+PLANNED=""
+MANUAL=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--category)
@@ -172,11 +177,20 @@ while [ $# -gt 0 ]; do
 		CLOSE=1
 		shift
 		;;
+	--planned)
+		PLANNED=1
+		shift
+		;;
+	--manual)
+		MANUAL=1
+		shift
+		;;
 	*) die "unknown option: $1" ;;
 	esac
 done
 
 [ -n "$SPENT_AT" ] || die "--at RFC3339-with-offset is required (e.g. 2026-10-06T12:30:00+08:00)"
+[ -z "$MANUAL" ] || [ -n "$PLANNED" ] || die "--manual needs --planned"
 case "$TYPE" in
 transfer)
 	[ -z "$CATEGORY" ] || die "category is not allowed on a $TYPE"
@@ -319,7 +333,9 @@ BODY=$(jq -n \
 	--arg fee_amount "$FEE" \
 	--arg gain_loss "$GAIN_LOSS" \
 	--arg entire "$ENTIRE" \
-	--arg close "$CLOSE" '
+	--arg close "$CLOSE" \
+	--arg planned "$PLANNED" \
+	--arg manual "$MANUAL" '
 	{type: $type, amount: $amount, currency: $currency, balance_uid: $balance_uid, spent_at: $spent_at}
 	| if $to_balance_uid != "" then . + {to_balance_uid: $to_balance_uid} else . end
 	| if $category_uid != "" then . + {category_uid: $category_uid} else . end
@@ -332,6 +348,7 @@ BODY=$(jq -n \
 	| if $gain_loss != "" then . + {gain_loss: $gain_loss} else . end
 	| if $entire != "" then . + {entire_asset_sale: true} else . end
 	| if $close != "" then . + {close_account: true} else . end
+	| if $planned != "" then . + {status: "planned", auto_post: ($manual == "")} else . end
 ')
 
 api POST /api/transactions "$BODY"
@@ -353,7 +370,7 @@ jq -r --argjson bal "$(cat "$BALANCES")" '
 	def bal_line($uid):
 		($bal.balances[] | select(.uid == $uid)
 		 | "\(.name) now \(.balance // .debt) \(.currency)");
-	"logged \(.type) \(.amount) \(.currency)"
+	(if .status == "planned" then "planned (balances not moved) " else "logged " end) + "\(.type) \(.amount) \(.currency)"
 	+ (if .foreign_amount != null then " [\(.foreign_amount) \(.foreign_currency)]" else "" end)
 	+ (if .interest_amount != null then " + \(.interest_amount) interest" else "" end)
 	+ (if .fee_amount != null then " + \(.fee_amount) fees" else "" end)

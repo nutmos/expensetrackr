@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
+	"github.com/nutmos/expensetrackr/pkg/user"
 	"github.com/nutmos/expensetrackr/pkg/validate"
 )
 
@@ -166,9 +168,9 @@ func (f StatusFilter) cond() string {
 	case AnyStatus:
 		return ""
 	case PlannedOnly:
-		return ` AND status = 'planned'`
+		return ` AND status = '` + string(transaction.Planned) + `'`
 	default:
-		return ` AND status = 'posted'`
+		return ` AND status = '` + string(transaction.Posted) + `'`
 	}
 }
 
@@ -293,6 +295,57 @@ func (s *Store) List(ctx context.Context, userUID string, f ListFilter) ([]trans
 	return out, rows.Err()
 }
 
+// DueTransaction is a planned transaction the server has to post, with its
+// owner.
+type DueTransaction struct {
+	UserUID string
+	transaction.Transaction
+}
+
+// ListDueAutoPost returns at most limit planned transactions with auto_post
+// and spent_at at or before now, of all active users, oldest first. A disabled
+// user's stay planned until the account is active again. after continues from
+// the cursor returned before; next is nil after the last batch.
+func (s *Store) ListDueAutoPost(ctx context.Context, now time.Time, after *ListCursor, limit int) (due []DueTransaction, next *ListCursor, err error) {
+	// auto_post is set on planned rows only, and names the partial index.
+	query := `SELECT user_uid, ` + selectCols + ` FROM transactions
+		WHERE auto_post AND spent_at_utc <= $1
+		AND EXISTS (SELECT 1 FROM users u WHERE u.uid = transactions.user_uid AND u.status = $2)`
+	args := []any{now.UTC(), string(user.StatusActive)}
+	if after != nil {
+		query += ` AND (spent_at_utc, id) > ($3, $4)`
+		args = append(args, time.Unix(after.SpentAtUnix, 0).UTC(), after.ID)
+	}
+	query += ` ORDER BY spent_at_utc, id LIMIT ` + strconv.Itoa(limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list due transactions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d DueTransaction
+		if d.Transaction, err = scan(leadingScanner{rows, &d.UserUID}); err != nil {
+			return nil, nil, err
+		}
+		due = append(due, d)
+	}
+	if len(due) == limit {
+		c := cursorOf(due[limit-1].Transaction)
+		next = &c
+	}
+	return due, next, rows.Err()
+}
+
+// leadingScanner scans one column selected before those its caller knows.
+type leadingScanner struct {
+	r     scanner
+	first any
+}
+
+func (l leadingScanner) Scan(dest ...any) error {
+	return l.r.Scan(append([]any{l.first}, dest...)...)
+}
+
 // MaxSearchTerms is the most words a search may have.
 const MaxSearchTerms = 10
 
@@ -306,10 +359,14 @@ func SearchTerms(q string) []string {
 // so a search word matches literally.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// searchNumber reports whether term is a plain decimal number (commas as
-// thousands separators allowed, e.g. "1,250.50") and returns it without
-// the commas.
+var groupedSearchNumber = regexp.MustCompile(`^-?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]*)?$`)
+
+// searchNumber reports whether term is a plain decimal number and returns it
+// without any thousands separators. Commas must group the whole part in threes.
 func searchNumber(term string) (string, bool) {
+	if strings.Contains(term, ",") && !groupedSearchNumber.MatchString(term) {
+		return "", false
+	}
 	n := strings.ReplaceAll(term, ",", "")
 	if n == "" || len(n) > 30 {
 		return "", false
@@ -348,10 +405,14 @@ func searchCond(term string, arg func(any) string) string {
 		like(`currency`),
 		like(`to_currency`),
 		like(`foreign_currency`),
-		`EXISTS (SELECT 1 FROM balances b WHERE b.user_uid = $1 AND b.uid IN (transactions.balance_uid, transactions.to_balance_uid) AND ` + like(`b.name`) + `)`,
+		// Two uncorrelated subqueries, so each runs once per search and not
+		// once per transaction.
+		`balance_uid IN (SELECT b.uid FROM balances b WHERE b.user_uid = $1 AND ` + like(`b.name`) + `)`,
+		`to_balance_uid IN (SELECT b.uid FROM balances b WHERE b.user_uid = $1 AND ` + like(`b.name`) + `)`,
 		`category_uid::text IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `)`,
-		// Splits: their notes and the names of their categories.
-		`EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE ` + like(`sp->>'note'`) + `
+		// Splits: their notes and the names of their categories. The NULL
+		// check skips the subquery for the many rows that are not split.
+		`splits IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE ` + like(`sp->>'note'`) + `
 			OR sp->>'category_uid' IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `))`,
 	}
 	if n, ok := searchNumber(term); ok {
@@ -360,7 +421,7 @@ func searchCond(term string, arg func(any) string) string {
 			`amount_minor::numeric / power(10::numeric, amount_scale) = `+v,
 			`to_amount_minor::numeric / power(10::numeric, to_amount_scale) = `+v,
 			`foreign_amount_minor::numeric / power(10::numeric, foreign_amount_scale) = `+v,
-			`EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE (sp->>'amount_minor')::numeric / power(10::numeric, amount_scale) = `+v+`)`,
+			`splits IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE (sp->>'amount_minor')::numeric / power(10::numeric, amount_scale) = `+v+`)`,
 		)
 	}
 	return `(` + strings.Join(conds, ` OR `) + `)`

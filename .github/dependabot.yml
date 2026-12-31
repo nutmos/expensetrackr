@@ -32,7 +32,8 @@ updates:
     groups:
       web:
         patterns: ["*"]
-  # Base images in the Dockerfile (golang, alpine) and compose.yaml (postgres).
+  # Base images in the Dockerfile (golang, alpine). `make versions-check` fails
+  # a golang update until go.mod's toolchain is changed to match.
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -40,6 +41,11 @@ updates:
     groups:
       docker-images:
         patterns: ["*"]
+  # The local Postgres (compose.yaml). Dependabot does not read ci.yml or
+  # deploy.sh, so `make versions-check` fails its pull request until they are
+  # changed to match, in the same pull request. A new major version is not
+  # offered at all: it cannot read the old data and needs a planned dump and
+  # restore.
   - package-ecosystem: docker-compose
     directory: /
     schedule:
@@ -47,8 +53,6 @@ updates:
     groups:
       compose-images:
         patterns: ["*"]
-    # A new major Postgres cannot open the old data: moving to one needs a
-    # planned dump and restore, locally and in production (issue #439).
     ignore:
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]

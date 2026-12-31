@@ -10,6 +10,11 @@
 #   make db-reset   stop everything and delete the volume (all local data)
 #   make db-psql    open psql on the development database
 #
+# The Postgres version here, in ci.yml and in deploy.sh must be the same
+# (`make versions-check`). Data created with Postgres 19, which this file
+# named for a while, does not open with 18: docs/getting-started.md, "Data
+# created with Postgres 19", before `make db-reset`, which deletes it.
+#
 # Credentials are for local use only; ports are bound to 127.0.0.1.
 name: expensetrackr
 
@@ -34,7 +39,11 @@ services:
       retries: 30
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        # The commit GET /api/readyz reports; `make up` sets it.
+        REVISION: ${REVISION:-}
     image: expensetrackr:local
     environment:
       # "db" is the Postgres service above, on the compose network.

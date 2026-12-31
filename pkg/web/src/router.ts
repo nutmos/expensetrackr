@@ -199,6 +199,19 @@ function pencilIcon() {
   return svg;
 }
 
+// Check mark for the menu's Confirm item.
+function checkIcon() {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "share-icon");
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", "M4 12.5l5.5 5.5L20 6.5");
+  svg.append(path);
+  return svg;
+}
+
 function closeRowMenu(focusTrigger: boolean) {
   if (!rowMenuEl || rowMenuEl.hidden) return;
   rowMenuEl.hidden = true;
@@ -287,19 +300,31 @@ function openRowMenu(trigger: HTMLElement, build: () => HTMLElement[], focusFirs
 
 // A row's actions button. editHref: the record's edit page; shareInfo():
 // what Share hands over (see share above); label: names the record for
-// screen readers, e.g. "Actions for 30.00 USD, Mistake".
-function rowMenu({ editHref, shareInfo, label }: { editHref?: string; shareInfo?: () => ShareInfo; label?: string }) {
+// screen readers, e.g. "Actions for 30.00 USD, Mistake"; onConfirm: adds
+// Confirm (a planned transaction).
+function rowMenu({ editHref, shareInfo, label, onConfirm }: { editHref?: string; shareInfo?: () => ShareInfo; label?: string; onConfirm?: () => void }) {
   const trigger = document.createElement("button");
   trigger.type = "button";
   trigger.className = "row-menu-btn";
   trigger.setAttribute("aria-haspopup", "menu");
   trigger.setAttribute("aria-expanded", "false");
   trigger.setAttribute("aria-label", label || "Actions");
-  trigger.title = "Edit or share";
+  trigger.title = onConfirm ? "Confirm, edit or share" : "Edit or share";
   trigger.append(dotsIcon());
 
   const build = () => {
     const items: HTMLElement[] = [];
+    if (onConfirm) {
+      const ok = button("", "row-menu-item", () => {
+        closeRowMenu(true); // so that closing the dialog returns here too
+        onConfirm();
+      });
+      const text = document.createElement("span");
+      text.textContent = "Confirm…";
+      ok.append(checkIcon(), text);
+      ok.setAttribute("role", "menuitem");
+      items.push(ok);
+    }
     if (editHref) {
       const edit = link("", editHref, "row-menu-item");
       const text = document.createElement("span");
@@ -351,11 +376,28 @@ function clearErrors(form: HTMLElement) {
   form.querySelectorAll("input, select").forEach((el) => el.classList.remove("invalid"));
 }
 
+// Keep unfamiliar API messages intact so specific validation details survive.
+function fieldErrorText(name: string, message: string): string {
+  const field = name.replace(/^splits\[\d+\]\./, "");
+  if (field === "to_balance_uid" && message === "must differ from balance_uid") {
+    return "Choose a different account";
+  }
+  if (message === "is required" || message.startsWith("is required for ")) {
+    switch (field) {
+      case "balance_uid": return "Choose an account";
+      case "to_balance_uid": return "Choose a destination account";
+      case "category_uid": return "Choose a category";
+      case "amount": return "Enter an amount";
+    }
+  }
+  return message;
+}
+
 // Field errors from a 422 body next to the matching inputs (by name).
 function showFieldErrors(form: HTMLElement, fields: Record<string, string> | undefined) {
   for (const [name, msg] of Object.entries(fields || {})) {
     const errEl = form.querySelector(`.err[data-for="${CSS.escape(name)}"]`);
-    if (errEl) errEl.textContent = msg;
+    if (errEl) errEl.textContent = fieldErrorText(name, msg);
     const input = form.querySelector(`[name="${CSS.escape(name)}"]`);
     if (input) input.classList.add("invalid");
   }
@@ -379,9 +421,10 @@ function hideConflict(box: HTMLElement) { box.hidden = true; }
 
 // ---- Flash messages (shown once on the next list render) -------------------
 
-let flash: { list: string; text: string; uid?: string } | null = null;
+let flash: { list: string; text: string; uid?: string; more?: HTMLAnchorElement } | null = null;
 
-function setFlash(list: string, text: string, uid?: string) { flash = { list, text, uid }; }
+// more: a link shown after the text.
+function setFlash(list: string, text: string, uid?: string, more?: HTMLAnchorElement) { flash = { list, text, uid, more }; }
 
 // Show (and consume) the flash for list `name` (or any of an array of
 // names) in #flash-<target> (default: #flash-<name>); returns the uid to
@@ -395,7 +438,12 @@ function takeFlash(name: string | string[], target?: string): string | null {
   }
   const f = flash;
   flash = null;
-  if (el) { el.textContent = f.text; el.className = "flash"; el.hidden = false; }
+  if (el) {
+    el.textContent = f.text;
+    if (f.more) el.append(" ", f.more);
+    el.className = "flash";
+    el.hidden = false;
+  }
   return f.uid || null;
 }
 

@@ -16,7 +16,7 @@ go.mod, go.sum   module github.com/nutmos/expensetrackr
 Makefile         build / run / test / vet / fmt / clean, up / down (Docker)
 Dockerfile       server image (multi-stage: Go build -> small Alpine, non-root)
 compose.yaml     local stack: Postgres ("db") + the server ("app")
-dev/             files for the local stack (Postgres init script)
+dev/             files for the local stack (Postgres init script) and the version check
 e2e/             end-to-end tests: Playwright (Node) drives the web page against the real server
 cmd/server/      the expense-server binary (main package)
 cmd/mcp/         the expense-mcp binary: MCP server (stdio) for LLM clients
@@ -24,7 +24,7 @@ pkg/             library packages (api, store, transaction, balance, category, u
                  money, validate, helper), pkg/web (embedded web page) and pkg/apidoc
                  (embedded OpenAPI spec + offline Swagger UI)
 docs/            project documentation (non-code)
-skills/          AI-agent skills (SKILL.md): run the server, use the API, log a transaction, raise a PR; golang-* Go skills from samber/cc-skills-golang; typescript-expert from sickn33/agentic-awesome-skills
+skills/          AI-agent skills (SKILL.md): run the server, use the API, log a transaction, raise a PR; golang-* Go skills from samber/cc-skills-golang; typescript-expert from sickn33/agentic-awesome-skills; code-review-skill from awesome-skills/code-review-skill
 README.md
 bin/, server.log local runtime files (git-ignored)
 ```
@@ -36,7 +36,7 @@ so all Go code other than `cmd/` lives under `pkg/`.
 ## Test
 
 ```bash
-make check        # versions-check + fmt-check + vet + lint + web-check + test
+make check        # fmt-check + vet + lint + web-check + test
 # or individually
 make fmt          # gofmt -s -w cmd pkg
 make vet          # go vet ./...
@@ -54,12 +54,15 @@ make test         # go test ./...
 | `test-race` | `web`, then `go test -race ./...` with `CGO_ENABLED=1` (needs a C compiler) |
 | `e2e`       | `build`, then the end-to-end tests in `e2e/` (needs Node and Postgres; see below). `E2E_ARGS` passes Playwright options |
 | `vulncheck` | `govulncheck ./...`: known vulnerabilities your code can reach |
+| `versions-check` | fails if the Postgres versions (`compose.yaml`, workflows, `deploy.sh`) or the Go versions (`go.mod`, `Dockerfile`) differ |
 | `vet`       | `go vet ./...`                                              |
 | `fmt`       | `gofmt -s -w cmd pkg`                                       |
 | `fmt-check` | fails if any file needs gofmt                               |
-| `versions-check` | fails if Postgres (`compose.yaml`, `ci.yml`, `deploy.sh`) or Go (`go.mod`, `Dockerfile`) versions differ |
 | `caddy-check` | `caddy validate` on the production Caddyfile in every TLS mode (needs Docker and openssl) |
-| `check`     | `versions-check` + `fmt-check` + `vet` + `lint` + `web-check` + `test`         |
+| `image-test` | build the image (or take `TEST_IMAGE`), start it on Postgres, then upgrade from the published `latest` (see below) |
+| `deploy-test` | run `deploy.sh` against stub images (see below); `DEPLOY_SCENARIOS` picks scenarios |
+| `retention-test` | check which database dumps `deploy.sh` and `backup.sh` keep (no Docker); `deploy-test` runs it first |
+| `check`     | `fmt-check` + `vet` + `lint` + `web-check` + `test`         |
 | `up`        | build the image and start server + Postgres in Docker (`compose.yaml`); wait until healthy |
 | `down`      | stop the Docker server and Postgres; data is kept           |
 | `logs`      | follow the Docker server's logs                             |
@@ -148,6 +151,7 @@ How a run works:
 | `balances.spec.ts` | Add (asset and credit card), totals, validation, edit (balance adjustment), balance page, hide/show, delete with transactions |
 | `categories.spec.ts` | Add, rename, delete, duplicate name |
 | `transactions.spec.ts` | Expense, income and transfer through the form and their effect on balances, edit, delete, validation, search and type filters in the URL, back/forward |
+| `planned.spec.ts`, `planned-list.spec.ts` | Planning a transaction from the form; the Planned list, its marks and totals, and Confirm |
 | `reports.spec.ts` | Income & expenses, assets & liabilities, balance transactions |
 | `settings.spec.ts` | Base currency, currencies you use (limits the currency pickers), password change, API token create/use/revoke |
 | `mobile.spec.ts` | `@mobile`: phone layout (no sideways scrolling, the bottom bar and Add button) and adding an expense; also run on a Pixel 7 (project `mobile`) |
@@ -164,6 +168,40 @@ page's ids over CSS details; use `choose()` from `fixtures.ts` for the
 searchable dropdowns; and assert on what a person sees (text in a row, a
 confirmation) plus, where it matters, the resulting API state.
 
+## Image and deploy tests
+
+Both live in `deploy/lightsail/test/`, need Docker, and run in CI (issue #437):
+`image-test` in the **Docker image** job, on the image a release publishes, and
+`deploy-test` in a job of its own. Neither is part of `make check`.
+
+**`make image-test`** (also needs curl and jq) starts the image on a Postgres
+of the production version and waits for its health check, fetches the page,
+and registers and logs in the first account. Then it starts the **published**
+`ghcr.io/nutmos/expensetrackr:latest` on an empty database, creates balances
+and transactions through its API, starts the new image on the same database
+and compares them. If the published image cannot be pulled the test **fails**:
+nothing is skipped. `UPGRADE_FROM=<local image>` upgrades from another image.
+
+**`make deploy-test`** runs the real `deploy.sh` in a temporary directory,
+with stub app images from a local registry and stand-ins for `sudo` and
+`systemctl`, and checks what each run leaves behind: which app runs, whether
+the data is there, the exit status and whether the site answers. It uses the
+production container names and ports 80 and 443, so it **refuses to run** if
+any container or volume named `expensetrackr-*` exists (that includes the
+`make up` / `make db-up` containers).
+
+```bash
+deploy/lightsail/test/deploy-test.sh --list      # the scenarios
+make deploy-test DEPLOY_SCENARIOS="terminated latest"
+```
+
+It shortens the script's health-check waits in its copy, and fails at once if
+`deploy.sh` no longer contains the lines it rewrites.
+
+**`make retention-test`** (no Docker; `deploy-test` runs it first) runs the
+pruning code of `deploy.sh` and `backup.sh` on empty files with chosen names
+and checks which are kept.
+
 ## Package boundaries
 
 Some packages are meant to be reusable outside the server: `money`,
@@ -177,42 +215,68 @@ add it to the rule's `files`.
 ## Merging requires a passing CI
 
 The **CI** workflow ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
-ends with a **CI passed** job that depends on every other job (build, Docker
-image, format check, versions check, vet, web type check, tests, race tests, end-to-end tests, lint). It runs even when one of
-them fails and fails itself unless all of them succeeded (a failed, cancelled
-or skipped job counts as a failure).
+runs on every pull request, and as the first step of a release. It ends with a
+**CI passed** job that depends on every other job (build, Docker image with its
+upgrade test, format check, vet, web type check, tests, race tests, end-to-end
+tests, lint, govulncheck, deploy script tests). The jobs run side by side. **CI
+passed** runs even when one of them fails and fails itself unless all of them
+succeeded (a failed, cancelled or skipped job counts as a failure).
 
-The ruleset in [`.github/rulesets/main.json`](../.github/rulesets/main.json)
-makes **CI passed** a required status check on the default branch, so GitHub
-refuses to merge a pull request until it is green. Rulesets are repository
-settings, not files GitHub reads from the repo, so apply it once:
+Because `govulncheck` is one of them, a newly published vulnerability blocks
+merges and releases, also unrelated ones, until it is fixed. A second workflow,
+[`govulncheck.yml`](../.github/workflows/govulncheck.yml), scans `main` every
+week and opens an issue (or comments on the open one) when it fails.
+
+Two rulesets protect the default branch:
+
+| File | Ruleset | What it does |
+|---|---|---|
+| [`.github/rulesets/main.json`](../.github/rulesets/main.json) | `main: require CI` | makes **CI passed** a required status check, so GitHub refuses to merge a pull request until it is green |
+| [`.github/rulesets/main-nopush.json`](../.github/rulesets/main-nopush.json) | `main-nopush` | requires a pull request, blocks force pushes and branch deletion, and sets the approval count to zero with extra approval enabled for unattributed changes |
+
+Rulesets are repository settings, not files GitHub reads from the repo: the
+files are copies, so change both together. To apply one to a repository:
 
 1. **Settings → Rules → Rulesets → New ruleset → Import a ruleset**.
-2. Pick `.github/rulesets/main.json` and click **Create**.
+2. Pick the file and click **Create**.
 
 Only this one check is required, so adding, removing or renaming a CI job
 needs no settings change: just keep it in the `needs:` list of `ci-passed`.
-With the ruleset active, commits must also pass CI before they can be pushed
-straight to `main`; add yourself under **Bypass list** if you need to push
-directly.
+
+Nobody can push straight to `main`: every change goes through a pull request.
+Neither ruleset has anyone on its bypass list. Adding yourself to the list of
+`main: require CI` alone would not allow a direct push, because `main-nopush`
+still requires a pull request.
 
 ## Container image (CI)
 
-[`.github/workflows/publish-image.yml`](../.github/workflows/publish-image.yml)
-builds the [`Dockerfile`](../Dockerfile) for `linux/amd64` and `linux/arm64`
-and pushes it to `ghcr.io/nutmos/expensetrackr`:
+The **Docker image** job of CI builds the [`Dockerfile`](../Dockerfile) and
+runs the result. A release
+([`release.yml`](../.github/workflows/release.yml),
+[docs/deploy.md](deploy.md#releases)) then pushes that same build to
+`ghcr.io/nutmos/expensetrackr`, without building again:
 
 | Trigger | What happens |
 |---|---|
-| The **CI** workflow succeeds on a push to `main` | Builds the commit CI tested and pushes `latest` and `sha-<commit>` |
+| Push to `main` | After CI passes, publishes `sha-<commit>` for `linux/amd64` and `linux/arm64`. The newest release updates `latest` and [checks whether to deploy](deploy.md#releases) |
 | CI fails on `main` | Nothing is published |
-| A pull request changes `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum` or the workflow | Builds both platforms, **pushes nothing** |
-| **Run workflow** in the Actions tab | Publishes the current `main` |
+| A pull request changes `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum`, `ci.yml` or `release.yml` | CI builds both platforms, **pushes nothing** |
+| Any other pull request | CI builds `linux/amd64`, **pushes nothing** |
+| **Run workflow** on `Release` | Runs CI on the selected ref. Only `main` can publish and deploy after CI passes |
 
-It logs in with the built-in `GITHUB_TOKEN` (`packages: write`); no secrets
-are needed. The Go stage cross-compiles natively for each target
-(`--platform=$BUILDPLATFORM`, `GOOS`/`GOARCH`); QEMU only runs the small
-Alpine stage for arm64. Layers are cached in the GitHub Actions cache.
+To deploy an existing image without running CI again, run **Deploy (Lightsail)**
+on `main` with its published `sha-<commit>` tag. This also works during a
+[deployment hold](deploy.md#rolling-back-and-holding-deploys).
+
+An existing `sha-` tag is never overwritten, and `latest` does not move back to
+an older commit. It logs in with the built-in `GITHUB_TOKEN`
+(`packages: write`); no secrets are needed. The Go stage cross-compiles
+natively for each target (`--platform=$BUILDPLATFORM`, `GOOS`/`GOARCH`); QEMU
+only runs the small Alpine stage for arm64. Layers are cached in the GitHub
+Actions cache.
+
+Actions are pinned to a commit and base images to a digest, with the version
+beside them; Dependabot updates both.
 
 The package is linked to this (public) repository and is **public**: anyone
 can `docker pull ghcr.io/nutmos/expensetrackr:latest` without logging in.
@@ -233,7 +297,7 @@ built-in `GITHUB_TOKEN` (`contents: write`); no secrets are needed.
 Paths are relative to the repo root (the module root).
 
 ```
-cmd/server/main.go                 entry point: flags, open DB, HTTP server, graceful shutdown
+cmd/server/main.go                 entry point: flags, open DB, HTTP server, posting job, graceful shutdown
 pkg/money/                         exact amounts: decimal string <-> integer minor units
   amount.go                        ParseAmount (> 0), ParseNonNegative (>= 0), ParseSigned, FormatAmount
   big.go                           FormatBigAmount, RescaleMinor (arbitrary-precision sums)
@@ -249,7 +313,10 @@ pkg/category/                      category domain model (Type expense|income, I
 pkg/user/                          user profile model: Input, Validate, ApplyPatch, Preferences (typed JSON settings), Identity
 pkg/balance/                       balance domain model + per-type validation (no I/O)
   balance.go                       Type, Balance, Input, Validate, ComputeTotals
-pkg/report/                        reports (no I/O): Catalog, BuildIncomeExpense, BuildAssetsLiabilities, BuildBalanceTransactions, BuildBalanceMovement, BuildBudgets (docs/reports.md)
+pkg/report/                        reports (no I/O): Catalog, BuildIncomeExpense, BuildAssetsLiabilities, BuildBalanceTransactions, BuildBalanceMovement, BuildMovementProjection, BuildBudgets (docs/reports.md)
+pkg/posting/                       shared by handlers and the server's background work (no SQL, no gin)
+  posting.go                       Attach (resolve balances, category, exchange rate), Poster.Post (post a planned transaction)
+  job.go                           Job: posts due automatic planned transactions every minute, with retry backoff
 pkg/store/                         persistence (Postgres via pgx, database/sql)
   store.go                         Store, Open, Close; errors shared by every table (ErrNotFound, ErrVersionConflict, ...), WriteOptions
   transactions.go                  table "transactions": Create, List, Get(ByUID), UpdateWith, DeleteWith

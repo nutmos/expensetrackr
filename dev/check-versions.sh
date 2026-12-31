@@ -1,51 +1,102 @@
 #!/usr/bin/env bash
-# Fails when files that must name the same version disagree (issue #439):
+# `make versions-check`: the versions that are written in more than one file
+# must be the same.
 #
-#   Postgres  compose.yaml, .github/workflows/ci.yml, deploy/lightsail/deploy.sh
-#   Go        go.mod (toolchain), Dockerfile (golang image)
+#   Postgres  compose.yaml, every use in .github/workflows/, and PG_IMAGE in
+#             deploy/lightsail/deploy.sh
+#   Go        `toolchain` in go.mod (else `go`) and the golang image in the Dockerfile
 #
-# Dependabot updates only some of these places, so its pull requests fail here
-# until the others are changed too. Run by `make versions-check` and CI.
+# Finding no version where one is expected is also a failure, so that a renamed
+# file or a reworded line cannot pass unnoticed. Image digests (@sha256:...)
+# are allowed and not compared.
 #
-# Usage: check-versions.sh [repository root]
+#   dev/check-versions.sh [repository root]
 set -euo pipefail
+
 cd "${1:-$(dirname "$0")/..}"
 
-status=0
-
-# Prints "file:line version" for every match of the pattern, whose first group
-# is the version. A file without a match is an error: a check that no longer
-# finds its version would otherwise pass.
-find_versions() { # file, extended regular expression
-  local found
-  found=$(sed -nE "/$2/{=;s/.*$2.*/\1/p;}" "$1" | paste -d ' ' - -)
-  if [[ -z $found ]]; then
-    echo "$1:? not-found"
-    return
-  fi
-  sed "s|^|$1:|" <<<"$found"
+failed=0
+fail() {
+  echo "versions-check: $*" >&2
+  failed=1
 }
 
-compare() { # name, lines from find_versions
-  local count
-  count=$(awk '{ print $2 }' <<<"$2" | sort -u | wc -l)
-  if ((count == 1)) && [[ $2 != *not-found* ]]; then
-    echo "$1: $(awk 'NR == 1 { print $2 }' <<<"$2")"
-    return
-  fi
-  echo "$1: versions differ or are missing" >&2
-  sed 's/^/  /' <<<"$2" >&2
-  status=1
+# The file without its comments, keeping the line numbers.
+code() { sed -E 's/(^|[[:space:]])#.*//' "$1"; }
+
+# "file:line tag" for each postgres image a file names. An image without a tag
+# is "latest". postgres:// URLs are not images.
+postgres_images() {
+  code "$1" | awk -v file="$1" '
+    {
+      line = $0
+      if (line ~ /image:[ \t]*["\047]?(docker\.io\/)?(library\/)?postgres["\047]?[ \t]*$/)
+        print file ":" NR " latest"
+      while (match(line, /(^|[^A-Za-z0-9_.-])postgres:[A-Za-z0-9_$][^ \t"\047@]*/)) {
+        tag = substr(line, RSTART, RLENGTH)
+        sub(/.*postgres:/, "", tag)
+        print file ":" NR " " tag
+        line = substr(line, RSTART + RLENGTH)
+      }
+    }'
 }
 
-compare Postgres "$(
-  find_versions compose.yaml '^ *image: *postgres:([^ ]+)'
-  find_versions .github/workflows/ci.yml '^ *image: *postgres:([^ ]+)'
-  find_versions deploy/lightsail/deploy.sh '^PG_IMAGE=postgres:([^ ]+)'
-)"
-compare Go "$(
-  find_versions go.mod '^toolchain go([0-9.]+)'
-  find_versions Dockerfile '^FROM .*golang:([0-9.]+)'
-)"
+# Postgres. compose.yaml, ci.yml and deploy.sh must each name a version; other
+# workflows may.
+found=""
+seen=" "
+for file in compose.yaml .github/workflows/ci.yml deploy/lightsail/deploy.sh .github/workflows/*.yml .github/workflows/*.yaml; do
+  # ci.yml is both named and matched by the pattern.
+  case "$seen" in *" $file "*) continue ;; esac
+  seen+="$file "
+  # A pattern that matched nothing.
+  [[ $file != *'*'* ]] || continue
+  if [ ! -f "$file" ]; then
+    fail "$file is missing; update dev/check-versions.sh if it moved"
+    continue
+  fi
+  if [ "$file" = deploy/lightsail/deploy.sh ]; then
+    # Only the setting: the rest of the script uses "$PG_IMAGE".
+    images=$(code "$file" | sed -nE "s|^PG_IMAGE=[\"']?postgres:([^\"'@[:space:]]+).*|\1|p" | sed "s|^|$file:PG_IMAGE |")
+  else
+    images=$(postgres_images "$file")
+  fi
+  # A tag from an expression cannot be compared here.
+  if [[ $images == *'$'* ]]; then
+    fail "$file takes a Postgres version from a variable; write it out (postgres:<version>)"
+    continue
+  fi
+  if [ -n "$images" ]; then
+    found+="$images"$'\n'
+  else
+    case "$file" in
+      compose.yaml | .github/workflows/ci.yml | deploy/lightsail/deploy.sh)
+        fail "no Postgres version found in $file" ;;
+    esac
+  fi
+done
+if [ "$(printf '%s' "$found" | awk '{ print $2 }' | sort -u | wc -l)" -gt 1 ]; then
+  fail "the Postgres versions differ. Give all of these the same one:"
+  printf '%s' "$found" | awk '{ print "  " $1 "  postgres:" $2 }' >&2
+  echo "  A new major version also needs a dump and restore of existing data; it is not a version bump." >&2
+fi
 
-exit "$status"
+# Go.
+toolchain=""
+[ ! -f go.mod ] || toolchain=$(sed -nE 's/^toolchain go([^[:space:]]+).*/\1/p' go.mod)
+# Go tools remove the toolchain line when it equals the go line.
+[ -n "$toolchain" ] || [ ! -f go.mod ] || toolchain=$(sed -nE 's/^go ([^[:space:]]+).*/\1/p' go.mod)
+[ -n "$toolchain" ] || fail "no \`toolchain\` or \`go\` line found in go.mod"
+images=""
+[ ! -f Dockerfile ] || images=$(sed -nE 's#^FROM[[:space:]]+(--[^[:space:]]+[[:space:]]+)*(docker\.io/)?(library/)?golang:([^@[:space:]]+).*#\4#p' Dockerfile)
+[ -n "$images" ] || fail "no golang image found in Dockerfile"
+if [ -n "$toolchain" ]; then
+  for tag in $images; do
+    # 1.27.5-alpine is Go 1.27.5.
+    [ "${tag%%-*}" = "$toolchain" ] ||
+      fail "Go versions differ: go.mod has go$toolchain, Dockerfile builds with golang:$tag. Change the one that is behind."
+  done
+fi
+
+[ "$failed" = 0 ] || exit 1
+echo "versions-check: Postgres and Go versions agree"
