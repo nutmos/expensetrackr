@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/nutmos/expensetrackr/pkg/common_type"
@@ -204,12 +205,7 @@ var Providers = []Provider{ProviderApple, ProviderGoogle}
 
 // Valid reports whether p is an accepted provider.
 func (p Provider) Valid() bool {
-	for _, q := range Providers {
-		if p == q {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(Providers, p)
 }
 
 // Identity links a user to an external account: (provider, subject) is the
