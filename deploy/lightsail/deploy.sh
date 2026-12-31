@@ -30,8 +30,9 @@
 # KEEP_BACKUPS are kept). If the new app container does not become healthy, or
 # the script is stopped before that, the last healthy image is started again and
 # the script fails; if the new image had already migrated the database, which
-# the previous one could not open, the dump is restored first. See
-# docs/deploy.md.
+# the previous one could not open, the dump is restored first. A new Caddy
+# configuration is checked before anything is stopped, and the last working one
+# comes back if the site does not answer with it. See docs/deploy.md.
 set -euo pipefail
 
 : "${IMAGE:?IMAGE is required, e.g. ghcr.io/owner/repo:sha-abc1234}"
@@ -74,6 +75,10 @@ if [[ "${1:-}" == --detach ]]; then
   wait $!
   exit
 fi
+
+# Read before waiting below: the next deploy's files can replace it while this
+# one runs, and they belong to the next deploy's script and settings.
+CADDYFILE=$(<Caddyfile)
 
 # One deploy at a time. The workflow's concurrency group is not enough: a
 # deploy whose connection dropped is still running when its job has ended.
@@ -156,6 +161,105 @@ wait_healthy() { # name, timeout seconds
   return 1
 }
 wait_healthy "$DB" 90 || { echo "Postgres did not become healthy" >&2; docker logs --tail 50 "$DB" >&2; exit 1; }
+
+# --- Caddy settings ---------------------------------------------------------
+# Prepared and checked before the app is stopped, so that a mistake in them
+# changes nothing.
+#
+# TLS_MODE: a bare IP gets a certificate from Caddy's internal CA; a domain
+# gets a Cloudflare Origin CA certificate when one is given, else one from
+# Let's Encrypt (ACME).
+if [[ $SITE_ADDRESS =~ ^[0-9.]+$ || $SITE_ADDRESS == *:* ]]; then
+  TLS_MODE=internal
+  [[ $CLOUDFLARE == true ]] && echo "warning: CLOUDFLARE=true with a bare IP; Cloudflare proxies only DNS names" >&2
+elif [[ -n "${CF_ORIGIN_CERT:-}" ]]; then
+  TLS_MODE=origin
+else
+  TLS_MODE=acme
+fi
+
+# Cloudflare's published IP ranges (https://www.cloudflare.com/ips/), with
+# the list as of this script as a fallback if they cannot be fetched.
+CF_RANGES_FALLBACK="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22
+141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22
+198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13
+131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32
+2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
+cloudflare_ranges() {
+  local v4 v6
+  v4=$(curl -fsS --max-time 10 https://www.cloudflare.com/ips-v4 2>/dev/null) || v4=
+  v6=$(curl -fsS --max-time 10 https://www.cloudflare.com/ips-v6 2>/dev/null) || v6=
+  # Only accept a list that looks like CIDR ranges and nothing else.
+  if [[ -n $v4 && -n $v6 ]] && ! printf '%s\n%s\n' "$v4" "$v6" | grep -qvE '^([0-9.]+/[0-9]+|[0-9a-fA-F:]+/[0-9]+)?$'; then
+    echo $v4 $v6
+  else
+    echo "warning: could not fetch Cloudflare IP ranges; using the built-in list" >&2
+    echo $CF_RANGES_FALLBACK
+  fi
+}
+if [[ $CLOUDFLARE == true ]]; then
+  CF_RANGES=$(cloudflare_ranges)
+  TRUSTED_PROXIES=$CF_RANGES
+  # private_ranges: the smoke test below reaches Caddy through Docker's
+  # port forwarding, from the bridge gateway.
+  ALLOWED_REMOTES="$CF_RANGES private_ranges"
+else
+  TRUSTED_PROXIES=127.0.0.1/32 # nobody: no proxy in front of Caddy
+  ALLOWED_REMOTES="0.0.0.0/0 ::/0"
+fi
+
+# Each configuration has a directory of its own, caddy/<conf>, with everything
+# its container needs: image, env, Caddyfile and certs/. The name is a hash of
+# the content, so a directory never changes once it is complete. The link
+# caddy/last-good points to the last one the site answered with.
+CADDY_CONF=$(printf '%s|' "$CADDY_IMAGE" "$SITE_ADDRESS" "$TLS_MODE" "$TRUSTED_PROXIES" "$ALLOWED_REMOTES" \
+  "$CADDYFILE" "${CF_ORIGIN_CERT:-}" "${CF_ORIGIN_KEY:-}" | sha256sum | cut -c1-16)
+CURRENT_CONF=$(docker inspect -f '{{index .Config.Labels "conf"}}' "$CADDY" 2>/dev/null || true)
+
+# "image" is written last: a directory without it is incomplete.
+save_caddy_conf() { # conf, image, env, Caddyfile, certificate, key
+  [[ ! -s caddy/$1/image ]] || return 0
+  ( umask 077
+    mkdir -p "caddy/$1/certs"
+    printf '%s\n' "$3" > "caddy/$1/env"
+    printf '%s\n' "$4" > "caddy/$1/Caddyfile"
+    if [[ -n $5 ]]; then
+      printf '%s\n' "$5" > "caddy/$1/certs/origin.pem"
+      printf '%s\n' "$6" > "caddy/$1/certs/origin.key"
+    fi
+    printf '%s\n' "$2" > "caddy/$1/image" )
+}
+
+caddy_args() { # conf; sets CADDY_ARGS
+  CADDY_ARGS=(--env-file "caddy/$1/env"
+    -v "$PWD/caddy/$1/Caddyfile:/etc/caddy/Caddyfile:ro"
+    -v "$PWD/caddy/$1/certs:/certs:ro")
+}
+
+# The first deploy with this script: save what the running Caddy uses, so that
+# there is something to go back to. Read from inside the container, because the
+# workflow has already replaced the file next to this script.
+if [[ -n $CURRENT_CONF && ! -e caddy/last-good ]] && RUNNING=$(docker exec "$CADDY" cat /etc/caddy/Caddyfile 2>/dev/null); then
+  save_caddy_conf "$CURRENT_CONF" "$(docker inspect -f '{{.Config.Image}}' "$CADDY")" \
+    "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CADDY" | grep -E '^(SITE_ADDRESS|TLS_MODE|TRUSTED_PROXIES|ALLOWED_REMOTES)=')" \
+    "$RUNNING" \
+    "$(docker exec "$CADDY" cat /certs/origin.pem 2>/dev/null || true)" \
+    "$(docker exec "$CADDY" cat /certs/origin.key 2>/dev/null || true)"
+  ln -sfn "$CURRENT_CONF" caddy/last-good
+fi
+
+if [[ $CADDY_CONF != "$CURRENT_CONF" ]]; then
+  echo "==> Checking the new Caddy configuration"
+  save_caddy_conf "$CADDY_CONF" "$CADDY_IMAGE" \
+    "$(printf '%s\n' "SITE_ADDRESS=$SITE_ADDRESS" "TLS_MODE=$TLS_MODE" "TRUSTED_PROXIES=$TRUSTED_PROXIES" "ALLOWED_REMOTES=$ALLOWED_REMOTES")" \
+    "$CADDYFILE" "${CF_ORIGIN_CERT:-}" "${CF_ORIGIN_KEY:-}"
+  caddy_args "$CADDY_CONF"
+  if ! CHECK=$(docker run --rm --network none "${CADDY_ARGS[@]}" "$CADDY_IMAGE" caddy validate --config /etc/caddy/Caddyfile 2>&1); then
+    printf '%s\n' "$CHECK" | tail -n 5 >&2
+    echo "The Caddy configuration is not valid; nothing was changed" >&2
+    exit 1
+  fi
+fi
 
 # --- App --------------------------------------------------------------------
 run_app() {
@@ -260,6 +364,7 @@ roll_back() {
 # second one cannot stop it half way.
 APP_DOWN=false
 NEW_APP=false # the new container has been started
+CADDY_CHANGED=false # from replacing Caddy until the site answers through it
 on_exit() {
   local status=$?
   trap '' HUP INT TERM PIPE
@@ -268,6 +373,11 @@ on_exit() {
     APP_DOWN=false
     echo "==> The deploy did not finish" >&2
     roll_back
+    (( status != 0 )) || status=1
+  elif [[ $CADDY_CHANGED == true ]]; then
+    set +e
+    CADDY_CHANGED=false
+    roll_back_caddy
     (( status != 0 )) || status=1
   fi
   exit "$status"
@@ -305,10 +415,11 @@ if ! run_app "$IMAGE" || ! wait_healthy "$APP" 120; then
   echo "New app container is not healthy" >&2
   exit 1
 fi
-APP_DOWN=false
 # Already here, not after the HTTPS check below: if that fails, this app keeps
-# running, and it may have migrated the database.
+# running, and it may have migrated the database. Before APP_DOWN=false, so
+# that a new app that keeps running is always the marked one.
 docker tag "$(docker inspect -f '{{.Image}}' "$APP")" "$LAST_GOOD"
+APP_DOWN=false
 # Oldest first by name; keep the last ones.
 if [[ -d backups ]]; then
   find backups -maxdepth 1 -name 'expense-*.dump' | sort | head -n "-$KEEP_BACKUPS" | xargs -r rm -f
@@ -318,96 +429,77 @@ if [[ -d logs ]]; then
 fi
 
 # --- Caddy (HTTPS on 443) ---------------------------------------------------
-# Recreated only when its configuration changes (Caddyfile, site address,
-# TLS mode, Cloudflare ranges, origin certificate), so certificates (kept in
-# the caddy-data volume) and open connections survive app deploys.
-#
-# TLS_MODE: a bare IP gets a certificate from Caddy's internal CA; a domain
-# gets a Cloudflare Origin CA certificate when one is given, else one from
-# Let's Encrypt (ACME).
-mkdir -p certs
-if [[ -n "${CF_ORIGIN_CERT:-}" ]]; then
-  ( umask 077
-    printf '%s\n' "$CF_ORIGIN_CERT" > certs/origin.pem
-    printf '%s\n' "$CF_ORIGIN_KEY" > certs/origin.key )
-else
-  rm -f certs/origin.pem certs/origin.key
-fi
-if [[ $SITE_ADDRESS =~ ^[0-9.]+$ || $SITE_ADDRESS == *:* ]]; then
-  TLS_MODE=internal
-  [[ $CLOUDFLARE == true ]] && echo "warning: CLOUDFLARE=true with a bare IP; Cloudflare proxies only DNS names" >&2
-elif [[ -f certs/origin.pem ]]; then
-  TLS_MODE=origin
-else
-  TLS_MODE=acme
-fi
-
-# Cloudflare's published IP ranges (https://www.cloudflare.com/ips/), with
-# the list as of this script as a fallback if they cannot be fetched.
-CF_RANGES_FALLBACK="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22
-141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22
-198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13
-131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32
-2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
-cloudflare_ranges() {
-  local v4 v6
-  v4=$(curl -fsS --max-time 10 https://www.cloudflare.com/ips-v4 2>/dev/null) || v4=
-  v6=$(curl -fsS --max-time 10 https://www.cloudflare.com/ips-v6 2>/dev/null) || v6=
-  # Only accept a list that looks like CIDR ranges and nothing else.
-  if [[ -n $v4 && -n $v6 ]] && ! printf '%s\n%s\n' "$v4" "$v6" | grep -qvE '^([0-9.]+/[0-9]+|[0-9a-fA-F:]+/[0-9]+)?$'; then
-    echo $v4 $v6
-  else
-    echo "warning: could not fetch Cloudflare IP ranges; using the built-in list" >&2
-    echo $CF_RANGES_FALLBACK
-  fi
-}
-if [[ $CLOUDFLARE == true ]]; then
-  CF_RANGES=$(cloudflare_ranges)
-  TRUSTED_PROXIES=$CF_RANGES
-  # private_ranges: the smoke test below reaches Caddy through Docker's
-  # port forwarding, from the bridge gateway.
-  ALLOWED_REMOTES="$CF_RANGES private_ranges"
-else
-  TRUSTED_PROXIES=127.0.0.1/32 # nobody: no proxy in front of Caddy
-  ALLOWED_REMOTES="0.0.0.0/0 ::/0"
-fi
-
-CADDY_CONF=$(printf '%s|' "$SITE_ADDRESS" "$TLS_MODE" "$TRUSTED_PROXIES" "$ALLOWED_REMOTES" \
-  "$(cat Caddyfile certs/origin.pem 2>/dev/null | sha256sum | cut -d' ' -f1)" | sha256sum | cut -d' ' -f1)
-CURRENT_CONF=$(docker inspect -f '{{index .Config.Labels "conf"}}' "$CADDY" 2>/dev/null || true)
-if [[ "$CADDY_CONF" != "$CURRENT_CONF" ]]; then
-  echo "==> (Re)starting Caddy for $SITE_ADDRESS (tls: $TLS_MODE, cloudflare: $CLOUDFLARE)"
+# Recreated only when its configuration changes (Caddy version, Caddyfile, site
+# address, TLS mode, Cloudflare ranges, origin certificate), so certificates
+# (kept in the caddy-data volume) and open connections survive app deploys.
+start_caddy() { # conf
+  caddy_args "$1"
   docker rm -f "$CADDY" >/dev/null 2>&1 || true
   docker run -d --name "$CADDY" --network "$NET" --restart unless-stopped \
-    --label "conf=$CADDY_CONF" \
+    --label "conf=$1" \
     -p 80:80 -p 443:443 -p 443:443/udp \
-    -e SITE_ADDRESS="$SITE_ADDRESS" \
-    -e TLS_MODE="$TLS_MODE" \
-    -e TRUSTED_PROXIES="$TRUSTED_PROXIES" \
-    -e ALLOWED_REMOTES="$ALLOWED_REMOTES" \
-    -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
-    -v "$PWD/certs:/certs:ro" \
+    "${CADDY_ARGS[@]}" \
     -v expensetrackr-caddy-data:/data \
     -v expensetrackr-caddy-config:/config \
-    "$CADDY_IMAGE" >/dev/null
+    "$(<"caddy/$1/image")" >/dev/null
+}
+
+# Asks for the site through Caddy.
+# -k: with a bare IP Caddy serves a certificate from its own internal CA, and
+# a Cloudflare Origin CA certificate is trusted only by Cloudflare.
+ask_site() { # address, curl arguments...
+  local address=$1; shift
+  curl -sSk --max-time 10 --resolve "${address}:443:127.0.0.1" "https://${address}/api/healthz" -o /dev/null "$@"
+}
+
+wait_site() { # address, seconds
+  local deadline=$((SECONDS + $2)) restarts
+  while (( SECONDS < deadline )); do
+    ask_site "$1" -f >/dev/null 2>&1 && return 0
+    # No use waiting for a Caddy that keeps exiting.
+    restarts=$(docker inspect -f '{{.RestartCount}}' "$CADDY" 2>/dev/null) || return 1
+    (( restarts < 4 )) || return 1
+    sleep 2
+  done
+  return 1
+}
+
+# Starts the last working Caddy again (called by on_exit).
+roll_back_caddy() {
+  local conf address
+  if ! conf=$(readlink caddy/last-good) || [[ $conf == "$CADDY_CONF" ]]; then
+    echo "There is no earlier Caddy configuration to go back to" >&2
+    return
+  fi
+  echo "==> Going back to the last working Caddy configuration" >&2
+  address=$(sed -n 's/^SITE_ADDRESS=//p' "caddy/$conf/env")
+  if start_caddy "$conf" && wait_site "$address" 60; then
+    echo "==> https://$address answers again; the new app keeps running" >&2
+  else
+    echo "https://$address does not answer with it either" >&2
+  fi
+}
+
+if [[ $CADDY_CONF != "$CURRENT_CONF" ]]; then
+  echo "==> (Re)starting Caddy for $SITE_ADDRESS (tls: $TLS_MODE, cloudflare: $CLOUDFLARE)"
+  CADDY_CHANGED=true
+  start_caddy "$CADDY_CONF"
 else
   docker start "$CADDY" >/dev/null
 fi
 
 # --- Smoke test through HTTPS -----------------------------------------------
-# -k: with a bare IP Caddy serves a certificate from its own internal CA, and
-# a Cloudflare Origin CA certificate is trusted only by Cloudflare.
 # Up to 3 minutes: with a domain, the first Let's Encrypt certificate is
 # obtained while we wait.
-for _ in $(seq 1 90); do
-  if curl -fsSk --resolve "${SITE_ADDRESS}:443:127.0.0.1" "https://${SITE_ADDRESS}/api/healthz" >/dev/null 2>&1; then
-    echo "==> Healthy at https://${SITE_ADDRESS}"
-    docker image prune -f >/dev/null
-    exit 0
-  fi
-  sleep 2
-done
-echo "App is healthy but https://${SITE_ADDRESS}/api/healthz does not answer through Caddy:" >&2
-curl -sSk -v --resolve "${SITE_ADDRESS}:443:127.0.0.1" "https://${SITE_ADDRESS}/api/healthz" -o /dev/null 2>&1 | grep -E '^\*|^< HTTP|curl:' >&2 || true
-docker logs --tail 50 "$CADDY" >&2 || true
-exit 1
+if ! wait_site "$SITE_ADDRESS" 180; then
+  echo "App is healthy but https://${SITE_ADDRESS}/api/healthz does not answer through Caddy:" >&2
+  ask_site "$SITE_ADDRESS" -v 2>&1 | grep -E '^\*|^< HTTP|curl:' >&2 || true
+  docker logs --tail 50 "$CADDY" >&2 || true
+  exit 1
+fi
+ln -sfn "$CADDY_CONF" caddy/last-good
+CADDY_CHANGED=false
+echo "==> Healthy at https://${SITE_ADDRESS}"
+# Where earlier versions of this script kept the origin certificate.
+rm -f certs/origin.pem certs/origin.key
+docker image prune -f >/dev/null

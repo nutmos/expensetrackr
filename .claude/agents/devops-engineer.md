@@ -70,11 +70,12 @@ If this section disagrees with them, the files are right: say so.
   (`docs/deploy.md`).
 - **Backups** are on the same disk as the database, and only the newest five
   are kept. They don't survive losing the instance.
-- **Rollback covers the app only.** If Caddy or the final HTTPS check fails,
-  the workflow fails with the new app still running.
+- **App and Caddy roll back separately.** If the site does not answer through
+  a new Caddy configuration, the last working one comes back, but the workflow
+  fails with the new app still running.
 - **Caddy** is recreated only when the settings hashed into `CADDY_CONF`
-  change. A new setting, or a new `CADDY_IMAGE`, has no effect on a running
-  instance unless it is part of that hash.
+  change. A new setting has no effect on a running instance unless it is part
+  of that hash and of the files in `caddy/<conf>/`.
 - **Client addresses**: `EXPENSE_TRUSTED_PROXIES`, `TRUSTED_PROXIES` and
   `ALLOWED_REMOTES` protect login throttling and stop people bypassing
   Cloudflare. Don't widen them to make something work.
@@ -107,14 +108,7 @@ Run what applies to the files you changed:
 | `Dockerfile`, `.dockerignore` | `docker build -t expensetrackr:check .`, then `docker run --rm --entrypoint /usr/local/bin/expense-server expensetrackr:check -h` |
 | `compose.yaml` | `docker compose config -q` |
 | `Makefile`, Go version | the targets affected, then `make check` (needs Postgres: `make db-up`) |
-| `Caddyfile` | the command below, for each `TLS_MODE` you affect (`origin` also needs certificate files in `/certs`) |
-
-```bash
-docker run --rm -v "$PWD/deploy/lightsail/Caddyfile:/etc/caddy/Caddyfile:ro" \
-  -e SITE_ADDRESS=example.com -e TLS_MODE=internal \
-  -e TRUSTED_PROXIES=127.0.0.1/32 -e ALLOWED_REMOTES="0.0.0.0/0 ::/0" \
-  caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile
-```
+| `Caddyfile` | `make caddy-check` (every `TLS_MODE`) |
 
 These don't exercise a real deploy. For `deploy.sh`, also trace by hand: a
 first install, a normal deploy, a new app that fails its health check with and

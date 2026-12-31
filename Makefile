@@ -90,6 +90,24 @@ lint: ## Run golangci-lint (config in .golangci.yml).
 versions-check: ## Fail if files name different Postgres or Go versions.
 	@./dev/check-versions.sh
 
+# The Caddy version production uses (deploy/lightsail/deploy.sh).
+CADDY_IMAGE = $(shell sed -n 's/^CADDY_IMAGE=//p' deploy/lightsail/deploy.sh)
+
+# TLS_MODE=origin needs a certificate: a throwaway one, in bin/caddy-check.
+.PHONY: caddy-check
+caddy-check: ## Check the Caddyfile in every TLS mode; needs Docker and openssl.
+	@mkdir -p bin/caddy-check
+	@openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=example.com \
+		-keyout bin/caddy-check/origin.key -out bin/caddy-check/origin.pem 2>/dev/null
+	@for mode in internal acme origin; do \
+		echo "Caddyfile, TLS_MODE=$$mode"; \
+		docker run --rm --network none -e SITE_ADDRESS=example.com -e TLS_MODE=$$mode \
+			-e TRUSTED_PROXIES=127.0.0.1/32 -e ALLOWED_REMOTES="0.0.0.0/0 ::/0" \
+			-v "$(CURDIR)/deploy/lightsail/Caddyfile:/etc/caddy/Caddyfile:ro" \
+			-v "$(CURDIR)/bin/caddy-check:/certs:ro" \
+			$(CADDY_IMAGE) caddy validate --config /etc/caddy/Caddyfile || exit 1; \
+	done
+
 .PHONY: check
 check: versions-check fmt-check vet lint web-check test ## versions-check + fmt-check + vet + lint + web-check + test.
 

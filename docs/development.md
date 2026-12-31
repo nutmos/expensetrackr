@@ -58,6 +58,7 @@ make test         # go test ./...
 | `fmt`       | `gofmt -s -w cmd pkg`                                       |
 | `fmt-check` | fails if any file needs gofmt                               |
 | `versions-check` | fails if Postgres (`compose.yaml`, `ci.yml`, `deploy.sh`) or Go (`go.mod`, `Dockerfile`) versions differ |
+| `caddy-check` | `caddy validate` on the production Caddyfile in every TLS mode (needs Docker and openssl) |
 | `check`     | `versions-check` + `fmt-check` + `vet` + `lint` + `web-check` + `test`         |
 | `up`        | build the image and start server + Postgres in Docker (`compose.yaml`); wait until healthy |
 | `down`      | stop the Docker server and Postgres; data is kept           |
