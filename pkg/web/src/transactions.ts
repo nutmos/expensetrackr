@@ -1918,13 +1918,11 @@ async function hasTransactions(): Promise<boolean> {
 }
 
 // Why the recorded list is empty although the account has transactions: the
-// type and dates that nothing matches (issue #395).
+// type or the dates match nothing (issue #395). The filters show the dates.
 function noMatchText(): string {
-  const from = $input("#filter-from").value, to = $input("#filter-to").value;
   const type = $select("#filter-type").value as TransactionType | "";
-  const dates = from && to ? (from === to ? ` on ${App.fmtDay(from)}` : ` from ${App.fmtDay(from)} to ${App.fmtDay(to)}`)
-    : from ? ` since ${App.fmtDay(from)}` : to ? ` until ${App.fmtDay(to)}` : "";
-  return `No ${type ? TYPE_LABEL[type] + " " : ""}transactions${dates}.`;
+  const dated = $input("#filter-from").value || $input("#filter-to").value;
+  return `No ${type ? TYPE_LABEL[type] + " " : ""}transactions${dated ? " during this period" : ""}.`;
 }
 
 // noneYet: the account has no recorded transactions at all.

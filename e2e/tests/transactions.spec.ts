@@ -255,16 +255,16 @@ test.describe("transactions", () => {
     await expect(rowWith(table, "Pizza night")).toHaveCount(0);
   });
 
-  test("an empty period names its dates and offers all dates (issue #395)", async ({ page, api }) => {
+  test("an empty period says so and offers all dates (issue #395)", async ({ page, api }) => {
     const { wallet, food } = await setup(api);
     await api.createTransaction({ type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "5.00", currency: "USD", spent_at: "2026-01-15T12:00:00Z", note: "Bagel" });
     const status = page.locator("#list-status");
     const allDates = page.getByRole("button", { name: "Show all dates" });
 
     await page.goto("/transactions?from=2020-02-01&to=2020-02-29&type=expense");
-    await expect(status).toHaveText("No Expense transactions from 01 Feb 2020 to 29 Feb 2020.");
+    await expect(status).toHaveText("No Expense transactions during this period.");
     await page.locator("#filter-type").selectOption("");
-    await expect(status).toHaveText("No transactions from 01 Feb 2020 to 29 Feb 2020.");
+    await expect(status).toHaveText("No transactions during this period.");
 
     // All dates: the earlier transaction shows, the type stays.
     await page.locator("#filter-type").selectOption("expense");

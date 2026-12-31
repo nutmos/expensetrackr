@@ -35,9 +35,9 @@ their URL has no `from`/`to`. A range in the URL always wins; once the 24
 hours pass, the default is the current month again. The planned list neither
 uses nor changes the saved range.
 
-When no transaction matches the dates or the type, the transactions list names
-them ("No transactions from 01 Oct 2026 to 31 Oct 2026.") and, if dates are
-set, offers **Show all dates**, which clears the dates and keeps the type.
+When no transaction matches the dates or the type, the transactions list says
+so ("No transactions during this period.") and, if dates are set, offers
+**Show all dates**, which clears the dates and keeps the type.
 "No transactions yet." appears only when the account has none (issue #395).
 
 Old hash links (`/#balances`, `/#categories`, `/#transactions`) are rewritten
