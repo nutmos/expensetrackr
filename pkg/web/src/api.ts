@@ -388,6 +388,45 @@ export interface BudgetsReport {
   conversion_error: string | null;
 }
 
+/** The return of one asset, or of several together (docs/investment-summary.md). */
+export interface ReportInvestmentFigures {
+  invested: string;
+  value: string;
+  taken_out: string;
+  /** null (like total_return and return_percent) when an exchange rate for a return is missing. */
+  income: string | null;
+  sale_result: string;
+  value_change: string;
+  total_return: string | null;
+  /** Two decimals; also null when invested is 0 or less. */
+  return_percent: string | null;
+}
+
+export interface ReportInvestmentAsset extends ReportInvestmentFigures {
+  balance: ReportBalanceRef;
+  sold: boolean;
+  income_by_currency: { currency: string; amount: string; count: number }[];
+  /** The same figures in conversion.currency; null when a rate is missing. */
+  converted: ReportInvestmentFigures | null;
+  error: string | null;
+}
+
+export interface ReportInvestmentTotals extends ReportInvestmentFigures {
+  currency: string;
+  count: number;
+}
+
+export interface InvestmentSummaryReport {
+  report: "investment-summary";
+  as_of: string;
+  assets: ReportInvestmentAsset[];
+  hidden_count: number;
+  currencies: ReportInvestmentTotals[];
+  combined: ReportInvestmentTotals | null;
+  conversion: ReportConversion | null;
+  income_rates: ExchangeRate[];
+}
+
 export interface Preferences {
   base_currency: string;
   currencies: string[];

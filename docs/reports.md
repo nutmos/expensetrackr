@@ -19,6 +19,7 @@ their sections opens with its answer in large type: the net, or the net worth.
 | Balance transactions | `/reports/balance-transactions?balance=<uid>[,<uid>…]&from=YYYY-MM-DD&to=YYYY-MM-DD` | `GET /api/reports/balance-transactions?balance_uid=<uid>&from=<date or RFC 3339>&to=<date or RFC 3339>[&tz=<zone>]` |
 | Balance movement | `/reports/balance-movement?balance=<uid>[,<uid>…]&from=YYYY-MM-DD&to=YYYY-MM-DD[&interval=day\|week\|month]` | `GET /api/reports/balance-movement?balance_uid=<uid>[&from=…][&to=…][&tz=<zone>][&interval=auto\|day\|week\|month][&projected=true]` |
 | Budgets | `/reports/budgets?month=YYYY-MM` | `GET /api/reports/budgets[?month=YYYY-MM][&tz=<zone>]` |
+| Investments | `/reports/investment-summary[?balance=<uid>[,<uid>…]][&hidden=1]` | `GET /api/reports/investment-summary[?balance_uid=<uid>[,<uid>…]][&include_hidden=true][&currency=<code>][&tz=<zone>]` |
 
 `GET /api/reports` lists the available reports (`id`, `name`, `description`,
 `path`), so clients can discover new ones as they are added. `/reports`
@@ -423,6 +424,41 @@ stated above the bars, and the bars run past the budget in the same way. A
 budget without planned expenses shows nothing about them.
 **← Previous**, **This month** and **Next →** move between months; the month is
 kept in the URL.
+
+## Investments
+
+Issue #497. The overall return of each `other_asset` over its whole life. How
+every figure is worked out, with an example and the reasons, is in
+[investment-summary.md](investment-summary.md); in short:
+
+- `total_return` = `income` (returns on investment) + `sale_result` (gains and
+  losses of sales) + `value_change` (manual balance edits). It also equals
+  `value` + `taken_out` + `income` − `invested`.
+- `return_percent` = `total_return` ÷ `invested`. It ignores how long the money
+  was invested, and is `null` when nothing was put in.
+- An asset that is hidden and was sold with **Entire asset sale**, and not bought
+  again since, is `sold`: its value is 0, whatever its balance says.
+
+Parameters, all optional:
+
+- `balance_uid`: one or more uids separated by commas, hidden ones included. **400**
+  for a balance that is not an `other_asset`, **404** for one that is not yours.
+  Default: every asset that is not hidden.
+- `include_hidden` (`true` or `false`): also report hidden assets when `balance_uid`
+  is not given. Otherwise `hidden_count` says how many were left out.
+- `currency`: as for [All currencies combined](#all-currencies-combined).
+- `tz`: decides which day is today for exchange rates (default UTC).
+
+`assets` has the figures of each asset in its own currency, `currencies` those of
+each currency together, and `combined` all of them in `conversion.currency`. A return
+paid in another currency is converted at the rate of its day (`income_rates`);
+`combined` and each asset's `converted` use the latest rates. When a rate is missing,
+only the figures that need it are `null`, and the asset's `error` or
+`conversion.error` says why.
+
+```bash
+curl -s -b jar 'http://127.0.0.1:8080/api/reports/investment-summary?tz=Asia/Bangkok'
+```
 
 ## Adding a report type
 
