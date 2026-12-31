@@ -4,7 +4,7 @@
 #
 #   Postgres  compose.yaml, every use in .github/workflows/, and PG_IMAGE in
 #             deploy/lightsail/deploy.sh
-#   Go        `toolchain` in go.mod and the golang image in the Dockerfile
+#   Go        `toolchain` in go.mod (else `go`) and the golang image in the Dockerfile
 #
 # Finding no version where one is expected is also a failure, so that a renamed
 # file or a reworded line cannot pass unnoticed. Image digests (@sha256:...)
@@ -45,10 +45,12 @@ postgres_images() {
 # workflows may.
 found=""
 seen=" "
-for file in compose.yaml .github/workflows/ci.yml deploy/lightsail/deploy.sh .github/workflows/*.yml; do
+for file in compose.yaml .github/workflows/ci.yml deploy/lightsail/deploy.sh .github/workflows/*.yml .github/workflows/*.yaml; do
   # ci.yml is both named and matched by the pattern.
   case "$seen" in *" $file "*) continue ;; esac
   seen+="$file "
+  # A pattern that matched nothing.
+  [[ $file != *'*'* ]] || continue
   if [ ! -f "$file" ]; then
     fail "$file is missing; update dev/check-versions.sh if it moved"
     continue
@@ -58,6 +60,11 @@ for file in compose.yaml .github/workflows/ci.yml deploy/lightsail/deploy.sh .gi
     images=$(code "$file" | sed -nE "s|^PG_IMAGE=[\"']?postgres:([^\"'@[:space:]]+).*|\1|p" | sed "s|^|$file:PG_IMAGE |")
   else
     images=$(postgres_images "$file")
+  fi
+  # A tag from an expression cannot be compared here.
+  if [[ $images == *'$'* ]]; then
+    fail "$file takes a Postgres version from a variable; write it out (postgres:<version>)"
+    continue
   fi
   if [ -n "$images" ]; then
     found+="$images"$'\n'
@@ -77,7 +84,9 @@ fi
 # Go.
 toolchain=""
 [ ! -f go.mod ] || toolchain=$(sed -nE 's/^toolchain go([^[:space:]]+).*/\1/p' go.mod)
-[ -n "$toolchain" ] || fail "no \`toolchain\` line found in go.mod"
+# Go tools remove the toolchain line when it equals the go line.
+[ -n "$toolchain" ] || [ ! -f go.mod ] || toolchain=$(sed -nE 's/^go ([^[:space:]]+).*/\1/p' go.mod)
+[ -n "$toolchain" ] || fail "no \`toolchain\` or \`go\` line found in go.mod"
 images=""
 [ ! -f Dockerfile ] || images=$(sed -nE 's#^FROM[[:space:]]+(--[^[:space:]]+[[:space:]]+)*(docker\.io/)?(library/)?golang:([^@[:space:]]+).*#\4#p' Dockerfile)
 [ -n "$images" ] || fail "no golang image found in Dockerfile"
@@ -85,7 +94,7 @@ if [ -n "$toolchain" ]; then
   for tag in $images; do
     # 1.27.5-alpine is Go 1.27.5.
     [ "${tag%%-*}" = "$toolchain" ] ||
-      fail "Go versions differ: go.mod has \`toolchain go$toolchain\`, Dockerfile builds with golang:$tag. Change the one that is behind."
+      fail "Go versions differ: go.mod has go$toolchain, Dockerfile builds with golang:$tag. Change the one that is behind."
   done
 fi
 
