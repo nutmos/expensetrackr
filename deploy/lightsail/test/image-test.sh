@@ -114,9 +114,9 @@ smoke() {
 # What an upgrade must not change. Only the fields named here are compared, so
 # a new version may add others.
 snapshot() {
-  req GET /api/balances | jq -S '[.balances[] | {uid,name,type,currency,balance,debt,limit}] | sort_by(.uid)'
-  req GET /api/categories | jq -S '[.categories[] | {uid,name,type}] | sort_by(.uid)'
-  req GET /api/transactions | jq -S '[.transactions[] | {uid,type,amount,currency,balance_uid,to_balance_uid,category_uid,note}] | sort_by(.uid)'
+  req GET /api/balances | jq -S '[.balances[] | {uid,name,type,currency,balance,debt,limit}] | sort_by(.uid)' || fail "cannot read the balances"
+  req GET /api/categories | jq -S '[.categories[] | {uid,name,type}] | sort_by(.uid)' || fail "cannot read the categories"
+  req GET /api/transactions | jq -S '[.transactions[] | {uid,type,amount,currency,balance_uid,to_balance_uid,category_uid,note}] | sort_by(.uid)' || fail "cannot read the transactions"
 }
 
 add() { # path, JSON body; prints the new record's uid

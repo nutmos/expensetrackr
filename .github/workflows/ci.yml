@@ -269,7 +269,7 @@ jobs:
         run: |
           bash -n deploy/lightsail/deploy.sh
           bash -n deploy/lightsail/backup.sh
-          shellcheck --severity=warning deploy/lightsail/deploy.sh deploy/lightsail/backup.sh
+          shellcheck --severity=warning deploy/lightsail/*.sh deploy/lightsail/test/*.sh deploy/lightsail/test/stub/*.sh
       - run: make caddy-check
 
   # Known vulnerabilities the code can reach (issue #81). A newly published

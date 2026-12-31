@@ -19,6 +19,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(dirname "$HERE")
 DEPLOY_SH=${DEPLOY_SH:-$SRC/deploy.sh}
 REGISTRY=etr-deploy-test-registry
+REGISTRY_IMAGE=registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
 LAST_GOOD=expensetrackr:last-good
 PREVIOUS_GOOD=expensetrackr:previous
 STUB=etr-deploy-test-stub
@@ -108,8 +109,20 @@ unset CLOUDFLARE CF_ORIGIN_CERT CF_ORIGIN_KEY GHCR_TOKEN
 unset BACKUP_BUCKET BACKUP_REGION BACKUP_RECIPIENT_CERT BACKUP_ACCESS_KEY_ID BACKUP_SECRET_ACCESS_KEY
 
 # --- Cleanup: only what this run created --------------------------------------
-PREVIOUS_LAST_GOOD=$(docker image inspect -f '{{.Id}}' "$LAST_GOOD" 2>/dev/null || true)
-PREVIOUS_PREVIOUS=$(docker image inspect -f '{{.Id}}' "$PREVIOUS_GOOD" 2>/dev/null || true)
+# Images of an earlier deploy on this machine are set aside under names of our
+# own (a tag can be an image's only reference) and named back at the end.
+SAVED=etr-deploy-test-saved
+set_aside() { # image, tag of $SAVED
+  docker image inspect "$1" >/dev/null 2>&1 || return 0
+  docker tag "$1" "$SAVED:$2"
+  docker rmi "$1" >/dev/null
+}
+put_back() { # image, tag of $SAVED
+  docker image inspect "$SAVED:$2" >/dev/null 2>&1 || return 0
+  docker tag "$SAVED:$2" "$1" && docker rmi "$SAVED:$2" >/dev/null ||
+    echo "warning: could not restore $1; it is $SAVED:$2" >&2
+}
+RUNNING=
 R=
 remove_install() {
   local name
@@ -132,6 +145,11 @@ remove_images() { # repository
 }
 cleanup() {
   trap '' INT TERM HUP
+  if [[ -n $RUNNING ]]; then
+    echo "FAIL $RUNNING: a command of the test itself failed, or it was stopped"
+    [[ ! -f ${OUT:-} ]] || tail -n 30 "$OUT"
+    echo "Deploy output and files: $SB"
+  fi
   # A deploy that is still running must end before its containers are removed.
   local p
   for p in /proc/[0-9]*; do
@@ -144,18 +162,19 @@ cleanup() {
     remove_images "${R%/app}/pg"
   fi
   docker images --format '{{.Repository}}:{{.Tag}}' "$STUB" | xargs -r docker rmi >/dev/null 2>&1 || true
-  [[ -z $PREVIOUS_LAST_GOOD ]] || docker tag "$PREVIOUS_LAST_GOOD" "$LAST_GOOD" || true
-  [[ -z $PREVIOUS_PREVIOUS ]] || docker tag "$PREVIOUS_PREVIOUS" "$PREVIOUS_GOOD" || true
+  put_back "$LAST_GOOD" last-good
+  put_back "$PREVIOUS_GOOD" previous
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
-docker rmi "$LAST_GOOD" "$PREVIOUS_GOOD" >/dev/null 2>&1 || true
+set_aside "$LAST_GOOD" last-good
+set_aside "$PREVIOUS_GOOD" previous
 
 # --- Registry and stub images -------------------------------------------------
 PG_IMAGE=$(sed -n 's/^PG_IMAGE=//p' "$SB/app/deploy.sh")
 CADDY_IMAGE=$(sed -n 's/^CADDY_IMAGE=//p' "$SB/app/deploy.sh")
 [[ -n $PG_IMAGE && -n $CADDY_IMAGE ]] || die "no PG_IMAGE= or CADDY_IMAGE= line in deploy.sh"
-docker run -d --name "$REGISTRY" -p 127.0.0.1::5000 registry:2 >/dev/null
+docker run -d --name "$REGISTRY" -p 127.0.0.1::5000 "$REGISTRY_IMAGE" >/dev/null
 R=$(docker port "$REGISTRY" 5000/tcp | head -n 1)/app
 
 build() { # tag, build arguments...
@@ -525,7 +544,9 @@ for NAME in "$@"; do
   WHY=
   OUT=
   start=$SECONDS
+  RUNNING=$NAME
   "${NAME//-/_}"
+  RUNNING=
   if [[ -z $WHY ]]; then
     echo "PASS $NAME ($((SECONDS - start))s)"
   else
