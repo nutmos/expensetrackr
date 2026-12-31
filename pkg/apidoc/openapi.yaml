@@ -1911,7 +1911,7 @@ components:
   schemas:
     Commit:
       type: string
-      description: Git commit the server was built from (full hash), or `unknown`.
+      description: Git commit the server was built from (full hash; `-dirty` after it means a local build with uncommitted changes), or `unknown`.
     APITokenScope:
       type: string
       enum: [read, write]
