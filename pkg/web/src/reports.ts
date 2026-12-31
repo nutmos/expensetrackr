@@ -1415,6 +1415,19 @@ function deviceTZ() {
   return `${off >= 0 ? "+" : "-"}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
 }
 
+type Budget = BudgetsReport["budgets"][number];
+
+// By how much spent and planned together go over the budget, as a decimal
+// string; "" when they don't, or when spent alone already does.
+function plannedOver(b: Budget) {
+  if (b.over_budget || !b.spent_minor) return "";
+  const over = BigInt(b.spent_minor) + BigInt(b.planned_minor) - BigInt(b.budget_minor);
+  if (over <= 0n) return "";
+  const scale = (b.budget.split(".")[1] || "").length;
+  const digits = String(over).padStart(scale + 1, "0");
+  return scale ? `${digits.slice(0, -scale)}.${digits.slice(-scale)}` : digits;
+}
+
 async function enterBudgets(query: URLSearchParams) {
   let month = query.get("month");
   if (!isYM(month)) {
@@ -1439,13 +1452,15 @@ async function loadBudgets() {
     return;
   }
   // Overspent first, then the closest to it (issue #330).
-  const used = (b: (typeof list)[number]) => (b.spent === null ? -1 : num(b.spent) / (num(b.budget) || 1));
+  const used = (b: Budget) => (b.spent === null ? -1 : num(b.spent) / (num(b.budget) || 1));
   list.sort((a, b) => used(b) - used(a));
   const oneCurrency = new Set(list.map((b) => b.currency)).size === 1;
   bodyEl.append(el("p", "report-range muted",
     `Month: ${monthTitle(body.month)}` + (oneCurrency ? ` · amounts in ${App.currencyText(list[0].currency)}` : "")));
   const over = list.filter((b) => b.over_budget).length;
   if (over) bodyEl.append(el("p", "report-net neg-text", `${over} categor${over === 1 ? "y is" : "ies are"} over budget.`));
+  const willBeOver = list.filter(plannedOver).length;
+  if (willBeOver) bodyEl.append(el("p", "report-net warn-text", `${willBeOver} categor${willBeOver === 1 ? "y goes" : "ies go"} over budget with planned spending.`));
   // Missing exchange rates are stated once (issue #277); each budget still
   // shows what it could count, and lists what it couldn't.
   if (body.conversion_error) {
@@ -1454,12 +1469,20 @@ async function loadBudgets() {
     note.setAttribute("role", "status");
     bodyEl.append(note);
   }
+  if (list.some((b) => b.planned_unconverted.length)) {
+    const note = el("p", "report-notice", "Some planned spending isn't counted, because an exchange rate is missing. " +
+      "It is listed on its budget in its own currency.");
+    note.setAttribute("role", "status");
+    bodyEl.append(note);
+  }
   const chart = el("div", "bar-chart budget-chart");
   chart.setAttribute("role", "list");
   chart.setAttribute("aria-label", `Budgets for ${monthTitle(body.month)}`);
   // Every bar has the same scale, with room past the budget (up to twice it)
-  // when one is overspent; a mark on each bar shows where the budget ends.
-  const scale = Math.min(2, Math.max(1, ...list.map(used)));
+  // when one is overspent, or will be with its planned expenses; a mark on
+  // each bar shows where the budget ends.
+  const plannedPart = (b: Budget) => num(b.planned) / (num(b.budget) || 1);
+  const scale = Math.min(2, Math.max(1, ...list.map((b) => used(b) + plannedPart(b))));
   for (const b of list) {
     const row = el("div", "bar-row");
     row.setAttribute("role", "listitem");
@@ -1484,6 +1507,13 @@ async function loadBudgets() {
       const w = Math.min(100, (used(b) / scale) * 100);
       fill.style.width = (w > 0 && w < 0.5 ? 0.5 : w) + "%";
       track.append(fill);
+      const plannedW = Math.min(100 - w, (plannedPart(b) / scale) * 100);
+      if (plannedW > 0) {
+        const planned = el("div", fill.className + " bar-planned");
+        planned.style.left = w + "%";
+        planned.style.width = Math.max(0.5, plannedW) + "%";
+        track.append(planned);
+      }
       if (scale > 1) {
         const limit = el("div", "bar-limit");
         limit.style.left = 100 / scale + "%";
@@ -1497,9 +1527,15 @@ async function loadBudgets() {
       } else {
         value.append(el("span", "bar-note muted", `${fmtAmount(b.remaining)} left`));
       }
+      if (!isZero(b.planned)) value.append(el("span", "bar-note muted", `+ ${fmtAmount(b.planned)} planned`));
+      const over = plannedOver(b);
+      if (over) value.append(el("span", "bar-note warn-text", `${fmtAmount(over)} over with planned`));
+      const plannedUncounted = b.planned_unconverted.map((u) => `${fmtAmount(u.amount)} ${u.currency}`).join(", ");
+      if (plannedUncounted) value.append(el("span", "bar-note warn-text", `+ ${plannedUncounted} planned, not counted`));
       row.title = `${b.category_name}: spent ${uncounted ? "at least " : ""}${b.spent} of ${b.budget} ${b.currency} (${pct}%), ${b.count} transaction${b.count === 1 ? "" : "s"}` +
         (uncounted ? `; ${uncounted} not counted (${b.error})` :
-          b.other_currencies && b.other_currencies.length ? `, incl. ${b.other_currencies.join(", ")} converted` : "");
+          b.other_currencies && b.other_currencies.length ? `, incl. ${b.other_currencies.join(", ")} converted` : "") +
+        (b.planned_count ? `; ${b.planned} planned, ${b.planned_count} transaction${b.planned_count === 1 ? "" : "s"}` : "");
     }
     track.setAttribute("aria-hidden", "true");
     row.append(label, track, value);

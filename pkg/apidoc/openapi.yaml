@@ -1100,8 +1100,13 @@ paths:
         (each split part under its own category, debt repayment interest and fees, asset sale
         losses). Expenses in another currency are converted into the budget's currency at the rate
         of the day they were spent on (like the combined income & expense report), listed in
-        `rates`; when a rate is unavailable, that budget's `spent`, `remaining` and `percent` are
-        null and `error` says why.
+        `rates`; when a rate is unavailable, that spending is left out of the budget's `spent`,
+        `remaining` and `percent` and listed in `unconverted`, and `error` says why.
+
+        Planned expenses dated in the month, also those whose date has passed, are counted by the
+        same rules in `planned`. No other amount includes them: a planned expense moves from
+        `planned` to `spent` when it is posted. `rates` also lists the rates they used (the latest
+        rate for a date in the future).
       parameters:
         - name: month
           in: query
@@ -2903,11 +2908,12 @@ components:
           nullable: true
           description: >-
             Every missing exchange rate, stated once (issue #277); null when every amount was converted.
-            The budgets it affects list the spending left out in `unconverted`.
+            The budgets it affects list the spending left out in `unconverted`. Planned expenses
+            without a rate are not part of it: see `planned_unconverted`.
           example: null
     ReportBudget:
       type: object
-      required: [category_uid, category_name, currency, budget, budget_minor, spent, spent_minor, remaining, remaining_minor, percent, over_budget, count, other_currencies, unconverted, error]
+      required: [category_uid, category_name, currency, budget, budget_minor, spent, spent_minor, remaining, remaining_minor, percent, over_budget, count, other_currencies, unconverted, error, planned, planned_minor, planned_count, planned_unconverted]
       properties:
         category_uid: { $ref: '#/components/schemas/Uid' }
         category_name: { type: string, example: Food }
@@ -2937,6 +2943,19 @@ components:
               amount: { type: string, description: In `currency` of this entry., example: '42.80' }
               amount_minor: { type: string, example: '4280' }
         error: { type: string, nullable: true, description: 'Why some spending is unconverted (e.g. "no exchange rate to THB for SGD"); null otherwise.', example: null }
+        planned: { type: string, description: 'Planned expenses dated in the month, in `currency` and not in any amount above; without those in `planned_unconverted`.', example: '1200.00' }
+        planned_minor: { type: string, description: Integer minor units, as a string., example: '120000' }
+        planned_count: { type: integer, description: Planned expenses in the category (a split transaction once per part)., example: 2 }
+        planned_unconverted:
+          type: array
+          description: Planned expenses not counted in `planned` because no exchange rate into `currency` was available, per currency (by code). They don't set `error`. Empty when everything was counted.
+          items:
+            type: object
+            required: [currency, amount, amount_minor]
+            properties:
+              currency: { type: string, example: SGD }
+              amount: { type: string, description: In `currency` of this entry., example: '42.80' }
+              amount_minor: { type: string, example: '4280' }
 
     BalanceTransactionsReport:
       type: object

@@ -329,13 +329,21 @@ by name, with what was spent in it in one calendar month.
   to THB for SGD"`), or is `null`; the web page shows it once above the
   budgets, hatches the part of each affected bar that is unknown, and lists
   the uncounted amounts on the row.
+- [Planned](planned-transactions.md#forecasts) expenses dated in the month,
+  also those whose date has passed, are counted by the same rules in `planned`
+  (issue #407). No other amount includes them: a planned expense moves from
+  `planned` to `spent` when it is posted. A date in the future uses the latest
+  rate. Planned amounts without a rate are listed in `planned_unconverted`;
+  they don't set `error` or `conversion_error`.
 
 Each entry has `category_uid`, `category_name`, `currency` (the budget's),
 `budget`, `spent`, `remaining` (budget − spent, negative when over), their
 `_minor` forms (strings), `percent` (whole percent of the budget, rounded
 down, may exceed 100), `over_budget`, `count` (expense transactions; a split
 counts once per part), `other_currencies` (the currencies converted, or to
-be converted), `unconverted` and `error`. A user without budgets gets an empty `budgets` list.
+be converted), `unconverted` and `error`. Planned expenses are in `planned`,
+`planned_minor`, `planned_count` (counted like `count`) and
+`planned_unconverted` (like `unconverted`). A user without budgets gets an empty `budgets` list.
 
 ```bash
 curl -s -b jar 'http://127.0.0.1:8080/api/reports/budgets?month=2026-11&tz=Asia/Bangkok'
@@ -349,7 +357,8 @@ curl -s -b jar 'http://127.0.0.1:8080/api/reports/budgets?month=2026-11&tz=Asia/
     { "category_uid": "…", "category_name": "Food", "currency": "THB",
       "budget": "8000.00", "budget_minor": "800000", "spent": "6250.50", "spent_minor": "625050",
       "remaining": "1749.50", "remaining_minor": "174950", "percent": 78, "over_budget": false,
-      "count": 14, "other_currencies": ["USD"], "unconverted": [], "error": null }
+      "count": 14, "other_currencies": ["USD"], "unconverted": [], "error": null,
+      "planned": "1200.00", "planned_minor": "120000", "planned_count": 2, "planned_unconverted": [] }
   ],
   "rates": [ { "from": "USD", "to": "THB", "rate": "33.615", "date": "2026-11-28", "source": "frankfurter" } ],
   "conversion_error": null
@@ -361,6 +370,11 @@ below 80%, amber from 80% to 100%, red over budget, with the amount left (or
 over). When a budget is overspent, a mark on every bar shows where the budget
 ends and the bars run past it, up to twice the budget. The number of overspent
 categories comes first, and the currency is named once when all share it.
+Planned spending is a lighter part of the bar after spent, with its amount on
+the row. When spent and planned together go over a budget that is not
+overspent yet, the row says by how much, the number of such categories is
+stated above the bars, and the bars run past the budget in the same way. A
+budget without planned expenses shows nothing about them.
 **← Previous**, **This month** and **Next →** move between months; the month is
 kept in the URL.
 

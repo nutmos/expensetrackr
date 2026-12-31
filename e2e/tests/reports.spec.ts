@@ -517,4 +517,46 @@ test.describe("reports", () => {
     await hoverEnd();
     await expect(body.locator(".lc-tip-row")).toHaveCount(1); // only Wallet is known that day
   });
+
+  test("budgets show planned spending apart from spent (issue #407) @mobile", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "1000.00" });
+    const travel = { balance_uid: wallet.uid, currency: "USD", spent_at: "2026-03-10T12:00:00Z" };
+    const budget = async (name: string, spent: string, planned?: string) => {
+      const cat = await api.createCategory({ name, budget: "100", budget_currency: "USD" });
+      await api.createTransaction({ ...travel, type: "expense", category_uid: cat.uid, amount: spent });
+      if (planned) await api.createTransaction({ ...travel, status: "planned", type: "expense", category_uid: cat.uid, amount: planned });
+    };
+    await budget("Coffee", "25.00");
+    await budget("Food", "40.00", "20.00");
+    const body = page.locator("#report-body");
+    const row = (name: string) => body.getByRole("listitem").filter({ hasText: name });
+    const width = async (name: string, part: string) => (await row(name).locator(part).boundingBox())!.width;
+
+    await page.goto("/reports/budgets?month=2026-03");
+    // Nothing planned: the row is as it always was.
+    await expect(row("Coffee").locator(".bar-value span")).toHaveText(["25.00 · 25%", "75.00 left"]);
+    await expect(row("Coffee").locator(".bar-planned")).toHaveCount(0);
+    // Planned: said in text, and drawn after spent, half as wide.
+    await expect(row("Food").locator(".bar-value span")).toHaveText(["40.00 · 40%", "60.00 left", "+ 20.00 planned"]);
+    expect(await width("Food", ".bar-planned") / await width("Food", ".bar-fill:not(.bar-planned)")).toBeCloseTo(0.5, 1);
+    await expect(body).not.toContainText("over");
+
+    // Together over budget: the bars make room, and it is said for the month too.
+    await budget("Travel", "70.00", "45.50");
+    await page.reload();
+    await expect(row("Travel").locator(".bar-value span")).toHaveText(
+      ["70.00 · 70%", "30.00 left", "+ 45.50 planned", "15.50 over with planned"]);
+    await expect(body).toContainText("1 category goes over budget with planned spending.");
+    await expect(body.locator(".bar-limit")).toHaveCount(3);
+    const track = (await row("Travel").locator(".bar-track").boundingBox())!;
+    const planned = (await row("Travel").locator(".bar-planned").boundingBox())!;
+    expect(planned.x + planned.width).toBeCloseTo(track.x + track.width, 0);
+
+    // Overspent already: planned adds to it, without a second warning.
+    await budget("Gifts", "120.00", "5.00");
+    await page.reload();
+    await expect(row("Gifts").locator(".bar-value span")).toHaveText(["120.00 · 120%", "20.00 over", "+ 5.00 planned"]);
+    await expect(body).toContainText("1 category is over budget.");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
 });

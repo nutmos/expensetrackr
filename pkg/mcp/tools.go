@@ -248,7 +248,8 @@ func getBudgetsTool(c *Client) Tool {
 		Title: "Get budgets",
 		Description: "Compare spending with the monthly budgets of the user's expense categories: for each category with a budget, " +
 			"budget, spent, remaining (negative = over budget), percent and over_budget for one calendar month, in the budget's currency " +
-			"(expenses in other currencies converted at ECB rates). Budgets are set by the user on the web page, not here.",
+			"(expenses in other currencies converted at ECB rates). planned is what the user's planned expenses of that month add up to; " +
+			"spent and the other fields don't include it, so spent + planned is the expected total. Budgets are set by the user on the web page, not here.",
 		InputSchema: obj(map[string]any{
 			"month": str("The month, YYYY-MM, e.g. 2026-11. Default: the current month."),
 			"tz":    str("Time zone of the month: an IANA name (Asia/Bangkok) or a UTC offset (+07:00). Usually omit it: the time zone of the user's device is used."),

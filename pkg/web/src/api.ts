@@ -354,6 +354,10 @@ export interface ReportBudget {
   other_currencies: string[];
   unconverted: { currency: string; amount: string; amount_minor: string }[];
   error: string | null;
+  planned: string;
+  planned_minor: string;
+  planned_count: number;
+  planned_unconverted: { currency: string; amount: string; amount_minor: string }[];
 }
 
 export interface BudgetsReport {

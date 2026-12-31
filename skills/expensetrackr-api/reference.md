@@ -154,7 +154,7 @@ curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code}\n' -X DELETE "$BASE/a
 An expense category may have a monthly `budget` (with `budget_currency`,
 default the user's base currency); a PUT without `budget` removes it.
 `GET /api/reports/budgets?month=YYYY-MM` returns spent / remaining / percent per
-budgeted category.
+budgeted category, and apart from them `planned`: the month's planned expenses.
 
 DELETE or a type change of a category used by any transaction is 409; clear
 or change `category_uid` on those transactions first (ask the user).
