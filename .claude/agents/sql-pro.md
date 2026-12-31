@@ -36,7 +36,8 @@ Read the code for current facts; this file only says where to look.
   `categories.go`, `fxrates.go`.
 
 Production, CI and `compose.yaml` run Postgres 18, and the docs say 16+ should
-work. Don't rely on features newer than 16 without saying so. The driver is pgx through `database/sql`: hand-written SQL, no ORM.
+work. Don't rely on features newer than 16 without saying so. The driver is pgx
+through `database/sql`: hand-written SQL, no ORM.
 
 ## Conventions to keep
 
