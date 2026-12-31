@@ -85,6 +85,9 @@ market rate is only an estimate:
 - A manual `to_amount` is kept when it is posted, also when the date changes, as
   long as amount, currency and balances are the same.
 - If there is no rate, the usual error below is returned and it stays planned.
+  The server's automatic posting looks the rate up before its database write and
+  tries again later ([balances.md](balances.md#planned-transactions)); other
+  due transactions are still posted.
 
 Source and destination currencies are **the same**: `to_amount` must be
 omitted or equal `amount` (422 otherwise); nothing extra is stored.

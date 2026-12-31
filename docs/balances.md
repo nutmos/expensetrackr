@@ -75,6 +75,14 @@ bulk import ([api.md](api.md)).
 - **Only when posted** does it hide a balance (`close_account`,
   `entire_asset_sale`) or move a beginning balance back (§2a). Planning it
   again undoes neither.
+- **Posted by the server:** with `auto_post`, a job in the server (at startup,
+  then every minute) posts it once `spent_at` has arrived, keeping `spent_at`
+  and everything else. It is an ordinary versioned update, so one that was
+  edited, made manual, confirmed or deleted meanwhile is left alone, and two
+  servers post it once. If it cannot be posted it stays planned, the server
+  logs its uid and the reason (no amounts, names or notes), and it is retried
+  after 1 minute, then at doubling intervals up to 1 hour; editing it retries
+  at once. A disabled user's transactions wait until the account is active.
 - **It still uses its balances and category:** a balance's currency cannot
   change and a category cannot be deleted because of it, and deleting a
   balance deletes it.

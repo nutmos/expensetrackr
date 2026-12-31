@@ -11,8 +11,8 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/validate"
 )
 
-// rateSourceManual is the rate_source of a to_amount the client gave.
-const rateSourceManual = "manual"
+// RateSourceManual is the rate_source of a to_amount the client gave.
+const RateSourceManual = "manual"
 
 // RateFunc looks up an exchange rate: Quote.Rate units of to per 1 from, for
 // date (YYYY-MM-DD) as seen in loc. The API passes a Frankfurter lookup
@@ -74,7 +74,7 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 	// converts it on read when it can).
 	reusable := e.sameConversion(prev) && prev.ToAmount != nil && *prev.ToAmount == money.FormatAmount(*prev.ToAmountMinor, toScale)
 	wasPlanned := prev != nil && prev.Status == Planned
-	estimate := wasPlanned && reusable && prev.RateSource != nil && *prev.RateSource != rateSourceManual
+	estimate := wasPlanned && reusable && prev.RateSource != nil && *prev.RateSource != RateSourceManual
 	if estimate && rawTo != "" {
 		if m, err := money.ParseAmount(rawTo, toScale); err == nil && m == *prev.ToAmountMinor {
 			rawTo = ""
@@ -85,7 +85,7 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 		if err != nil {
 			return validate.Field("to_amount", err.Error())
 		}
-		amt, r, source := money.FormatAmount(m, toScale), fx.ManualRate(e.AmountMinor, fromScale, m, toScale), rateSourceManual
+		amt, r, source := money.FormatAmount(m, toScale), fx.ManualRate(e.AmountMinor, fromScale, m, toScale), RateSourceManual
 		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource = &m, &amt, &r, &source
 		return nil
 	}

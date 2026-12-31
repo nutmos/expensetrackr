@@ -16,6 +16,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/fx"
 	"github.com/nutmos/expensetrackr/pkg/money"
+	"github.com/nutmos/expensetrackr/pkg/posting"
 	"github.com/nutmos/expensetrackr/pkg/report"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/timerange"
@@ -222,7 +223,7 @@ func (s *Server) reportRates(c *gin.Context, curs []string, target, date string,
 		}
 		q, err := s.rate(c, cur, target, date, loc)
 		if err != nil {
-			if !errors.Is(err, fx.ErrUnsupported) && !errors.Is(err, errNoFX) {
+			if !errors.Is(err, fx.ErrUnsupported) && !errors.Is(err, posting.ErrNoFX) {
 				logReportRateFailure(c, cur, target, err)
 			}
 			missing = append(missing, cur)

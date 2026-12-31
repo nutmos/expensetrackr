@@ -3,21 +3,17 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/fx"
 	"github.com/nutmos/expensetrackr/pkg/money"
-	"github.com/nutmos/expensetrackr/pkg/transaction"
+	"github.com/nutmos/expensetrackr/pkg/posting"
 
 	"github.com/gin-gonic/gin"
 )
-
-var errNoFX = fmt.Errorf("%w: no exchange-rate service configured", fx.ErrUnavailable)
 
 // fxMessage is the client's message for a failed exchange-rate lookup.
 func fxMessage(err error) string {
@@ -67,7 +63,7 @@ func newFXMemo(ctx context.Context) *fxMemo {
 // rate looks up a Frankfurter rate (cached).
 func (s *Server) rate(c *gin.Context, from, to, date string, loc *time.Location) (fx.Quote, error) {
 	if s.FX == nil {
-		return fx.Quote{}, errNoFX
+		return fx.Quote{}, posting.ErrNoFX
 	}
 	// A bulk request memoizes lookups (including failures), and once
 	// Frankfurter is found to be down it stops calling it: an outage costs
@@ -134,13 +130,4 @@ func (s *Server) getExchangeRate(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, q)
-}
-
-// convertTransfer fills the cross-currency fields of a transfer
-// (transaction.ConvertTransfer), looking rates up through s.rate so they are
-// cached and, in a bulk request, memoized and time-bounded.
-func (s *Server) convertTransfer(c *gin.Context, e *transaction.Transaction, in transaction.CreateInput, src, dst balance.Balance, prev *transaction.Transaction) error {
-	return e.ConvertTransfer(in, src, dst, prev, func(from, to, date string, loc *time.Location) (fx.Quote, error) {
-		return s.rate(c, from, to, date, loc)
-	})
 }

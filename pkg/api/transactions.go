@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -9,14 +8,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nutmos/expensetrackr/pkg/balance"
-	"github.com/nutmos/expensetrackr/pkg/category"
 	"github.com/nutmos/expensetrackr/pkg/common_type"
+	"github.com/nutmos/expensetrackr/pkg/fx"
 	"github.com/nutmos/expensetrackr/pkg/helper"
+	"github.com/nutmos/expensetrackr/pkg/posting"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/timerange"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
-	"github.com/nutmos/expensetrackr/pkg/validate"
 
 	"github.com/gin-gonic/gin"
 )
@@ -25,36 +23,6 @@ const (
 	defaultLimit = 500
 	maxLimit     = 5000
 )
-
-// attachCategory resolves e.CategoryUID (if any) among the logged-in user's
-// categories and checks it matches the transaction type, and does the same
-// for the category of every split. Only the uids are stored.
-func (s *Server) attachCategory(c *gin.Context, e *transaction.Transaction) error {
-	if len(e.Splits) > 0 {
-		cats, err := s.Store.ListCategories(c.Request.Context(), sessionUserUID(c), "")
-		if err != nil {
-			return err
-		}
-		byUID := make(map[common_type.UID]category.Category, len(cats))
-		for _, cat := range cats {
-			byUID[cat.UID] = cat
-		}
-		if err := e.AttachSplitCategories(byUID); err != nil {
-			return err
-		}
-	}
-	if e.CategoryUID == nil {
-		return nil
-	}
-	cat, err := s.Store.GetCategoryByUID(c.Request.Context(), sessionUserUID(c), *e.CategoryUID)
-	if errors.Is(err, store.ErrNotFound) {
-		return validate.Field("category_uid", "does not match any category")
-	}
-	if err != nil {
-		return err
-	}
-	return e.AttachCategory(cat)
-}
 
 // registerTransactionRoutes mounts /api/transactions under the given group.
 func (s *Server) registerTransactionRoutes(api *gin.RouterGroup) {
@@ -66,50 +34,13 @@ func (s *Server) registerTransactionRoutes(api *gin.RouterGroup) {
 	api.DELETE("/transactions/:uid", s.deleteTransaction)
 }
 
-// attachPaymentBalance resolves everything a validated transaction refers to,
-// among the logged-in user's records:
-//
-//   - balance_uid: must exist and be allowed for e.Type; sets e.Account;
-//   - category_uid (if any): must exist and match the type (attachCategory);
-//   - to_balance_uid (transfer, asset purchase, return on investment): must
-//     exist and be allowed as destination; sets e.ToAccount;
-//   - for a transfer, the cross-currency fields (convertTransfer), which may
-//     fetch an exchange rate. prev is the stored transaction on PUT.
-//
-// It first resolves e's status and auto_post, which may depend on prev.
-//
-// A missing or unsuitable reference is a *validate.ValidationError on that
-// field.
+// attachPaymentBalance is posting.Attach for the logged-in user, looking
+// rates up through s.rate so they are cached and, in a bulk request, memoized
+// and time-bounded.
 func (s *Server) attachPaymentBalance(c *gin.Context, e *transaction.Transaction, in transaction.CreateInput, prev *transaction.Transaction) error {
-	e.ResolveStatus(in, prev)
-	b, err := s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), e.BalanceUID)
-	if errors.Is(err, store.ErrNotFound) {
-		return validate.Field("balance_uid", "does not match any balance")
-	}
-	if err != nil {
-		return err
-	}
-	if err := e.AttachPaymentBalance(b); err != nil {
-		return err
-	}
-	if err := s.attachCategory(c, e); err != nil {
-		return err
-	}
-	if !e.Type.HasDestination() || e.ToBalanceUID == nil {
-		e.ToBalanceUID, e.ToAccount = nil, nil
-		return s.convertTransfer(c, e, in, b, balance.Balance{}, prev)
-	}
-	to, err := s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), *e.ToBalanceUID)
-	if errors.Is(err, store.ErrNotFound) {
-		return validate.Field("to_balance_uid", "does not match any balance")
-	}
-	if err != nil {
-		return err
-	}
-	if err := e.AttachDestinationBalance(to); err != nil {
-		return err
-	}
-	return s.convertTransfer(c, e, in, b, to, prev)
+	return posting.Attach(c.Request.Context(), s.Store, sessionUserUID(c), e, in, prev, func(from, to, date string, loc *time.Location) (fx.Quote, error) {
+		return s.rate(c, from, to, date, loc)
+	})
 }
 
 func (s *Server) createTransaction(c *gin.Context) {

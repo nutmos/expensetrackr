@@ -231,7 +231,7 @@ built-in `GITHUB_TOKEN` (`contents: write`); no secrets are needed.
 Paths are relative to the repo root (the module root).
 
 ```
-cmd/server/main.go                 entry point: flags, open DB, HTTP server, graceful shutdown
+cmd/server/main.go                 entry point: flags, open DB, HTTP server, posting job, graceful shutdown
 pkg/money/                         exact amounts: decimal string <-> integer minor units
   amount.go                        ParseAmount (> 0), ParseNonNegative (>= 0), ParseSigned, FormatAmount
   big.go                           FormatBigAmount, RescaleMinor (arbitrary-precision sums)
@@ -248,6 +248,9 @@ pkg/user/                          user profile model: Input, Validate, ApplyPat
 pkg/balance/                       balance domain model + per-type validation (no I/O)
   balance.go                       Type, Balance, Input, Validate, ComputeTotals
 pkg/report/                        reports (no I/O): Catalog, BuildIncomeExpense, BuildAssetsLiabilities, BuildBalanceTransactions, BuildBalanceMovement, BuildMovementProjection, BuildBudgets (docs/reports.md)
+pkg/posting/                       shared by handlers and the server's background work (no SQL, no gin)
+  posting.go                       Attach (resolve balances, category, exchange rate), Poster.Post (post a planned transaction)
+  job.go                           Job: posts due automatic planned transactions every minute, with retry backoff
 pkg/store/                         persistence (Postgres via pgx, database/sql)
   store.go                         Store, Open, Close; errors shared by every table (ErrNotFound, ErrVersionConflict, ...), WriteOptions
   transactions.go                  table "transactions": Create, List, Get(ByUID), UpdateWith, DeleteWith
