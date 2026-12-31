@@ -410,14 +410,15 @@ func (s *Server) assetsLiabilitiesReport(c *gin.Context) {
 }
 
 // balanceMovementReport answers
-// GET /api/reports/balance-movement?balance_uid=&from=&to=&tz=&interval=&currency=:
+// GET /api/reports/balance-movement?balance_uid=&from=&to=&tz=&interval=&currency=&projected=:
 // one balance (hidden ones included) at the end of every day, week or month
 // of the range, for a line graph (issue #246). from defaults to the day of
 // the balance's first transaction, to to the end of today (both in tz, UTC
 // by default, or the offset of an RFC 3339 from / to without tz). interval
 // is day, week, month or auto (the default: see report.AutoInterval). The
 // amounts are also converted into currency (the user's base currency by
-// default) at the latest rate.
+// default) at the latest rate. projected=true adds where the balance is
+// heading with the planned transactions (issue #409).
 func (s *Server) balanceMovementReport(c *gin.Context) {
 	fields := map[string]string{}
 	uid := common_type.NormalizeUID(c.Query("balance_uid"))
@@ -432,6 +433,10 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 		interval = report.IntervalAuto
 	} else if !slices.Contains(report.Intervals, interval) {
 		fields["interval"] = "must be one of " + strings.Join(report.Intervals, ", ")
+	}
+	projected := strings.ToLower(strings.TrimSpace(c.Query("projected")))
+	if projected != "" && projected != "true" && projected != "false" {
+		fields["projected"] = "must be true or false"
 	}
 	target := s.reportCurrency(c, fields)
 	if len(fields) > 0 {
@@ -508,6 +513,16 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
+	var projection *report.MovementProjection // stays nil when the range ends before today
+	if today := timerange.StartOfDay(now().In(loc)); projected == "true" && !end.Before(today) {
+		// No From: one whose date has passed is still to come.
+		planned, err := s.Store.List(ctx, user, store.ListFilter{Status: store.PlannedOnly, BalanceUID: uid, To: &end})
+		if err != nil {
+			internalError(c, err)
+			return
+		}
+		projection = report.BuildMovementProjection(b, inRange, after, planned, start, end, today, interval)
+	}
 	var rates map[string]*big.Rat
 	out.Conversion, rates = s.reportRates(c, []string{b.Currency}, target, "", loc)
 	if out.Conversion.Error == nil {
@@ -519,6 +534,16 @@ func (s *Server) balanceMovementReport(c *gin.Context) {
 			internalError(c, err)
 			return
 		}
+		if projection != nil {
+			if projection.Converted, err = projection.Convert(target, rate); err != nil {
+				internalError(c, err)
+				return
+			}
+		}
+	}
+	if projected == "true" {
+		c.JSON(http.StatusOK, report.ProjectedMovement{BalanceMovement: out, Projection: projection})
+		return
 	}
 	c.JSON(http.StatusOK, out)
 }

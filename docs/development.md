@@ -247,7 +247,7 @@ pkg/category/                      category domain model (Type expense|income, I
 pkg/user/                          user profile model: Input, Validate, ApplyPatch, Preferences (typed JSON settings), Identity
 pkg/balance/                       balance domain model + per-type validation (no I/O)
   balance.go                       Type, Balance, Input, Validate, ComputeTotals
-pkg/report/                        reports (no I/O): Catalog, BuildIncomeExpense, BuildAssetsLiabilities, BuildBalanceTransactions, BuildBalanceMovement, BuildBudgets (docs/reports.md)
+pkg/report/                        reports (no I/O): Catalog, BuildIncomeExpense, BuildAssetsLiabilities, BuildBalanceTransactions, BuildBalanceMovement, BuildMovementProjection, BuildBudgets (docs/reports.md)
 pkg/store/                         persistence (Postgres via pgx, database/sql)
   store.go                         Store, Open, Close; errors shared by every table (ErrNotFound, ErrVersionConflict, ...), WriteOptions
   transactions.go                  table "transactions": Create, List, Get(ByUID), UpdateWith, DeleteWith

@@ -507,6 +507,12 @@ table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--bord
 .lc-swatch { display: inline-block; flex: 0 0 auto; width: 16px; border-top: 3px solid var(--lc, var(--accent)); border-radius: 2px; vertical-align: middle; }
 .lc-swatch.lc-dash1 { border-top-style: dashed; }
 .lc-swatch.lc-dash2 { border-top-style: dotted; }
+/* The projection (issue #409): dashed with hollow dots, whatever the balance's own line looks like. */
+.lc-line.lc-projected { stroke-dasharray: 5 5; stroke-width: 1.5; stroke-linecap: butt; }
+.lc-dot.lc-projected { fill: var(--surface); stroke: var(--lc, var(--accent)); }
+.lc-swatch.lc-projected { width: 22px; border-top: 2px dashed var(--lc, var(--accent)); border-radius: 0; }
+.lc-any { --lc: var(--muted); }
+.report-projection { margin: 10px 0 0; }
 /* The longer selector: table.statement td.details span makes its spans blocks. */
 .lc-name, table.statement td.details span.lc-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .lc-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 12px 0 0; font-size: 0.85rem; }

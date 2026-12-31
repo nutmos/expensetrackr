@@ -1193,6 +1193,9 @@ paths:
         at the latest rate (`conversion.method` `latest`), whatever its date, so exchange rate
         changes do not show up as movement; null with `conversion.error` set when the rate is
         unavailable.
+
+        `projected=true` adds `projection`: the amounts from today on with the planned
+        transactions counted in. The other fields never include planned transactions.
       parameters:
         - name: balance_uid
           in: query
@@ -1210,15 +1213,28 @@ paths:
             Length of one point: `day`, `week`, `month` or `auto` (the default: days up to 62 days,
             weeks up to two years, months beyond).
           schema: { type: string, enum: [auto, day, week, month], default: auto }
+        - name: projected
+          in: query
+          required: false
+          description: Add `projection`, where the balance is heading with the planned transactions (issue #409).
+          schema: { type: boolean, default: false }
       responses:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '200':
           description: The report.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/BalanceMovementReport' }
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BalanceMovementReport'
+                  - type: object
+                    properties:
+                      projection:
+                        description: Only with `projected=true`; null when the range ends before today (in `tz`).
+                        nullable: true
+                        allOf: [{ $ref: '#/components/schemas/ReportMovementProjection' }]
         '400':
-          description: Missing or invalid `balance_uid`, invalid `from` / `to` / `tz` / `interval` / `currency`, `to` earlier than `from`, or more than 1000 periods.
+          description: Missing or invalid `balance_uid`, invalid `from` / `to` / `tz` / `interval` / `currency` / `projected`, `to` earlier than `from`, or more than 1000 periods.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -3022,6 +3038,49 @@ components:
           type: array
           description: The same periods as the report's `points`.
           items: { $ref: '#/components/schemas/ReportMovementPoint' }
+    ReportMovementProjection:
+      type: object
+      description: |
+        The recorded amounts from today to the end of the range plus every planned transaction up
+        to then. One whose date has passed counts from today.
+      required: [count, low, high, points, converted]
+      properties:
+        count: { type: integer, description: Planned transactions counted., example: 3 }
+        low:
+          description: |
+            The lowest projected end-of-day amount and its day (the first one on a tie), whatever the
+            interval, so that a long period doesn't hide a day an account runs short.
+          allOf: [{ $ref: '#/components/schemas/ReportMovementExtreme' }]
+        high:
+          description: The highest projected end-of-day amount and its day. For a liability this is the most debt, its worst day.
+          allOf: [{ $ref: '#/components/schemas/ReportMovementExtreme' }]
+        points:
+          type: array
+          description: Oldest first; the report's periods from the one today is in.
+          items: { $ref: '#/components/schemas/ReportProjectedPoint' }
+        converted:
+          description: The same amounts in `conversion.currency`; null when the rate could not be looked up.
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ReportProjectionAmounts' }]
+    ReportProjectionAmounts:
+      type: object
+      description: The amounts of a projection converted at one rate, like `ReportMovementAmounts`.
+      required: [currency, low, high, points]
+      properties:
+        currency: { type: string, example: USD }
+        low: { $ref: '#/components/schemas/ReportMovementExtreme' }
+        high: { $ref: '#/components/schemas/ReportMovementExtreme' }
+        points:
+          type: array
+          items: { $ref: '#/components/schemas/ReportProjectedPoint' }
+    ReportProjectedPoint:
+      type: object
+      required: [date, end_date, amount, count]
+      properties:
+        date: { type: string, format: date, description: First day of the period., example: '2026-11-02' }
+        end_date: { type: string, format: date, description: Last day of the period., example: '2026-11-08' }
+        amount: { type: string, description: Projected balance (asset) or debt (liability) at the end of the period., example: '9250.00' }
+        count: { type: integer, description: Planned transactions that first count in the period., example: 1 }
     ReportMovementPoint:
       type: object
       required: [date, end_date, amount, money_in, money_out, count]
