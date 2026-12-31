@@ -78,13 +78,16 @@ func IsPayableType(t balance.Type) bool {
 //   - balance_adjustment: any balance type (the adjusted balance)
 //   - beginning_balance: any balance type (the balance it starts)
 func SourceAllowed(tt Type, bt balance.Type) bool {
-	if tt == Transfer || tt.ServerRecorded() {
+	if tt.ServerRecorded() {
 		return bt.Valid()
 	}
-	if tt == RepayDebt {
+
+	switch tt {
+	case Transfer:
+		return bt.Valid()
+	case RepayDebt:
 		return bt == balance.TypePaymentAccount
-	}
-	if tt == Expense || tt == Income || tt == AssetPurchase || tt == ReturnOnInvestment || tt == AssetSale {
+	case Expense, Income, AssetPurchase, ReturnOnInvestment, AssetSale:
 		return IsPayableType(bt)
 	}
 	return false
@@ -100,20 +103,18 @@ const (
 	errSourceGeneric       = "must refer to an existing balance"
 )
 
+var sourceRuleMap = map[Type]string{
+	Expense:            errSourceExpense,
+	Income:             errSourceIncome,
+	AssetPurchase:      errSourceAssetPurchase,
+	ReturnOnInvestment: errSourceROI,
+	AssetSale:          errSourceAssetSale,
+	RepayDebt:          errSourceRepayDebt,
+}
+
 func sourceRule(tt Type) string {
-	switch tt {
-	case Expense:
-		return errSourceExpense
-	case Income:
-		return errSourceIncome
-	case AssetPurchase:
-		return errSourceAssetPurchase
-	case ReturnOnInvestment:
-		return errSourceROI
-	case AssetSale:
-		return errSourceAssetSale
-	case RepayDebt:
-		return errSourceRepayDebt
+	if errMap, ok := sourceRuleMap[tt]; ok {
+		return errMap
 	}
 	return errSourceGeneric
 }
