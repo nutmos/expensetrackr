@@ -136,6 +136,9 @@ func (s *Store) SumInvestmentFlows(ctx context.Context, userUID string, assets [
 // transfer can be either), so each side is read by its own index; a transfer
 // between two of the assets is in both. An asset's part in any other type is
 // not counted.
+// The assets are narrowed to the user's other_asset balances in each side's
+// index condition: as a filter on the union, Postgres read both sides again
+// for every asset.
 const sumInvestmentFlowsQuery = `SELECT asset, type, is_out, other, currency, day, scale,
 		SUM(amount)::text, SUM(gain)::text, bool_or(entire), COUNT(*)
 	FROM (
@@ -145,7 +148,7 @@ const sumInvestmentFlowsQuery = `SELECT asset, type, is_out, other, currency, da
 			CASE WHEN adjustment_direction = 'decrease' THEN -amount_minor ELSE amount_minor END AS amount,
 			0::bigint AS gain, false AS entire
 		FROM transactions
-		WHERE user_uid = $1 AND status = 'posted' AND balance_uid = ANY($2::uuid[])
+		WHERE user_uid = $1 AND status = 'posted' AND balance_uid = ANY(ARRAY(` + investmentAssets + `))
 			AND type IN ('beginning_balance', 'balance_adjustment', 'transfer')
 		UNION ALL
 		SELECT to_balance_uid, type, false,
@@ -156,9 +159,12 @@ const sumInvestmentFlowsQuery = `SELECT asset, type, is_out, other, currency, da
 			CASE WHEN type = 'transfer' THEN coalesce(to_amount_minor, amount_minor) ELSE amount_minor END,
 			coalesce(gain_loss_minor, 0), entire_asset_sale
 		FROM transactions
-		WHERE user_uid = $1 AND status = 'posted' AND to_balance_uid = ANY($2::uuid[])
+		WHERE user_uid = $1 AND status = 'posted' AND to_balance_uid = ANY(ARRAY(` + investmentAssets + `))
 			AND type IN ('asset_purchase', 'asset_sale', 'return_on_investment', 'transfer')
 	) f
-	WHERE asset IN (SELECT uid FROM balances WHERE user_uid = $1 AND type = 'other_asset' AND uid = ANY($2::uuid[]))
 	GROUP BY asset, type, is_out, other, currency, day, scale
 	ORDER BY asset, type, is_out, other, currency, day, scale`
+
+// investmentAssets selects those of the uids $2 that are other_asset balances
+// of the user $1.
+const investmentAssets = `SELECT uid FROM balances WHERE user_uid = $1 AND type = 'other_asset' AND uid = ANY($2::uuid[])`
