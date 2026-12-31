@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/nutmos/expensetrackr/pkg/common_type"
 )
 
 var balanceTypes = []string{"payment_account", "credit_card", "other_asset", "other_liability"}
@@ -49,23 +51,13 @@ type balanceFields struct {
 // given returns the fields that were set, keyed by API name.
 func (f balanceFields) given() map[string]string {
 	m := map[string]string{}
-	put := func(k string, v *string) {
-		if v != nil {
-			m[k] = *v
-		}
-	}
-	putD := func(k string, v *decimal) {
-		if v != nil {
-			m[k] = string(*v)
-		}
-	}
-	put("name", f.Name)
-	put("type", f.Type)
-	put("currency", f.Currency)
-	put("description", f.Description)
-	putD("balance", f.Balance)
-	putD("debt", f.Debt)
-	putD("limit", f.Limit)
+	putStr(m, "name", f.Name)
+	putStr(m, "type", f.Type)
+	putStr(m, "currency", f.Currency)
+	putStr(m, "description", f.Description)
+	putDec(m, "balance", f.Balance)
+	putDec(m, "debt", f.Debt)
+	putDec(m, "limit", f.Limit)
 	return m
 }
 
@@ -187,7 +179,7 @@ func updateBalanceTool(c *Client) Tool {
 			}
 			ifMatch := res.ETag
 			if ifMatch == "" {
-				ifMatch = etag(curVersion)
+				ifMatch = common_type.FormatETag(curVersion)
 			}
 			out := any(cur)
 			if len(changes) > 0 {
@@ -201,7 +193,7 @@ func updateBalanceTool(c *Client) Tool {
 				ifMatch = put.ETag
 				if m, ok := out.(map[string]any); ok && ifMatch == "" {
 					n, _ := strconv.ParseInt(fmt.Sprint(m["version"]), 10, 64)
-					ifMatch = etag(n)
+					ifMatch = common_type.FormatETag(n)
 				}
 			}
 			if a.Hidden != nil {
@@ -225,18 +217,12 @@ func updateBalanceTool(c *Client) Tool {
 	}
 }
 
+// balanceEditable are the stored fields a balance PUT body carries over.
+var balanceEditable = []string{"name", "type", "currency", "description", "balance", "debt", "limit"}
+
 // mergeBalanceUpdate builds the PUT body (a full replace): the current
 // record's editable fields with changes applied. Amount fields that do not
 // apply to the type are null in the record and so left out.
 func mergeBalanceUpdate(cur map[string]any, changes map[string]string) map[string]string {
-	body := map[string]string{}
-	for _, k := range []string{"name", "type", "currency", "description", "balance", "debt", "limit"} {
-		if v, ok := cur[k]; ok && v != nil {
-			body[k] = fmt.Sprint(v)
-		}
-	}
-	for k, v := range changes {
-		body[k] = v
-	}
-	return body
+	return mergeFields(cur, balanceEditable, changes)
 }

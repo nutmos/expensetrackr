@@ -51,22 +51,6 @@ func scanAPIToken(row interface{ Scan(...any) error }) (APIToken, error) {
 	return t, nil
 }
 
-// timePtr is a nullable timestamptz as a *time.Time in UTC.
-func timePtr(t sql.NullTime) *time.Time {
-	if !t.Valid {
-		return nil
-	}
-	v := t.Time.UTC()
-	return &v
-}
-
-func nullTime(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-	return ts(*t)
-}
-
 // CreateAPIToken stores t (TokenHash, UserUID, Name, Prefix, Scopes and
 // optionally ExpiresAt set by the caller) and fills ID, UID and CreatedAt.
 func (s *Store) CreateAPIToken(ctx context.Context, t *APIToken) error {

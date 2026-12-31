@@ -29,10 +29,14 @@ match the Go JSON shapes.
   Compose or from source, flags and the local Postgres.
 - [Deploying](deploy.md): the Lightsail deployment (Caddy, HTTPS) and
   serving it behind the Cloudflare proxy.
+- [Backups and restore](backups.md): nightly dumps, the encrypted copy off the
+  instance and how to restore.
 - [Development](development.md): repository and code layout, tests and make
   targets.
 - [Data model](data-model.md): transactions and their fields, transaction
   types, balances, categories, users, amounts, dates and the database schema.
+- [Planned transactions](planned-transactions.md): design for transactions
+  that have not happened yet (issue #386, in progress).
 - [API](api.md): every `/api` endpoint and worked `curl` examples.
 - [Web page](web.md): how the built-in web page works.
 - [AI agents](agents.md): the agent skills in `skills/` and API tokens for

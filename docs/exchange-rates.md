@@ -74,6 +74,21 @@ Source and destination currencies **differ**:
   currency, local date and both balances are unchanged (e.g. a note edit);
   otherwise the rate is fetched again. Sending `to_amount` makes it manual.
 
+A [planned](planned-transactions.md) transfer is converted the same way, but its
+market rate is only an estimate:
+
+- While it stays planned, sending that estimated `to_amount` back unchanged (same
+  amount, currency and balances) counts as omitting it, so it does not become
+  manual.
+- Posting it looks the market rate up again for the final date of `spent_at`,
+  even when nothing changed. The estimate sent back is ignored here too.
+- A manual `to_amount` is kept when it is posted, also when the date changes, as
+  long as amount, currency and balances are the same.
+- If there is no rate, the usual error below is returned and it stays planned.
+  The server's automatic posting looks the rate up before its database write and
+  tries again later ([balances.md](balances.md#planned-transactions)); other
+  due transactions are still posted.
+
 Source and destination currencies are **the same**: `to_amount` must be
 omitted or equal `amount` (422 otherwise); nothing extra is stored.
 
@@ -227,7 +242,8 @@ two amounts may wrap onto two lines), with both rates from
 `conversion_rates` underneath (`1 THB = 0.0397 SGD`, `1 SGD = 25.1889 THB`)
 and the full values plus the rate source in the tooltip. On narrow screens
 (≤ 640 px) each transaction is shown as a compact card: details on the left,
-the amounts and both rates on the right.
+the amounts and both rates on the right. The type is written out unless it is
+an expense.
 
 ## Limitations
 

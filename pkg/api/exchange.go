@@ -3,28 +3,32 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/nutmos/expensetrackr/pkg/balance"
 	"github.com/nutmos/expensetrackr/pkg/fx"
 	"github.com/nutmos/expensetrackr/pkg/money"
-	"github.com/nutmos/expensetrackr/pkg/transaction"
+	"github.com/nutmos/expensetrackr/pkg/posting"
 
 	"github.com/gin-gonic/gin"
 )
 
-var errNoFX = fmt.Errorf("%w: no exchange-rate service configured", fx.ErrUnavailable)
-
+// fxMessage is the client's message for a failed exchange-rate lookup.
 func fxMessage(err error) string {
 	if errors.Is(err, fx.ErrUnsupported) {
 		return "no exchange rate is available for this currency pair; provide to_amount (the amount received) manually"
 	}
-	log.Printf("exchange rate lookup failed: %v", err)
 	return "the exchange-rate service is unavailable; try again later or provide to_amount (the amount received) manually"
+}
+
+// logFXFailure logs err if it means the exchange-rate service failed; the
+// client gets only fxMessage. A currency pair without a rate is not a failure.
+func logFXFailure(c *gin.Context, err error) {
+	if errors.Is(err, fx.ErrUnavailable) || errors.Is(err, fx.ErrBadUpstream) {
+		requestLogger(c).WarnContext(c.Request.Context(), "exchange rate lookup failed", slog.Any("error", err))
+	}
 }
 
 const fxMemoKey = "fx_memo"
@@ -59,7 +63,7 @@ func newFXMemo(ctx context.Context) *fxMemo {
 // rate looks up a Frankfurter rate (cached).
 func (s *Server) rate(c *gin.Context, from, to, date string, loc *time.Location) (fx.Quote, error) {
 	if s.FX == nil {
-		return fx.Quote{}, errNoFX
+		return fx.Quote{}, posting.ErrNoFX
 	}
 	// A bulk request memoizes lookups (including failures), and once
 	// Frankfurter is found to be down it stops calling it: an outage costs
@@ -94,14 +98,13 @@ func (s *Server) rate(c *gin.Context, from, to, date string, loc *time.Location)
 // (date optional: latest). Used by the web form to preview a conversion.
 func (s *Server) getExchangeRate(c *gin.Context) {
 	fields := map[string]string{}
-	from := strings.ToUpper(strings.TrimSpace(c.Query("from")))
-	to := strings.ToUpper(strings.TrimSpace(c.Query("to")))
-	for name, v := range map[string]string{"from": from, "to": to} {
-		if v == "" {
-			fields[name] = "is required"
-		} else if _, ok := money.MinorUnits(v); !ok {
-			fields[name] = "is not a recognised ISO 4217 currency code"
-		}
+	from, _, msg := money.ParseCurrency(c.Query("from"))
+	if msg != "" {
+		fields["from"] = msg
+	}
+	to, _, msg := money.ParseCurrency(c.Query("to"))
+	if msg != "" {
+		fields["to"] = msg
 	}
 	date := strings.TrimSpace(c.Query("date"))
 	if date != "" {
@@ -127,13 +130,4 @@ func (s *Server) getExchangeRate(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, q)
-}
-
-// convertTransfer fills the cross-currency fields of a transfer
-// (transaction.ConvertTransfer), looking rates up through s.rate so they are
-// cached and, in a bulk request, memoized and time-bounded.
-func (s *Server) convertTransfer(c *gin.Context, e *transaction.Transaction, in transaction.CreateInput, src, dst balance.Balance, prev *transaction.Transaction) error {
-	return e.ConvertTransfer(in, src, dst, prev, func(from, to, date string, loc *time.Location) (fx.Quote, error) {
-		return s.rate(c, from, to, date, loc)
-	})
 }

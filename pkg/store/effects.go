@@ -17,7 +17,8 @@ import (
 //
 //   - old (update/delete): its effect is reversed, if it ever applied one
 //     (old.AdjustsBalances).
-//   - next (create/update): its effect is applied (if next.AdjustsBalances).
+//   - next (create/update): its effect is applied (if next.AdjustsBalances;
+//     a planned transaction is only checked).
 //     Every balance it references must exist and use the transaction's
 //     currency, else a *validate.ValidationError on balance_uid /
 //     to_balance_uid is returned. A cross-currency transfer moves the
@@ -48,12 +49,10 @@ func reverseBalanceEffects(ctx context.Context, tx *sql.Tx, userUID string, olds
 // applyEffects is applyBalanceEffects for any number of reversed
 // transactions (olds) and at most one applied one (next).
 func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*transaction.Transaction, next *transaction.Transaction, now string) error {
-	// Lock every balance this write touches before reading any of them, in
-	// one statement and in uid order: concurrent writes to the same balance
-	// then queue instead of losing an update (the reads below are followed by
-	// absolute writes), and a fixed order rules out deadlocks between them.
-	// The locked rows are returned and used below; they can't change until
-	// this transaction ends.
+	// The caller already holds these locks (it takes them before touching any
+	// transaction row; see inTx), so this never waits: it reads the rows as
+	// they are now. They can't change until this transaction ends, so the
+	// absolute writes below lose no concurrent update.
 	locked, err := lockBalances(ctx, tx, userUID, append(olds[:len(olds):len(olds)], next)...)
 	if err != nil {
 		return err
@@ -82,11 +81,14 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 			if !ok {
 				continue // balance deleted since: nothing left to adjust
 			}
+			if err := checkScale(b, *old, ef); err != nil {
+				return err
+			}
 			add(uid, -ef.ValueDelta(b.Type.IsLiability()))
 			reversedCurrency[uid] = effectCurrency(*old, ef)
 		}
 	}
-	if next != nil && next.AdjustsBalances {
+	if next != nil {
 		for _, ef := range next.Effects() {
 			uid := string(ef.BalanceUID)
 			b, ok := locked[uid]
@@ -100,7 +102,12 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 				}
 				return validate.Field(ef.Field, msg)
 			}
-			add(uid, ef.ValueDelta(b.Type.IsLiability()))
+			if err := checkScale(b, *next, ef); err != nil {
+				return err
+			}
+			if next.AdjustsBalances {
+				add(uid, ef.ValueDelta(b.Type.IsLiability()))
+			}
 		}
 	}
 	if overflow {
@@ -127,10 +134,24 @@ func applyEffects(ctx context.Context, tx *sql.Tx, userUID string, olds []*trans
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE balances SET balance_minor = $1, debt_minor = $2, version = version + 1, updated_at = $3 WHERE id = $4`,
-			nullInt(b.BalanceMinor), nullInt(b.DebtMinor), now, b.ID); err != nil {
+			// b may have been read at another scale than it is stored at
+			// (see currentScale), so every amount is written with the scale.
+			`UPDATE balances SET amount_scale = $1, balance_minor = $2, debt_minor = $3, limit_minor = $4, version = version + 1, updated_at = $5 WHERE id = $6`,
+			b.Scale, nullable(b.BalanceMinor), nullable(b.DebtMinor), nullable(b.LimitMinor), now, b.ID); err != nil {
 			return fmt.Errorf("adjust balance %s: %w", uid, err)
 		}
+	}
+	return nil
+}
+
+// checkScale refuses to add an effect of e to b when their minor units have
+// different scales. They are both read at the currency's current scale, so
+// this happens only when one of them could not be converted exactly.
+func checkScale(b balance.Balance, e transaction.Transaction, ef transaction.Effect) error {
+	if scale := effectScale(e, ef); scale != b.Scale {
+		return validate.Field(ef.Field, fmt.Sprintf(
+			"balance %q is stored with %d decimals of %s but the transaction with %d; edit the one with more decimals so that both have the number %s uses now",
+			b.Name, b.Scale, b.Currency, scale, b.Currency))
 	}
 	return nil
 }
@@ -143,19 +164,27 @@ func effectCurrency(e transaction.Transaction, ef transaction.Effect) string {
 }
 
 // lockBalances takes row locks (SELECT ... FOR UPDATE) on the user's
-// balances referenced by txs, in uid order, and returns them by uid. Missing
-// balances are simply absent; the caller reports them.
+// balances referenced by txs, in uid order, and returns them by uid. That
+// includes a linked asset whose value the transaction does not move (return
+// on investment): its beginning balance may move (pullBeginningBalances).
+// Missing balances are simply absent; the caller reports them.
 func lockBalances(ctx context.Context, tx *sql.Tx, userUID string, txs ...*transaction.Transaction) (map[string]balance.Balance, error) {
 	var uids []string
 	for _, e := range txs {
-		if e == nil {
-			continue
-		}
-		for _, ef := range e.Effects() {
-			uids = append(uids, string(ef.BalanceUID))
+		if e != nil {
+			uids = append(uids, balanceRefs(*e)...)
 		}
 	}
 	return lockBalanceUIDs(ctx, tx, userUID, uids)
+}
+
+// balanceRefs returns the uids of the balances e references.
+func balanceRefs(e transaction.Transaction) []string {
+	uids := []string{string(e.BalanceUID)}
+	if e.ToBalanceUID != nil {
+		uids = append(uids, string(*e.ToBalanceUID))
+	}
+	return uids
 }
 
 // lockBalanceUIDs takes row locks on the user's balances with the given uids

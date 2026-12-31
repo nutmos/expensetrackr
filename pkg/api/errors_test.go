@@ -20,6 +20,7 @@ func respond(t *testing.T, write func(*gin.Context, error), err error) (int, err
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil) // logged with internal errors
 	write(c, err)
 	var b errorBody
 	if jerr := json.Unmarshal(rec.Body.Bytes(), &b); jerr != nil {

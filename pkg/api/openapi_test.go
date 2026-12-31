@@ -62,7 +62,7 @@ func TestOpenAPIRoutes(t *testing.T) {
 		}
 		for method := range item {
 			switch strings.ToLower(method) {
-			case "get", "put", "post", "patch", "delete":
+			case "get", "head", "put", "post", "patch", "delete":
 				ops = append(ops, strings.ToUpper(method)+" "+p)
 			case "parameters", "servers", "summary", "description":
 			default:
@@ -185,6 +185,10 @@ func TestOpenAPIResponseShapes(t *testing.T) {
 	check("ReportConversion", report.Conversion{})
 	check("BalanceTransactionsReport", report.BalanceTransactions{})
 	check("BalanceMovementReport", report.BalanceMovement{})
+	check("ReportMovementAmounts", report.MovementAmounts{})
+	check("ReportMovementProjection", report.MovementProjection{})
+	check("ReportProjectionAmounts", report.ProjectionAmounts{})
+	check("ReportProjectedPoint", report.ProjectedPoint{})
 	check("ReportMovementPoint", report.MovementPoint{})
 	check("ReportMovementExtreme", report.MovementExtreme{})
 	check("BudgetsReport", report.Budgets{})
@@ -299,6 +303,13 @@ func TestOpenAPIServed(t *testing.T) {
 	}
 	if !bytes.Contains(body(res), []byte("SwaggerUIBundle")) {
 		t.Error("bundle does not define SwaggerUIBundle")
+	}
+
+	// Ours, built from pkg/web/src by `make web`.
+	res = get("/swagger/swagger-initializer.js")
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || !bytes.Contains(body(res), []byte("/api/openapi.yaml")) {
+		t.Errorf("swagger-initializer.js: %d; run `make web`", res.StatusCode)
 	}
 
 	res = get("/swagger/nope.js")

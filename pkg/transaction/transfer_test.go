@@ -109,6 +109,25 @@ func TestConvertTransferKeepsUnchangedConversion(t *testing.T) {
 	}
 }
 
+// A stored to_amount with more decimals than its currency has now cannot be
+// kept: the amount is converted again.
+func TestConvertTransferOtherScale(t *testing.T) {
+	prev := usdTransfer(t, thbBal, "2026-10-10T09:00:00Z")
+	if err := prev.ConvertTransfer(CreateInput{}, usdBal, thbBal, nil, (&stubRate{rateDate: "2026-10-09"}).rate); err != nil {
+		t.Fatal(err)
+	}
+	want := *prev.ToAmountMinor
+	stale, amount := int64(3400005), "3400.005"
+	for _, a := range []*string{&amount, nil} {
+		prev.ToAmountMinor, prev.ToAmount = &stale, a
+		next := usdTransfer(t, thbBal, "2026-10-10T09:00:00Z")
+		r := &stubRate{rateDate: "2026-10-09"}
+		if err := next.ConvertTransfer(CreateInput{}, usdBal, thbBal, &prev, r.rate); err != nil || r.calls != 1 || *next.ToAmountMinor != want {
+			t.Errorf("to_amount %d, calls %d, %v; want %d converted again", *next.ToAmountMinor, r.calls, err, want)
+		}
+	}
+}
+
 func TestConvertTransferRules(t *testing.T) {
 	r := &stubRate{}
 	// Same currency: nothing stored; to_amount must equal amount.

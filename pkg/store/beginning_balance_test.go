@@ -76,7 +76,7 @@ func TestBeginningBalanceRecordedOnCreate(t *testing.T) {
 	} {
 		e := f.beginningOf(c.b)
 		if e.Amount != c.amount || dirOf(e) != c.dir || e.Currency != c.cur || e.Account != c.b.Name || e.Note != "" ||
-			e.CategoryUID != nil || e.ToBalanceUID != nil || !e.AdjustsBalances || e.Version != 1 || !isUUIDv4(string(e.UID)) {
+			e.CategoryUID != nil || e.ToBalanceUID != nil || !e.AdjustsBalances || e.Version != 1 || !isUUIDv7(string(e.UID)) {
 			t.Errorf("%s: %+v (dir %s)", c.b.Name, e, dirOf(e))
 		}
 		if got, _ := f.amount(c.b); got != c.wantValue {

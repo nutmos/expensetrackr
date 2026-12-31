@@ -14,7 +14,7 @@ https://github.com/swagger-api/swagger-ui). License: **Apache-2.0**. See
 | `swagger-ui-bundle.js` | upstream, unmodified (its source-map comment points to a `.map` that is not vendored) |
 | `favicon-16x16.png`, `favicon-32x32.png` | upstream, unmodified |
 | `LICENSE`, `NOTICE` | upstream, unmodified |
-| `index.html`, `swagger-initializer.js` | **ours**: load `/api/openapi.yaml` with `BaseLayout`; no standalone preset, no top bar |
+| `index.html`, `swagger-initializer.js` (built from `pkg/web/src/swagger-initializer.ts` by `make web`) | **ours**: load `/api/openapi.yaml` with `BaseLayout`; no standalone preset, no top bar |
 
 Everything here is embedded into the binary (`pkg/apidoc`) and served under
 `/swagger/`. No CDN is involved, and `validatorUrl` is turned off, so the docs

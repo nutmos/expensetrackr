@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Expense Log</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -16,7 +16,7 @@
       </div>
     </header>
 
-    <!-- Log in (/login) and Create account (/register) pages (router.js). Shown instead of the app when signed out. -->
+    <!-- Log in (/login) and Create account (/register) pages (router.ts). Shown instead of the app when signed out. -->
     <div id="view-login" hidden>
     <section class="card form-card auth-card">
       <h2 id="login-title">Log in</h2>
@@ -56,46 +56,51 @@
     </section>
     </div>
 
+    <!-- On phones this is a bar at the bottom of the screen, without Categories
+         and API docs: Settings links to those (issue #278). -->
     <nav class="tabs" id="app-nav" aria-label="Sections" hidden>
-      <a href="/transactions" id="tab-transactions" class="tab">Transactions</a>
-      <a href="/balances" id="tab-balances" class="tab">Balances</a>
+      <a href="/transactions" id="tab-transactions" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>Transactions</a>
+      <a href="/balances" id="tab-balances" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v12H3z"/><path d="M3 11h18"/><path d="M15 15h3"/></svg>Balances</a>
       <a href="/categories" id="tab-categories" class="tab">Categories</a>
-      <a href="/reports" id="tab-reports" class="tab">Reports</a>
-      <a href="/settings" id="tab-settings" class="tab">Settings</a>
+      <a href="/reports" id="tab-reports" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-8"/><path d="M12 20V4"/><path d="M19 20v-5"/></svg>Reports</a>
+      <a href="/settings" id="tab-settings" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9"/><path d="M17 8h3"/><path d="M4 16h3"/><path d="M11 16h9"/><path d="M13 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/><path d="M7 16a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/></svg>Settings</a>
       <a href="/swagger/" target="_blank" rel="noopener" class="tab tab-docs">API docs</a>
     </nav>
 
-    <!-- Views: the router (router.js) shows exactly one, chosen from the URL path. -->
+    <!-- Views: the router (router.ts) shows exactly one, chosen from the URL path. -->
 
     <!-- /transactions (and /): browse only -->
     <div id="view-transactions" class="view" hidden>
     <section class="card">
       <div class="list-header">
         <h2>Transactions</h2>
-        <form id="filter-form" class="filters">
-          <label class="filter-search">Search <input type="search" id="filter-q" maxlength="200" placeholder="Note, balance, category, amount…" title="Every word must appear in the note, a balance name, the category name, the import reference, the type or a currency; a number also matches the amount" autocomplete="off"></label>
-          <label>From <input type="date" id="filter-from"></label>
-          <label>To <input type="date" id="filter-to"></label>
-          <label>Type
-            <select id="filter-type">
-              <option value="">All</option>
-              <option value="expense">Expense</option>
-              <option value="income">Income</option>
-              <option value="transfer">Transfer</option>
-              <option value="asset_purchase">Asset Purchase</option>
-              <option value="return_on_investment">Return on Investment</option>
-              <option value="asset_sale">Asset Sale</option>
-              <option value="repay_debt">Repay Debt</option>
-              <option value="balance_adjustment">Balance Adjustment</option>
-              <option value="beginning_balance">Beginning Balance</option>
-            </select>
-          </label>
-          <button type="submit" class="secondary">Filter</button>
-          <button type="button" id="filter-clear" class="secondary">Clear</button>
-        </form>
         <a href="/transactions/new" id="tx-add-btn" class="button add-btn" title="Add a transaction">+ Add transaction</a>
       </div>
-      <p id="flash-transactions" class="flash" role="status" hidden></p>
+      <nav class="tx-status" aria-label="Recorded or planned">
+        <a href="/transactions" id="tx-recorded" class="report-tab">Recorded</a>
+        <a href="/transactions?status=planned" id="tx-planned" class="report-tab">Planned <span id="tx-past" class="badge past-due" hidden></span></a>
+      </nav>
+      <form id="filter-form" class="filters tx-filters" role="search" aria-label="Filter transactions">
+        <label class="filter-search">Search <input type="search" id="filter-q" maxlength="200" placeholder="Search" title="Every word must appear in the note, a balance name, the category, the type, a currency or the import reference; a number also matches the amount" autocomplete="off"></label>
+        <label>From <input type="date" id="filter-from"></label>
+        <label>To <input type="date" id="filter-to"></label>
+        <label>Type
+          <select id="filter-type">
+            <option value="">All</option>
+            <option value="expense">Expense</option>
+            <option value="income">Income</option>
+            <option value="transfer">Transfer</option>
+            <option value="asset_purchase">Asset Purchase</option>
+            <option value="return_on_investment">Return on Investment</option>
+            <option value="asset_sale">Asset Sale</option>
+            <option value="repay_debt">Repay Debt</option>
+            <option value="balance_adjustment">Balance Adjustment</option>
+            <option value="beginning_balance">Beginning Balance</option>
+          </select>
+        </label>
+        <button type="button" id="filter-clear" class="link-btn">Clear filters</button>
+      </form>
+      <p id="flash-transactions" class="flash" role="status" tabindex="-1" hidden></p>
       <p id="list-status" class="muted"></p>
       <div class="table-wrap">
         <table id="transaction-table">
@@ -108,10 +113,10 @@
               <th>Account</th>
               <th>Category</th>
               <th>Note</th>
+              <th id="tx-posting-head" hidden>Posting</th>
               <th></th>
             </tr>
           </thead>
-          <tbody></tbody>
         </table>
       </div>
       <p class="load-more"><button type="button" id="tx-load-more" class="secondary" hidden>Load more</button></p>
@@ -135,10 +140,14 @@
           <a class="type-choice" href="/transactions/new?type=repay_debt"><strong>Repay Debt</strong><span class="muted">Pay down a credit card or loan from an account</span></a>
         </div>
       </div>
-      <h2 id="form-title">Add a transaction</h2>
+      <div class="form-head">
+        <h2 id="form-title">Add a transaction</h2>
+        <button type="button" class="linklike" id="type-change">Change type</button>
+      </div>
+      <p class="muted small" id="type-hint" hidden></p>
       <form id="transaction-form" novalidate>
-        <div class="grid">
-          <label>Type
+        <div class="form-stack">
+          <label id="type-field" hidden>Type
             <select id="type" name="type">
               <option value="expense">Expense</option>
               <option value="income">Income</option>
@@ -150,10 +159,19 @@
               <option value="balance_adjustment" hidden disabled>Balance Adjustment</option>
               <option value="beginning_balance" hidden disabled>Beginning Balance</option>
             </select>
-            <small class="muted" id="type-hint" hidden>A balance adjustment keeps its type.</small>
             <small class="err" data-for="type"></small>
           </label>
-          <label><span id="balance-label">Payment account</span>
+          <div class="field" id="amount-field">
+            <label for="amount" class="field-label" id="amount-label">Amount</label>
+            <input id="amount" data-calc="keypad" name="amount" type="text" inputmode="decimal" placeholder="120.50" autocomplete="off" required aria-describedby="currency-line">
+            <small class="muted" id="currency-line"><span id="currency-source"></span> <button type="button" class="linklike" id="currency-change">Change currency</button></small>
+            <small class="err" data-for="amount"></small>
+            <label id="currency-field" hidden>Currency
+              <select id="currency" name="currency" required><option value="">Select a currency…</option></select>
+            </label>
+            <small class="err" data-for="currency"></small>
+          </div>
+          <label id="balance-field"><span id="balance-label">Payment account</span>
             <select id="balance_uid" name="balance_uid" required>
               <option value="">Select a balance…</option>
             </select>
@@ -167,14 +185,6 @@
             </select>
             <small class="muted" id="direction-hint"></small>
             <small class="err" data-for="adjustment_direction"></small>
-          </label>
-          <label><span id="amount-label">Amount</span>
-            <input id="amount" data-calc="keypad" name="amount" type="text" inputmode="decimal" placeholder="120.50" autocomplete="off" required>
-            <small class="err" data-for="amount"></small>
-          </label>
-          <label>Currency
-            <select id="currency" name="currency" required><option value="">Select a currency…</option></select>
-            <small class="err" data-for="currency"></small>
           </label>
           <label id="category-field"><span id="category-label">Category</span>
             <select id="category_uid" name="category_uid" required>
@@ -196,13 +206,13 @@
           <div class="field" id="entire-field" hidden>
             <span class="field-label">Entire asset sale</span>
             <label class="inline-check"><input type="checkbox" id="entire_asset_sale" name="entire_asset_sale"> Sold the whole asset</label>
-            <small class="muted">Fills in the principal with the asset’s current amount (you can still change it). The asset is hidden from your balances after saving; it can be shown again from Balances.</small>
+            <small class="muted">Fills in the principal with the asset’s current amount (you can still change it). The asset is hidden from your balances once the sale is recorded; it can be shown again from Balances.</small>
             <small class="err" data-for="entire_asset_sale"></small>
           </div>
           <div class="field" id="close-field" hidden>
             <span class="field-label">Close the account</span>
             <label class="inline-check"><input type="checkbox" id="close_account" name="close_account"> Last repayment: close this account</label>
-            <small class="muted">Fills in the principal with the remaining debt (you can still change it). The card or loan is hidden from your balances after saving; it can be shown again from Balances.</small>
+            <small class="muted">Fills in the principal with the remaining debt (you can still change it). The card or loan is hidden from your balances once the repayment is recorded; it can be shown again from Balances.</small>
             <small class="err" data-for="close_account"></small>
           </div>
           <label id="to-field" hidden><span id="to-label">To (destination)</span>
@@ -215,6 +225,8 @@
           <label id="fx-field" hidden><span>Received amount (<span id="fx-currency"></span>)</span>
             <input id="to_amount" data-calc="keypad" name="to_amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Amount received">
             <small class="muted"><span id="fx-rate"></span> <button type="button" class="linklike" id="fx-reset" hidden>Use market rate</button></small>
+            <small class="muted" id="fx-note">Market rates are ECB reference rates from <a href="https://frankfurter.dev" target="_blank" rel="noopener">Frankfurter</a> (or <a href="https://github.com/fawazahmed0/exchange-api" target="_blank" rel="noopener">currency-api</a> for currencies the ECB does not publish). Type the amount yourself to use your own rate.</small>
+            <small class="muted" id="fx-planned" hidden>For a planned transfer this is an estimate: the market rate is looked up again when it is posted. An amount you typed is kept.</small>
             <span id="fx-conv" class="fx-conv" hidden aria-live="polite"></span>
             <small class="err" data-for="to_amount"></small>
             <small class="err" data-for="to_currency"></small>
@@ -261,23 +273,35 @@
                 <input id="spent_time" name="spent_time" type="time" step="60" required aria-label="Time (hour and minute)">
                 <span class="picker-text" aria-hidden="true"></span>
               </span>
+              <button type="button" class="linklike now-link" id="now-btn" aria-label="Set date and time to now">Now</button>
             </div>
             <small class="muted" id="spent-at-preview"></small>
             <small class="err" data-for="spent_at"></small>
           </div>
+          <div class="field" id="planned-field" hidden>
+            <label class="inline-check planned-switch"><input type="checkbox" id="planned" aria-describedby="planned-hint"> Planned</label>
+            <small class="muted" id="planned-hint">For something that has not happened yet: the balances stay as they are until it is posted.</small>
+            <small class="err" data-for="status"></small>
+            <fieldset id="planned-choice" hidden>
+              <legend>On the date</legend>
+              <label class="inline-check"><input type="radio" name="auto_post" id="auto_post" value="true" checked> Post automatically</label>
+              <label class="inline-check"><input type="radio" name="auto_post" id="manual_post" value="false"> I’ll confirm it</label>
+              <small class="err" data-for="auto_post"></small>
+            </fieldset>
+          </div>
+          <label>Note (optional)
+            <input id="note" name="note" type="text" maxlength="1000" placeholder="Lunch with team">
+            <small class="err" data-for="note"></small>
+          </label>
         </div>
-        <label>Note (optional)
-          <input id="note" name="note" type="text" maxlength="1000" placeholder="Lunch with team">
-          <small class="err" data-for="note"></small>
-        </label>
-        <p class="muted small" id="auto-adjust-note">Saving updates the selected balance(s) automatically: an expense lowers an account’s balance or raises a card’s debt, income raises a balance, a transfer moves the amount from source to destination, an asset purchase pays like an expense and raises the asset’s value, an asset sale lowers the asset’s value by the principal and credits the account with the principal plus the gain (or minus the loss), a debt repayment lowers the account’s balance by the principal plus any interest and fees, and the card’s or loan’s debt by the principal. The currency must match the (source) balance’s currency; a transfer between balances in different currencies credits the received amount, converted at the ECB reference rate from <a href="https://frankfurter.dev" target="_blank" rel="noopener">Frankfurter</a> (or, for currencies the ECB does not publish, the <a href="https://github.com/fawazahmed0/exchange-api" target="_blank" rel="noopener">currency-api</a>) unless you type it yourself. Editing a balance adjustment or beginning balance moves its balance by the difference.</p>
+        <p class="muted small" id="auto-adjust-note" aria-live="polite"></p>
         <div class="conflict" id="conflict" role="alert" hidden>
           <p class="conflict-msg"></p>
           <button type="button" class="conflict-reload">Reload latest transaction</button>
         </div>
         <div class="actions">
           <button type="submit" id="submit-btn">Save transaction</button>
-          <button type="button" id="now-btn" class="secondary">Set time to now</button>
+          <button type="button" id="confirm-btn" class="secondary" hidden>Confirm…</button>
           <button type="button" id="cancel-btn" class="secondary">Cancel</button>
           <button type="button" id="delete-btn" class="danger" hidden>Delete</button>
           <span id="form-status" role="status"></span>
@@ -285,6 +309,24 @@
       </form>
     </section>
     </div>
+
+    <!-- Confirm a planned transaction, from the list or its edit page -->
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-msg">
+      <form id="confirm-form" novalidate>
+        <h3 id="confirm-title">Confirm transaction?</h3>
+        <p id="confirm-msg"></p>
+        <label>Date it happened
+          <input type="date" id="confirm-date" aria-describedby="confirm-when confirm-note">
+        </label>
+        <p class="muted small" id="confirm-when" aria-live="polite"></p>
+        <p class="muted small" id="confirm-note"></p>
+        <p id="confirm-error" class="error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" id="confirm-submit">Confirm</button>
+          <button type="button" id="confirm-cancel" class="secondary">Cancel</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- /balances: browse only -->
     <div id="view-balances" class="view" hidden>
@@ -379,7 +421,8 @@
             <small class="err" data-for="type"></small>
           </label>
           <label>Base currency
-            <select id="b-currency" name="currency" required><option value="">Select a currency…</option></select>
+            <select id="b-currency" name="currency" required aria-describedby="b-currency-hint"><option value="">Select a currency…</option></select>
+            <small class="muted" id="b-currency-hint" hidden>Reports and budgets will use this currency too. You can change that in Settings.</small>
             <small class="err" data-for="currency"></small>
           </label>
           <label class="asset-only">Balance
@@ -418,6 +461,7 @@
     <!-- /categories: browse only -->
     <div id="view-categories" class="view" hidden>
     <section class="card">
+      <p class="back phone-only"><a href="/settings" class="back-link">← Settings</a></p>
       <div class="list-header">
         <h2>Categories</h2>
         <a href="/categories/new" id="c-add-btn" class="button add-btn" title="Add a category">+ Add category</a>
@@ -473,6 +517,11 @@
 
     <!-- /settings: the signed-in user's preferences -->
     <div id="view-settings" class="view" hidden>
+    <!-- Phones only: the sections the bottom bar has no room for (issue #278). -->
+    <nav class="card more-links" aria-label="More">
+      <a href="/categories">Categories</a>
+      <a href="/swagger/" target="_blank" rel="noopener">API docs</a>
+    </nav>
     <section class="card form-card">
       <h2>Settings</h2>
       <p class="muted">Your personal preferences. Other users have their own.</p>
@@ -507,7 +556,7 @@
           </label>
           <label>New password
             <input id="p-new" name="new_password" type="password" autocomplete="new-password" required minlength="8">
-            <small class="muted">8 to 72 bytes.</small>
+            <small class="muted">At least 8 characters.</small>
             <small class="err" data-for="new_password"></small>
           </label>
           <label>Repeat new password
@@ -571,53 +620,75 @@
     </section>
     </div>
 
-    <!-- /reports/<id> (reports.js): read-only summaries with bar charts. -->
+    <!-- /reports/<id> (reports.ts): read-only summaries with bar charts. -->
     <div id="view-reports" class="view" hidden>
     <section class="card">
       <div class="list-header">
         <h2>Reports</h2>
+        <button type="button" id="rb-export" class="secondary" disabled title="Opens the print dialog: choose “Save as PDF”">Export PDF</button>
       </div>
       <nav class="report-tabs" id="report-tabs" aria-label="Report type"></nav>
 
       <div id="report-income-expense" class="report" hidden>
         <form id="r-filter-form" class="filters report-filters">
-          <label>From <input type="date" id="r-from"></label>
-          <label>To <input type="date" id="r-to"></label>
-          <button type="submit" class="secondary">Show</button>
           <span class="report-presets">
             <button type="button" class="secondary" data-preset="this-month">This month</button>
             <button type="button" class="secondary" data-preset="last-month">Last month</button>
             <button type="button" class="secondary" data-preset="this-year">This year</button>
             <button type="button" class="secondary" data-preset="all">All time</button>
           </span>
+          <label>From <input type="date" id="r-from"></label>
+          <label>To <input type="date" id="r-to"></label>
         </form>
-        <p class="muted small">Expenses (including the interest and fees of debt repayments and losses on asset sales), and income including returns on investment and gains on asset sales. Transfers, asset purchases, the principal of debt repayments and asset sales, and balance adjustments are not counted. "All currencies" adds every currency up in your base currency (Settings) at current exchange rates; each currency is then shown separately, unconverted.</p>
+        <div class="report-help">
+          <p class="muted small">Income and expenses in the chosen dates, by category.</p>
+          <details class="muted small"><summary>What’s counted</summary>
+            <p>Expenses include the interest and fees of debt repayments and losses on asset sales; income includes returns on investment and gains on asset sales. Transfers, asset purchases, the principal of debt repayments and asset sales, and balance adjustments are not counted.</p>
+            <p>“All currencies” adds every currency up in your base currency (Settings) at the exchange rate of each day; each currency is then shown separately, unconverted.</p>
+          </details>
+        </div>
       </div>
 
       <div id="report-assets-liabilities" class="report" hidden>
-        <p class="muted small">Current balances of assets (payment accounts, other assets) and debts of liabilities (credit cards, other liabilities). "All currencies" adds every currency up in your base currency (Settings) at current exchange rates; each currency is then shown separately, unconverted.</p>
+        <div class="report-help">
+          <p class="muted small">What you own and what you owe now, by balance.</p>
+          <details class="muted small"><summary>What’s counted</summary>
+            <p>Assets are payment accounts and other assets; liabilities are the debts of credit cards and other liabilities. Hidden balances are left out.</p>
+            <p>“All currencies” adds every currency up in your base currency (Settings) at the latest exchange rates; each currency is then shown separately, unconverted.</p>
+          </details>
+        </div>
       </div>
 
       <div id="report-balance-transactions" class="report" hidden>
         <form id="rb-filter-form" class="filters report-filters">
-          <label>Balance <select id="rb-balance" required></select></label>
-          <label>From <input type="date" id="rb-from"></label>
-          <label>To <input type="date" id="rb-to"></label>
-          <button type="submit" class="secondary">Show</button>
           <span class="report-presets">
             <button type="button" class="secondary" data-preset="this-month">This month</button>
             <button type="button" class="secondary" data-preset="last-month">Last month</button>
             <button type="button" class="secondary" data-preset="this-year">This year</button>
             <button type="button" class="secondary" data-preset="all">All time</button>
           </span>
-          <button type="button" id="rb-export" disabled title="Opens the print dialog: choose “Save as PDF”">Export PDF</button>
+          <label>Balances <select id="rb-balance" multiple></select></label>
+          <label>From <input type="date" id="rb-from"></label>
+          <label>To <input type="date" id="rb-to"></label>
         </form>
-        <p class="muted small">Every transaction that moved the balance, oldest first, in the balance's currency. For a credit card or other liability, “In” lowers the debt (payments) and “Out” raises it (charges). Export PDF opens the print dialog: choose “Save as PDF”.</p>
+        <div class="report-help">
+          <p class="muted small">Every transaction that moved the balance, oldest first, in its currency.</p>
+          <details class="muted small"><summary>How to read it</summary>
+            <p>Pick several balances (or Select all) to get a summary row for each, then a statement per balance. For a credit card or other liability, “In” lowers the debt (payments) and “Out” raises it (charges).</p>
+            <p>Export PDF opens the print dialog: choose “Save as PDF”.</p>
+          </details>
+        </div>
       </div>
 
       <div id="report-balance-movement" class="report" hidden>
         <form id="rm-filter-form" class="filters report-filters">
-          <label>Balance <select id="rm-balance" required></select></label>
+          <span class="report-presets">
+            <button type="button" class="secondary" data-preset="this-month">This month</button>
+            <button type="button" class="secondary" data-preset="last-month">Last month</button>
+            <button type="button" class="secondary" data-preset="this-year">This year</button>
+            <button type="button" class="secondary" data-preset="all">All time</button>
+          </span>
+          <label>Balances <select id="rm-balance" multiple></select></label>
           <label>From <input type="date" id="rm-from"></label>
           <label>To <input type="date" id="rm-to"></label>
           <label>Every <select id="rm-interval">
@@ -626,28 +697,30 @@
             <option value="week">Week</option>
             <option value="month">Month</option>
           </select></label>
-          <button type="submit" class="secondary">Show</button>
-          <span class="report-presets">
-            <button type="button" class="secondary" data-preset="this-month">This month</button>
-            <button type="button" class="secondary" data-preset="last-month">Last month</button>
-            <button type="button" class="secondary" data-preset="this-year">This year</button>
-            <button type="button" class="secondary" data-preset="all">All time</button>
-          </span>
         </form>
-        <p class="muted small">The balance at the end of each day, week (Monday to Sunday) or month, in the balance's currency. For a credit card or other liability the line is the debt. “Auto” picks days for up to two months, weeks for up to two years, then months.</p>
+        <div class="report-help">
+          <p class="muted small">The balance at the end of each day, week or month, in your base currency.</p>
+          <details class="muted small"><summary>How to read it</summary>
+            <p>Pick several balances to compare them on one chart, with a line per balance. Balances in other currencies are converted at the latest exchange rate for the whole range, so a line moves only when money does. If a rate is missing, each currency gets its own chart. For a credit card or other liability the line is the debt. A dashed line shows where planned transactions take the balance from today; the lowest amount given with it (for a debt, the highest) is by day, whatever “Every” is. Weeks run Monday to Sunday; “Auto” picks days for up to two months, weeks for up to two years, then months.</p>
+          </details>
+        </div>
       </div>
 
       <div id="report-budgets" class="report" hidden>
         <form id="rbu-filter-form" class="filters report-filters">
-          <label>Month <input type="month" id="rbu-month" required></label>
-          <button type="submit" class="secondary">Show</button>
           <span class="report-presets">
             <button type="button" class="secondary" data-month="-1" aria-label="Previous month">← Previous</button>
             <button type="button" class="secondary" data-month="0">This month</button>
             <button type="button" class="secondary" data-month="1" aria-label="Next month">Next →</button>
           </span>
+          <label>Month <input type="month" id="rbu-month" required></label>
         </form>
-        <p class="muted small">What you spent in each expense category with a monthly budget, counted like the expenses of “Income &amp; expenses” (split parts under their own category, debt interest and fees, losses on asset sales). Expenses in another currency are converted into the budget's currency. Set a budget when you <a href="/categories">add or edit a category</a>.</p>
+        <div class="report-help">
+          <p class="muted small">Spending in the chosen month in each category with a budget. Set budgets when you <a href="/categories">add or edit a category</a>.</p>
+          <details class="muted small"><summary>What’s counted</summary>
+            <p>Expenses are counted like in “Income &amp; expenses”: split parts under their own category, debt interest and fees, and losses on asset sales. Expenses in another currency are converted into the budget’s currency at the exchange rate of the day they were spent. Planned expenses of the month are counted the same way, but shown apart from what is spent.</p>
+          </details>
+        </div>
       </div>
 
       <p id="report-status" class="muted" role="status"></p>
@@ -662,13 +735,6 @@
     </section>
     </div>
   </main>
-  <script src="/static/router.js"></script>
-  <script src="/static/calc.js"></script>
-  <script src="/static/combobox.js"></script>
-  <script src="/static/transactions.js"></script>
-  <script src="/static/balances.js"></script>
-  <script src="/static/categories.js"></script>
-  <script src="/static/settings.js"></script>
-  <script src="/static/reports.js"></script>
+  <script src="/static/app.js"></script>
 </body>
 </html>

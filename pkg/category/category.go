@@ -32,7 +32,7 @@ func ParseType(s string) (Type, bool) {
 
 // Category is a stored category record.
 type Category struct {
-	UID         common_type.UID `json:"uid"` // server-assigned UUID v4; immutable
+	UID         common_type.UID `json:"uid"` // server-assigned UUID v7; immutable
 	Name        string          `json:"name"`
 	Type        Type            `json:"type"`
 	Description string          `json:"description"`

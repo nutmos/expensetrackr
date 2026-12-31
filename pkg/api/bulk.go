@@ -177,6 +177,9 @@ func (s *Server) bulkCreateTransactions(c *gin.Context) {
 				internalError(c, r.Err)
 				return
 			}
+			if !fxDown && !fxBadUpstream { // once per request, not per item
+				logFXFailure(c, r.Err)
+			}
 			fxDown = fxDown || errors.Is(r.Err, fx.ErrUnavailable)
 			fxBadUpstream = fxBadUpstream || errors.Is(r.Err, fx.ErrBadUpstream)
 			res.Error = &be

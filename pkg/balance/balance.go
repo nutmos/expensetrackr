@@ -25,7 +25,7 @@ const (
 // and over_limit.
 type Balance struct {
 	ID             int64           `json:"-"`   // internal row id; the API identifies balances by UID
-	UID            common_type.UID `json:"uid"` // server-assigned UUID v4; immutable
+	UID            common_type.UID `json:"uid"` // server-assigned UUID v7; immutable
 	Name           string          `json:"name"`
 	Type           Type            `json:"type"`
 	Kind           Kind            `json:"kind"`     // "asset" or "liability" (derived from type)

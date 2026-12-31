@@ -128,7 +128,8 @@ type BulkOutcome struct {
 	// Committed is true when the writes were kept (not a dry run and not an
 	// atomic batch with failures).
 	Committed bool
-	// Balances are the balances touched by created/valid items, as they are
+	// Balances are the balances moved by created/valid items (planned items
+	// move none), as they are
 	// (or, for a dry run / rolled-back batch, would be) after the batch, in
 	// first-touched order.
 	Balances []balance.Balance
@@ -144,9 +145,21 @@ type BulkOutcome struct {
 // batch and is returned, whatever the options. No network calls happen here: FX rates
 // must already be resolved on the items.
 func (s *Store) CreateBulk(ctx context.Context, userUID string, items []BulkItem, opts BulkOptions) (BulkOutcome, error) {
-	out := BulkOutcome{Results: make([]BulkResult, len(items))}
+	var out BulkOutcome
 	rolledBack := false
 	err := s.inTx(ctx, "bulk insert", func(tx *sql.Tx) error {
+		out = BulkOutcome{Results: make([]BulkResult, len(items))} // inTx may run this again
+		// Lock the balances of the whole batch up front: item by item, two
+		// batches could each hold a balance the other needs next.
+		var refs []*transaction.Transaction
+		for i := range items {
+			if items[i].Err == nil {
+				refs = append(refs, &items[i].Tx)
+			}
+		}
+		if _, err := lockBalances(ctx, tx, userUID, refs...); err != nil {
+			return fmt.Errorf("bulk insert: %w", err)
+		}
 		now := s.nowRFC3339()
 		failed := 0
 		var touched []string
@@ -230,8 +243,10 @@ func (s *Store) CreateBulk(ctx context.Context, userUID string, items []BulkItem
 			if opts.DryRun {
 				r.Status = BulkValid
 			}
-			for _, ef := range next.Effects() {
-				touch(string(ef.BalanceUID))
+			if next.AdjustsBalances {
+				for _, ef := range next.Effects() {
+					touch(string(ef.BalanceUID))
+				}
 			}
 		}
 		for _, uid := range touched {
@@ -251,7 +266,7 @@ func (s *Store) CreateBulk(ctx context.Context, userUID string, items []BulkItem
 		return nil
 	})
 	if err != nil {
-		return out, err
+		return BulkOutcome{}, err
 	}
 	out.Committed = !rolledBack
 	return out, nil

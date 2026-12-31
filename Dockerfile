@@ -7,23 +7,33 @@
 # it. Pure Go (CGO off), so the final image is a small Alpine with only the
 # binary, CA certificates (Frankfurter is HTTPS) and wget for the health check.
 
+# Base images are pinned by digest; Dependabot updates the tag and digest
+# together.
+#
 # The build stage runs on the build machine's own platform and cross-compiles
 # for the target (TARGETOS/TARGETARCH, set by BuildKit), so a multi-platform
-# build (.github/workflows/publish-image.yml: linux/amd64 + linux/arm64)
+# build (.github/workflows/ci.yml: linux/amd64 + linux/arm64)
 # compiles natively instead of under emulation.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 # Dependencies first, so code changes don't re-download modules.
 COPY go.mod go.sum ./
 RUN go mod download
+COPY Makefile ./
 COPY cmd ./cmd
 COPY pkg ./pkg
-RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/expense-server ./cmd/server \
+# The web page's scripts (TypeScript), bundled with esbuild (a Go tool).
+RUN apk add --no-cache make && make web
+# The commit being built, reported by GET /api/readyz. .git is not in the build
+# context, so it has to be passed in: --build-arg REVISION=$(git rev-parse HEAD).
+# Declared this late so that a new commit doesn't rebuild the layers above.
+ARG REVISION=""
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.revision=$REVISION" -o /out/expense-server ./cmd/server \
  && GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/expense-mcp ./cmd/mcp
 
-FROM alpine:3.22
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 RUN apk add --no-cache ca-certificates \
  && adduser -D -H -u 10001 expense
 COPY --from=build /out/expense-server /usr/local/bin/expense-server

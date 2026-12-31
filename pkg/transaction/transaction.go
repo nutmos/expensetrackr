@@ -179,8 +179,11 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	fieldsErr := validate.Fields{}
 	var exp Transaction
 
+	// cur is the normalized currency even when it is invalid, so later checks
+	// (validateForeign) compare against what the user sent.
+	cur := money.NormalizeCode(in.Currency)
 	fieldsErr.AddErr("currency", exp.SetCurrency(in.Currency))
-	exponent, known := money.MinorUnits(exp.Currency)
+	exponent, known := money.MinorUnits(cur)
 
 	// With splits, amount may be omitted: it is their sum (validateSplits).
 	splitAmount := len(in.Splits) > 0 && strings.TrimSpace(string(in.Amount)) == ""
@@ -279,7 +282,7 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	}
 
 	if okType {
-		validateForeign(in, tt, exp.Currency, fieldsErr, &exp)
+		validateForeign(in, tt, cur, fieldsErr, &exp)
 	}
 
 	dir := ""
@@ -297,6 +300,17 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	} else {
 		d := Direction(dir)
 		exp.AdjustmentDirection = &d
+	}
+
+	// An omitted status stays "" until ResolveStatus.
+	if in.Status != nil {
+		if st := Status(helper.Normalize(*in.Status)); st != "" && !st.Valid() {
+			fieldsErr.Add("status", fmt.Sprintf("must be one of: %s, %s", Posted, Planned))
+		} else if st == Planned && okType && !tt.CanBePlanned() {
+			fieldsErr.Add("status", "cannot be planned for "+article(tt)+" "+strings.ReplaceAll(string(tt), "_", " "))
+		} else {
+			exp.Status = st
+		}
 	}
 
 	var msg string
@@ -324,6 +338,25 @@ func (in CreateInput) validate(fixed Type) (Transaction, error) {
 	return exp, nil
 }
 
+// ResolveStatus fills e.Status and e.AutoPost from in, a validated request, and
+// prev, the stored transaction on PUT (nil on create). Call it before
+// ConvertTransfer, which needs to know whether e is being posted.
+func (e *Transaction) ResolveStatus(in CreateInput, prev *Transaction) {
+	if e.Status == "" {
+		e.Status = Posted
+		if prev != nil {
+			e.Status = prev.Status
+		}
+	}
+	if e.Status != Planned {
+		e.AutoPost = false
+	} else if in.AutoPost != nil {
+		e.AutoPost = *in.AutoPost
+	} else {
+		e.AutoPost = prev == nil || prev.Status != Planned || prev.AutoPost
+	}
+}
+
 // errForeignTypes is the message for foreign_amount / foreign_currency sent
 // with a type that does not allow them.
 const errForeignTypes = "is only allowed when type is expense, income, asset_purchase or return_on_investment"
@@ -334,7 +367,7 @@ const errForeignTypes = "is only allowed when type is expense, income, asset_pur
 // fieldsErr; a valid pair is set on exp.
 func validateForeign(in CreateInput, tt Type, cur string, fieldsErr validate.Fields, exp *Transaction) {
 	rawAmt := strings.TrimSpace(string(in.ForeignAmount))
-	fc := strings.ToUpper(strings.TrimSpace(in.ForeignCurrency))
+	fc := money.NormalizeCode(in.ForeignCurrency)
 	if rawAmt == "" && fc == "" {
 		return
 	}
@@ -351,10 +384,10 @@ func validateForeign(in CreateInput, tt Type, cur string, fieldsErr validate.Fie
 		fieldsErr.Add("foreign_currency", "is required when foreign_amount is set")
 		return
 	}
-	exponent, known := money.MinorUnits(fc)
+	_, exponent, msg := money.ParseCurrency(in.ForeignCurrency)
+	known := msg == ""
 	if !known {
-		fieldsErr.Add("foreign_currency",
-			fmt.Sprintf("%q is not a recognised ISO 4217 currency code", in.ForeignCurrency))
+		fieldsErr.Add("foreign_currency", msg)
 	} else if fc == cur {
 		fieldsErr.Add("foreign_currency",
 			"must differ from currency (omit foreign_amount and foreign_currency for a transaction in its own currency)")
@@ -721,24 +754,25 @@ func (e *Transaction) AttachCategory(c category.Category) error {
 	return nil
 }
 
-func (e *Transaction) SetCurrency(cur string) error {
-	cur = strings.ToUpper(strings.TrimSpace(cur))
-	if cur == "" {
-		return fmt.Errorf("is required")
-	}
-
-	known := money.KnownCurrency(cur)
-	if !known {
-		return fmt.Errorf("%q is not a recognised ISO 4217 currency code", cur)
+// SetCurrency sets e.Currency to raw, trimmed and upper-cased, when it is a
+// known ISO 4217 code. Otherwise it returns the currency field's problem and
+// leaves e unchanged.
+func (e *Transaction) SetCurrency(raw string) error {
+	cur, _, msg := money.ParseCurrency(raw)
+	if msg != "" {
+		return errors.New(msg)
 	}
 
 	e.Currency = cur
 	return nil
 }
 
+// SetBalanceUID sets e.BalanceUID to uid, normalized, when it is a valid
+// UID. Otherwise it returns the balance_uid field's problem and leaves e
+// unchanged.
 func (e *Transaction) SetBalanceUID(uid string) error {
 	nUID := common_type.NormalizeUID(uid)
-	if uid == "" {
+	if nUID == "" {
 		return errors.New("is required")
 	}
 

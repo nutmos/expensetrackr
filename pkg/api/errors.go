@@ -2,7 +2,7 @@ package api
 
 import (
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 
 	"github.com/nutmos/expensetrackr/pkg/fx"
@@ -79,6 +79,7 @@ func writeError(c *gin.Context, err error, resource string, cases ...errorCase) 
 	for _, list := range [][]errorCase{cases, sharedErrorCases} {
 		for _, ec := range list {
 			if errors.Is(err, ec.target) {
+				logFXFailure(c, err)
 				c.JSON(ec.status, ec.body(err))
 				return
 			}
@@ -103,7 +104,7 @@ func writeNotFound(c *gin.Context, resource string) {
 }
 
 func internalError(c *gin.Context, err error) {
-	log.Printf("internal error: %v", err)
+	requestLogger(c).ErrorContext(c.Request.Context(), "internal error", slog.Any("error", err))
 	c.JSON(http.StatusInternalServerError, errorBody{Error: "internal server error"})
 }
 
@@ -116,7 +117,7 @@ func writeTransactionError(c *gin.Context, err error) {
 
 // balanceErrorCases: 409 currency change while in use. (Balance names may
 // repeat since schema v2.)
-// (Version conflicts are answered by balanceConflict, which needs the store.)
+// (Version conflicts are answered by Server.balances().conflict, which needs the store.)
 var balanceErrorCases = []errorCase{
 	{store.ErrBalanceInUse, http.StatusConflict, withText("balance_in_use",
 		map[string]string{"currency": "cannot change while transactions reference this balance (no exchange-rate conversion)"})},

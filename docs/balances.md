@@ -54,13 +54,45 @@ The code is `transaction.Effects` (signs) and
   but a transaction left from an older version may still reference a deleted
   balance; its part of the reversal is skipped. The other balance is still
   adjusted.
-- **`adjusts_balances`:** every transaction has `"adjusts_balances": true`,
+- **`adjusts_balances`:** every posted transaction has `"adjusts_balances": true`,
   Balance Adjustment rows (§2) included: their change is already in the
   balance (the manual edit set it), so editing or deleting one moves the
   balance like any other transaction. (Until schema v5 adjustments had
   `false` and could not be changed.)
 
-Cross-currency transfers: the source changes by `amount` (source currency)
+### Planned transactions
+
+A **planned** transaction (`"status": "planned"`, see
+[planned-transactions.md](planned-transactions.md)) has not happened yet, so it
+has `"adjusts_balances": false` and moves nothing. Set `status` with POST, PUT or
+bulk import ([api.md](api.md)).
+
+- **Create, edit, delete while planned:** no balance changes, and no balance's
+  version goes up. The balances and currencies are still checked, with the
+  same 422 errors as below.
+- **Planned → posted:** the full effect is applied, as if it had just been
+  created. **Posted → planned:** the full effect is reversed.
+- **Confirmed by the user:** `POST /api/transactions/:uid/confirm` posts it now
+  ([api.md](api.md)). Confirming a posted one changes nothing, so the effect
+  is applied once.
+- **Only when posted** does it hide a balance (`close_account`,
+  `entire_asset_sale`) or move a beginning balance back (§2a). Planning it
+  again undoes neither.
+- **Posted by the server:** with `auto_post`, a job in the server (at startup,
+  then every minute) posts it once `spent_at` has arrived, keeping `spent_at`
+  and everything else. It is an ordinary versioned update, so one that was
+  edited, made manual, confirmed or deleted meanwhile is left alone, and two
+  servers post it once. If it cannot be posted it stays planned, the server
+  logs its uid and the reason (no amounts, names or notes), and it is retried
+  after 1 minute, then at doubling intervals up to 1 hour; editing it retries
+  at once. A disabled user's transactions wait until the account is active.
+- **It still uses its balances and category:** a balance's currency cannot
+  change and a category cannot be deleted because of it, and deleting a
+  balance deletes it.
+
+### Cross-currency transfers
+
+The source changes by `amount` (source currency)
 and the destination by the stored `to_amount` (destination currency). An
 edit or delete reverses exactly those stored values — rates are never
 refetched for a reversal.
@@ -168,9 +200,9 @@ Guarded in the database too: transactions `CHECK`s require
 those rows a destination or a category.
 
 **Web UI.** The balance edit page notes that a typed balance/debt is recorded
-as a Balance Adjustment. On the transactions list, adjustments have their own
-style, the label "Balance Adjustment", a signed amount (+/−) and Edit/Delete
-like other rows, and are **excluded from the expense/income totals** (like
+as a Balance Adjustment. On the transactions list, adjustments are
+muted, with the label "Balance Adjustment", a signed amount (+/−) and the same
+Edit/Share menu as other rows (Delete is on the edit page), and are **excluded from the expense/income totals** (like
 transfers). The list has a Type filter. The edit form of an adjustment keeps
 its type (shown, not changeable) and has a **Direction** field (Increase /
 Decrease, with a hint saying whether it moves the balance or the debt); the
@@ -198,7 +230,7 @@ The server records it in the **same database transaction** as
 | `category_uid`, `to_balance_uid`, `import_ref` | `null` |
 | `adjusts_balances` | `true`: the amount is already in the balance (recording it does not move the balance again) |
 
-**Always the earliest transaction.** Saving a transaction (create, replace or
+**Always the earliest transaction** (planned ones aside). Saving a transaction (create, replace or
 bulk import) dated before a balance's beginning balance — as its
 `balance_uid` or `to_balance_uid` — moves the beginning balance back to
 exactly that transaction's `spent_at` (as entered, offset included); its
@@ -218,7 +250,7 @@ beginning balance is dated in the future pulls it back the same way.
   and `import_ref` are 422. The balance moves by the difference: changing
   *increase 1000.00* to *increase 1200.00* raises the balance by 200.00.
   - `balance_uid` must stay the same (422: it belongs to its balance).
-  - `spent_at` may not be later than any other transaction of the balance
+  - `spent_at` may not be later than any other posted transaction of the balance
     (422 on `spent_at`, naming the earliest one); the same time is fine.
 - `DELETE` is **409** with `"code":"beginning_balance_undeletable"`. It is
   removed only together with its balance (`DELETE /api/balances/:uid` counts
@@ -332,7 +364,7 @@ These columns are part of the baseline schema (`pkg/store/schema.go`):
   (negative debt = in credit); `limit_minor` must be ≥ 0.
 - `transactions.balance_applied` (shown as `adjusts_balances`): true when
   the row's change is reflected in its balances. Since v5
-  (`pkg/store/migrate_v5.go`) that is every row; before, `balance_adjustment`
+  (`pkg/store/migrate_v5.go`) that is every posted row; before, `balance_adjustment`
   rows had false (the migration sets it to true and drops the check that
   required false).
 - `transactions.adjustment_direction` (`increase` / `decrease`): set exactly

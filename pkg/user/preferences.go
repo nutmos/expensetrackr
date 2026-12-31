@@ -12,10 +12,10 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/validate"
 )
 
-// DefaultBaseCurrency is the base currency of a user who has not chosen one.
-// The server has no other notion of a default currency (balances and
-// transactions always carry their own), so a neutral, widely used code is
-// used rather than guessing from the user's data.
+// DefaultBaseCurrency is the base currency of a user who has not chosen one
+// and has no balance yet. The first balance a user adds sets their base
+// currency to its own (store.CreateBalance, issue #277), so this applies
+// only until then.
 const DefaultBaseCurrency = "USD"
 
 // UserPreferences are a user's settings, stored as one JSON object in
@@ -53,19 +53,20 @@ func (p UserPreferences) WithDefaults() UserPreferences {
 // preference name (e.g. "base_currency").
 func (p UserPreferences) Normalize() (UserPreferences, error) {
 	fields := validate.Fields{}
-	p.BaseCurrency = strings.ToUpper(strings.TrimSpace(p.BaseCurrency))
-	if _, ok := money.MinorUnits(p.BaseCurrency); p.BaseCurrency != "" && !ok {
-		fields["base_currency"] = "must be a supported ISO 4217 currency code (see /api/currencies)"
+	base, _, msg := money.ParseCurrency(p.BaseCurrency)
+	if base != "" {
+		fields.Add("base_currency", msg)
 	}
+	p.BaseCurrency = base
 	if len(p.Currencies) > 0 {
 		codes := make([]string, 0, len(p.Currencies))
 		for _, c := range p.Currencies {
-			c = strings.ToUpper(strings.TrimSpace(c))
-			if _, ok := money.MinorUnits(c); !ok {
-				fields["currencies"] = fmt.Sprintf("%q is not a supported ISO 4217 currency code (see /api/currencies)", c)
+			code, _, msg := money.ParseCurrency(c)
+			if msg != "" {
+				fields["currencies"] = msg
 				break
 			}
-			codes = append(codes, c)
+			codes = append(codes, code)
 		}
 		slices.Sort(codes)
 		codes = slices.Compact(codes)

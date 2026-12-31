@@ -16,7 +16,7 @@ import (
 // Beginning balances (issue #172): every balance has exactly one
 // beginning_balance transaction, recorded with the balance, holding the
 // amount it started with. It is always the balance's earliest transaction:
-// a transaction dated before it moves it back (pullBeginningBalances), and
+// a posted transaction dated before it moves it back (pullBeginningBalances), and
 // it cannot itself be dated after another transaction of its balance
 // (checkBeginningBalanceDate).
 
@@ -77,34 +77,30 @@ func resetBeginningBalance(ctx context.Context, tx *sql.Tx, userUID string, b ba
 // pullBeginningBalances moves the beginning balance of every balance e
 // references (balance_uid, to_balance_uid) back to e's date and time when e
 // is dated earlier (version +1). e must be a transaction other than a
-// beginning balance.
+// beginning balance and not planned, and the caller must hold the locks on those balances.
 func pullBeginningBalances(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) error {
 	if e.Type == transaction.BeginningBalance {
 		return nil
 	}
-	uids := []string{string(e.BalanceUID)}
-	if e.ToBalanceUID != nil {
-		uids = append(uids, string(*e.ToBalanceUID))
-	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE transactions SET spent_at = $1, spent_at_utc = $2, updated_at = $3, version = version + 1
 		 WHERE user_uid = $4 AND type = $5 AND balance_uid = ANY($6::uuid[]) AND spent_at_utc > $2`,
-		e.SpentAt, spentUTC(e), now, userUID, string(transaction.BeginningBalance), uids); err != nil {
+		e.SpentAt, spentUTC(e), now, userUID, string(transaction.BeginningBalance), balanceRefs(e)); err != nil {
 		return fmt.Errorf("move beginning balance: %w", err)
 	}
 	return nil
 }
 
 // checkBeginningBalanceDate checks that the edited beginning balance next
-// (row id) is not dated after any other transaction of its balance; a
+// (row id) is not dated after any other posted transaction of its balance; a
 // violation is a *validate.ValidationError on spent_at.
 func checkBeginningBalanceDate(ctx context.Context, tx *sql.Tx, userUID string, id int64, next transaction.Transaction) error {
 	var first string
 	var firstUTC time.Time
 	err := tx.QueryRowContext(ctx,
 		`SELECT spent_at, spent_at_utc FROM transactions
-		 WHERE user_uid = $1 AND (balance_uid = $2 OR to_balance_uid = $2) AND id <> $3
-		 ORDER BY spent_at_utc, id LIMIT 1`, userUID, next.BalanceUID, id).Scan(&first, &firstUTC)
+		 WHERE user_uid = $1 AND (balance_uid = $2 OR to_balance_uid = $2) AND id <> $3 AND status = $4
+		 ORDER BY spent_at_utc, id LIMIT 1`, userUID, next.BalanceUID, id, string(transaction.Posted)).Scan(&first, &firstUTC)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -114,5 +110,5 @@ func checkBeginningBalanceDate(ctx context.Context, tx *sql.Tx, userUID string, 
 	if !spentUTC(next).After(firstUTC) {
 		return nil
 	}
-	return validate.Field("spent_at", fmt.Sprintf("must not be later than the balance's earliest transaction (%s): the beginning balance comes first", first))
+	return validate.Field("spent_at", fmt.Sprintf("must not be later than the balance's earliest posted transaction (%s): the beginning balance comes first", first))
 }

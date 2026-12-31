@@ -1,12 +1,10 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/nutmos/expensetrackr/pkg/balance"
-	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/helper"
 	"github.com/nutmos/expensetrackr/pkg/store"
 
@@ -33,16 +31,7 @@ func queryFlag(c *gin.Context, name string) bool {
 // resolveBalance looks up /api/balances/:uid. Only the UUID uid is accepted:
 // a malformed value is 400, an unknown uid is 404.
 func (s *Server) resolveBalance(c *gin.Context) (balance.Balance, bool) {
-	uid, ok := pathUID(c)
-	if !ok {
-		return balance.Balance{}, false
-	}
-	b, err := s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), uid)
-	if err != nil {
-		writeBalanceError(c, err)
-		return balance.Balance{}, false
-	}
-	return b, true
+	return resolve(c, "balance", s.Store.GetBalanceByUID)
 }
 
 func (s *Server) createBalance(c *gin.Context) {
@@ -116,35 +105,16 @@ func (s *Server) getBalance(c *gin.Context) {
 	c.JSON(http.StatusOK, b)
 }
 
-// balanceConflict answers 409 with the balance as it is now (or 404 if it was
-// deleted meanwhile).
-func (s *Server) balanceConflict(c *gin.Context, uid common_type.UID) {
-	cur, err := s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), uid)
-	if err != nil {
-		writeBalanceError(c, err)
-		return
+// balances describes balances for the optimistic-locking helpers (versioned).
+func (s *Server) balances() versioned[balance.Balance] {
+	return versioned[balance.Balance]{
+		what:    "balance",
+		version: func(b balance.Balance) int64 { return b.Version },
+		reload: func(c *gin.Context, cur balance.Balance) (balance.Balance, error) {
+			return s.Store.GetBalanceByUID(c.Request.Context(), sessionUserUID(c), cur.UID)
+		},
+		writeErr: writeBalanceError,
 	}
-	writeVersionConflict(c, "balance", cur, cur.Version)
-}
-
-// saveBalance runs a manual update with optimistic locking and writes the
-// response: 200 + ETag, 409 on a stale version, or the mapped error.
-func (s *Server) saveBalance(c *gin.Context, cur balance.Balance, opts store.WriteOptions, fn func(existing balance.Balance) (balance.Balance, error)) {
-	if cur.Version != opts.Version { // fail fast; re-checked inside the write
-		s.balanceConflict(c, cur.UID)
-		return
-	}
-	updated, err := s.Store.UpdateBalanceWith(c.Request.Context(), sessionUserUID(c), cur.ID, opts, fn)
-	if errors.Is(err, store.ErrVersionConflict) {
-		s.balanceConflict(c, cur.UID)
-		return
-	}
-	if err != nil {
-		writeBalanceError(c, err)
-		return
-	}
-	setETag(c, updated.Version)
-	c.JSON(http.StatusOK, updated)
 }
 
 // replaceBalance handles PUT: full replace with the same rules as create,
@@ -166,8 +136,10 @@ func (s *Server) replaceBalance(c *gin.Context) {
 	if !ok {
 		return
 	}
-	s.saveBalance(c, cur, store.WriteOptions{Version: version}, func(existing balance.Balance) (balance.Balance, error) {
-		return in.ValidateUpdate(existing.Type)
+	s.balances().save(c, cur, version, func() (balance.Balance, error) {
+		return s.Store.UpdateBalanceWith(c.Request.Context(), sessionUserUID(c), cur.ID, store.WriteOptions{Version: version}, func(existing balance.Balance) (balance.Balance, error) {
+			return in.ValidateUpdate(existing.Type)
+		})
 	})
 }
 
@@ -187,12 +159,8 @@ func (s *Server) deleteBalance(c *gin.Context) {
 		return
 	}
 	n, err := s.Store.DeleteBalanceWith(c.Request.Context(), sessionUserUID(c), cur.ID, store.WriteOptions{Version: version})
-	if errors.Is(err, store.ErrVersionConflict) {
-		s.balanceConflict(c, cur.UID)
-		return
-	}
 	if err != nil {
-		writeBalanceError(c, err)
+		s.balances().fail(c, cur, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"deleted_transactions": n})
@@ -216,15 +184,7 @@ func (s *Server) setBalanceHidden(c *gin.Context, hidden bool) {
 	if !ok {
 		return
 	}
-	b, err := s.Store.SetBalanceHidden(c.Request.Context(), sessionUserUID(c), cur.ID, store.WriteOptions{Version: version}, hidden)
-	if errors.Is(err, store.ErrVersionConflict) {
-		s.balanceConflict(c, cur.UID)
-		return
-	}
-	if err != nil {
-		writeBalanceError(c, err)
-		return
-	}
-	setETag(c, b.Version)
-	c.JSON(http.StatusOK, b)
+	s.balances().save(c, cur, version, func() (balance.Balance, error) {
+		return s.Store.SetBalanceHidden(c.Request.Context(), sessionUserUID(c), cur.ID, store.WriteOptions{Version: version}, hidden)
+	})
 }

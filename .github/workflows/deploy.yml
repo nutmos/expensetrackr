@@ -1,17 +1,29 @@
 name: Deploy (Lightsail)
 
-# Deploys a published image (publish-image.yml) to the Lightsail instance over
-# SSH and serves it on HTTPS :443 (deploy/lightsail/deploy.sh).
+# Deploys a published image to the Lightsail instance over SSH and serves it on
+# HTTPS :443 (deploy/lightsail/deploy.sh).
 #
-# - main: called by publish-image.yml right after it pushes the image for a
-#   commit that passed CI, with that commit's `sha-<commit>` tag.
-# - Manual: "Run workflow" in the Actions tab, with any published tag
-#   (`latest`, or `sha-<commit>` to roll back).
+# - Automatic: release.yml calls it after publishing the image of a commit on
+#   main. The deploy is skipped, with a notice, while DEPLOY_HOLD is set, when
+#   the commit is older than the deployed one, or when neither the image's
+#   files nor deploy/lightsail changed since the deployed commit.
+# - Manual: "Run workflow" on main in the Actions tab, with a `sha-<commit>`
+#   tag (an older one to roll back). It always deploys, with main's current
+#   deploy/lightsail.
 #
-# Settings (repository secrets, or variables for the non-secret ones):
+# The deployed commit is the newest successful GitHub deployment of the
+# "production" environment with the task "deploy:image", which this workflow
+# records itself: the deployment that GitHub adds for the job names the commit
+# the workflow ran on, not the one of the image, which differs after a rollback.
+#
+# Settings (docs/deploy.md). Secrets belong in the "production" environment:
 #   LIGHTSAIL_IP_ADDR       public IP of the instance
 #   LIGHTSAIL_SSH_KEY_PAIR  private key (.pem) of the instance's key pair
 #   LIGHTSAIL_USER          SSH user (ec2-user)
+#   LIGHTSAIL_KNOWN_HOSTS   variable; the instance's SSH host key, as a
+#                           known_hosts line. Until it is set, the key is
+#                           taken on trust on every run.
+#   DEPLOY_HOLD             variable; while set, automatic deploys are skipped
 #   LIGHTSAIL_DOMAIN        optional; domain to serve instead of the bare IP
 #                           (real Let's Encrypt certificate)
 #   LIGHTSAIL_CLOUDFLARE    optional; "true" when LIGHTSAIL_DOMAIN is proxied
@@ -21,23 +33,35 @@ name: Deploy (Lightsail)
 #   CLOUDFLARE_ORIGIN_CERT  optional secrets; a Cloudflare Origin CA
 #   CLOUDFLARE_ORIGIN_KEY   certificate (PEM) and its private key, served
 #                           instead of Let's Encrypt (SSL/TLS "Full (strict)")
+#   BACKUP_BUCKET, BACKUP_REGION, BACKUP_RECIPIENT_CERT (variables),
+#   BACKUP_ACCESS_KEY_ID, BACKUP_SECRET_ACCESS_KEY (secrets)
+#                           optional; copy the nightly database dump, encrypted,
+#                           to a bucket (docs/backups.md)
 on:
   workflow_call:
     inputs:
       tag:
-        description: Image tag to deploy
+        description: Image tag to deploy (sha-<commit>)
         type: string
         required: true
+      digest:
+        description: Digest of that image
+        type: string
+      automatic:
+        description: A release, which may skip the deploy
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
-        description: Image tag to deploy (latest or sha-<commit>)
+        description: Image tag to deploy (sha-<commit>, 7 characters)
         type: string
-        default: latest
+        required: true
 
 permissions:
   contents: read
   packages: read # pull from ghcr.io on the instance
+  deployments: write # record which commit is deployed
 
 concurrency:
   # Never two deploys at once; a newer one waits for the running one.
@@ -48,19 +72,114 @@ jobs:
   deploy:
     name: Deploy to Lightsail
     runs-on: ubuntu-latest
+    # Longer than deploy.sh's wait of up to 15 minutes for another deploy plus
+    # its own run. A job that times out does not stop it (it runs detached).
+    timeout-minutes: 35
+    # Gives the job the environment's secrets and variables, and lets its
+    # settings restrict them to main.
+    environment: production
     env:
       HOST: ${{ vars.LIGHTSAIL_IP_ADDR || secrets.LIGHTSAIL_IP_ADDR }}
       SSH_USER: ${{ vars.LIGHTSAIL_USER || secrets.LIGHTSAIL_USER || 'ec2-user' }}
       SITE_ADDRESS: ${{ vars.LIGHTSAIL_DOMAIN || secrets.LIGHTSAIL_DOMAIN || vars.LIGHTSAIL_IP_ADDR || secrets.LIGHTSAIL_IP_ADDR }}
       CLOUDFLARE: ${{ (vars.LIGHTSAIL_CLOUDFLARE || secrets.LIGHTSAIL_CLOUDFLARE) == 'true' }}
-      IMAGE: ghcr.io/${{ github.repository }}:${{ inputs.tag }}
+      IMAGE_REPO: ghcr.io/${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      AUTOMATIC: ${{ inputs.automatic == true }}
       REMOTE_DIR: expensetrackr
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # deploy/lightsail of the commit this run is for: in a release, the
+          # image's commit; by hand, main's current scripts.
           sparse-checkout: deploy/lightsail
+          fetch-depth: 0 # to compare with the deployed commit
+
+      - name: Check the image tag
+        id: image
+        run: |
+          set -euo pipefail
+          if [[ $GITHUB_REF != refs/heads/main ]]; then
+            echo "::error::Deploys run from main only, not from $GITHUB_REF"
+            exit 1
+          fi
+          # Not `latest`: it moves, so it names nothing to go back to.
+          if [[ ! $TAG =~ ^sha-[0-9a-f]{7}$ ]]; then
+            echo "::error::The tag must be sha-<7 characters of the commit>, not '$TAG'"
+            exit 1
+          fi
+          if ! commit=$(git rev-parse --verify --quiet "${TAG#sha-}^{commit}") ||
+            ! git merge-base --is-ancestor "$commit" "$GITHUB_SHA"; then
+            echo "::error::$TAG is not the image of a commit on main"
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "Image commit $commit; deploy scripts from commit $GITHUB_SHA"
+
+      - name: Decide whether to deploy
+        id: decide
+        env:
+          COMMIT: ${{ steps.image.outputs.commit }}
+          HOLD: ${{ vars.DEPLOY_HOLD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          decide() { # true|false, reason
+            echo "deploy=$1" >> "$GITHUB_OUTPUT"
+            if [[ $1 == true ]]; then
+              echo "Deploying: $2"
+            else
+              echo "::notice title=Deploy skipped::$2"
+              echo "### Deploy of \`$TAG\` skipped"$'\n\n'"$2" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 0
+          }
+          [[ $AUTOMATIC == true ]] || decide true "started by hand"
+          [[ -z $HOLD ]] || decide false "Deploys are on hold (the DEPLOY_HOLD variable is set)."
+
+          # Newest first. A failure to read them fails the job: without the
+          # deployed commit, this one could be older than what is running.
+          records=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=production&task=deploy:image&per_page=100" \
+            --jq '.[] | "\(.id) \(.sha)"')
+          deployed=
+          while read -r id sha; do
+            [[ -n $id ]] || continue
+            ok=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq 'any(.[]; .state == "success")')
+            if [[ $ok == true ]]; then
+              deployed=$sha
+              break
+            fi
+          done <<< "$records"
+          [[ -n $deployed ]] || decide true "no earlier deployment is recorded."
+
+          if [[ $deployed == "$COMMIT" ]]; then
+            # Run again, perhaps because the check of the public address failed.
+            echo "check=true" >> "$GITHUB_OUTPUT"
+            decide false "Commit ${COMMIT:0:7} is already deployed; only checking the public address."
+          fi
+
+          # 1 is "not an ancestor"; anything else is git failing.
+          status=0
+          git merge-base --is-ancestor "$deployed" "$COMMIT" || status=$?
+          (( status != 1 )) || decide false "Commit ${COMMIT:0:7} does not come after the deployed commit ${deployed:0:7}."
+          if (( status != 0 )); then
+            echo "::error::Cannot compare with the deployed commit $deployed"
+            exit 1
+          fi
+
+          # The image's files (see the Dockerfile) and the deploy scripts.
+          status=0
+          git diff --quiet "$deployed" "$COMMIT" -- \
+            Dockerfile .dockerignore go.mod go.sum Makefile cmd pkg deploy/lightsail || status=$?
+          (( status != 0 )) || decide false "Nothing in the image or in deploy/lightsail changed since the deployed commit ${deployed:0:7}."
+          if (( status != 1 )); then
+            echo "::error::Cannot compare with the deployed commit $deployed"
+            exit 1
+          fi
+          decide true "the image or deploy/lightsail changed since commit ${deployed:0:7}."
 
       - name: Check settings
+        if: steps.decide.outputs.deploy == 'true'
         env:
           KEY_SET: ${{ secrets.LIGHTSAIL_SSH_KEY_PAIR != '' }}
         run: |
@@ -68,56 +187,172 @@ jobs:
           [[ -n "$HOST" ]] || missing+=(LIGHTSAIL_IP_ADDR)
           [[ "$KEY_SET" == true ]] || missing+=(LIGHTSAIL_SSH_KEY_PAIR)
           if (( ${#missing[@]} )); then
-            echo "::error::Missing repository secrets/variables: ${missing[*]}"
+            echo "::error::Missing secrets/variables: ${missing[*]}"
             exit 1
           fi
 
       - name: Set up SSH
+        if: steps.decide.outputs.deploy == 'true'
         env:
           SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY_PAIR }}
+          KNOWN_HOSTS: ${{ vars.LIGHTSAIL_KNOWN_HOSTS }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/lightsail.pem
           chmod 600 ~/.ssh/lightsail.pem
-          ssh-keyscan -T 15 -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          if [[ -n $KNOWN_HOSTS ]]; then
+            printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+            if ! ssh-keygen -F "$HOST" -f ~/.ssh/known_hosts > /dev/null; then
+              echo "::error::LIGHTSAIL_KNOWN_HOSTS has no line for the instance's address (docs/deploy.md)"
+              exit 1
+            fi
+          else
+            echo "::warning::LIGHTSAIL_KNOWN_HOSTS is not set, so the instance's SSH host key is not verified (docs/deploy.md)"
+            ssh-keyscan -T 15 -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          fi
           cat >> ~/.ssh/config <<EOF
           Host lightsail
             HostName $HOST
             User $SSH_USER
             IdentityFile ~/.ssh/lightsail.pem
             IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 15
             ServerAliveInterval 30
           EOF
 
       - name: Copy deploy files
+        if: steps.decide.outputs.deploy == 'true'
         run: |
-          ssh lightsail "mkdir -p ~/$REMOTE_DIR"
-          scp deploy/lightsail/deploy.sh deploy/lightsail/Caddyfile "lightsail:~/$REMOTE_DIR/"
-          ssh lightsail "chmod +x ~/$REMOTE_DIR/deploy.sh"
+          # Renamed into place, not overwritten: a deploy whose connection
+          # dropped may still be running the old script.
+          ssh lightsail "mkdir -p ~/$REMOTE_DIR/incoming"
+          scp deploy/lightsail/deploy.sh deploy/lightsail/backup.sh deploy/lightsail/Caddyfile "lightsail:~/$REMOTE_DIR/incoming/"
+          ssh lightsail "cd ~/$REMOTE_DIR && chmod +x incoming/deploy.sh incoming/backup.sh && mv -f incoming/deploy.sh incoming/backup.sh incoming/Caddyfile ."
+
+      # Deployed by digest, so that exactly the published image runs.
+      - name: Find the image
+        id: ref
+        if: steps.decide.outputs.deploy == 'true'
+        env:
+          DIGEST: ${{ inputs.digest }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          if [[ -z $DIGEST ]]; then
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin > /dev/null
+            DIGEST=$(docker buildx imagetools inspect "$IMAGE_REPO:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          fi
+          if [[ ! $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::No digest for $IMAGE_REPO:$TAG"
+            exit 1
+          fi
+          echo "image=$IMAGE_REPO:$TAG@$DIGEST" | tee -a "$GITHUB_OUTPUT"
+
+      # Before the deploy starts: if it cannot be recorded, nothing is deployed.
+      - name: Record the deployment
+        id: record
+        if: steps.decide.outputs.deploy == 'true'
+        env:
+          COMMIT: ${{ steps.image.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=$(jq -n --arg ref "$COMMIT" --arg description "$TAG" \
+            '{ref: $ref, task: "deploy:image", environment: "production", description: $description,
+              auto_merge: false, required_contexts: [], production_environment: true}' |
+            gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
       - name: Deploy ${{ inputs.tag }}
+        id: deploy
+        if: steps.decide.outputs.deploy == 'true'
         env:
+          IMAGE: ${{ steps.ref.outputs.image }}
           # Short-lived job token, used on the instance only to pull the image
           # (works whether the ghcr.io package is public or private).
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
           CF_ORIGIN_CERT: ${{ secrets.CLOUDFLARE_ORIGIN_CERT }}
           CF_ORIGIN_KEY: ${{ secrets.CLOUDFLARE_ORIGIN_KEY }}
+          BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET }}
+          BACKUP_REGION: ${{ vars.BACKUP_REGION }}
+          BACKUP_RECIPIENT_CERT: ${{ vars.BACKUP_RECIPIENT_CERT }}
+          BACKUP_ACCESS_KEY_ID: ${{ secrets.BACKUP_ACCESS_KEY_ID }}
+          BACKUP_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_SECRET_ACCESS_KEY }}
         run: |
           # Values go over stdin, so the token stays out of the remote
-          # process list and shell history.
+          # process list and shell history. --detach: the deploy finishes on
+          # the instance even if this job is cancelled or loses its connection.
           {
             printf 'export IMAGE=%q\n' "$IMAGE"
             printf 'export SITE_ADDRESS=%q\n' "$SITE_ADDRESS"
             printf 'export CLOUDFLARE=%q\n' "$CLOUDFLARE"
             printf 'export CF_ORIGIN_CERT=%q\n' "$CF_ORIGIN_CERT"
             printf 'export CF_ORIGIN_KEY=%q\n' "$CF_ORIGIN_KEY"
-            printf 'export GHCR_USER=%q\n' "${{ github.actor }}"
+            for name in BACKUP_BUCKET BACKUP_REGION BACKUP_RECIPIENT_CERT BACKUP_ACCESS_KEY_ID BACKUP_SECRET_ACCESS_KEY; do
+              printf 'export %s=%q\n' "$name" "${!name}"
+            done
+            printf 'export GHCR_USER=%q\n' "$GHCR_USER"
             printf 'export GHCR_TOKEN=%q\n' "$GHCR_TOKEN"
-            printf 'exec ~/%s/deploy.sh\n' "$REMOTE_DIR"
+            printf 'exec ~/%s/deploy.sh --detach\n' "$REMOTE_DIR"
           } | ssh lightsail bash -s
 
-      - name: Summary
+      - name: Record the result
+        if: always() && steps.record.outputs.id != ''
         env:
+          ID: ${{ steps.record.outputs.id }}
+          STATE: ${{ steps.deploy.outcome == 'success' && 'success' || 'failure' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/deployments/$ID/statuses" \
+            -f state="$STATE" -F auto_inactive=false \
+            -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+
+      # From outside, through DNS, the firewall, Cloudflare and the certificate:
+      # deploy.sh only asked on the instance itself. After the result is
+      # recorded, because the new image does run whatever this finds.
+      - name: Check the public address
+        if: steps.decide.outputs.deploy == 'true' || steps.decide.outputs.check == 'true'
+        env:
+          COMMIT: ${{ steps.image.outputs.commit }}
+        run: |
+          set -uo pipefail
+          args=(-sS --max-time 10)
+          # A bare IP has a certificate from Caddy's own CA (deploy.sh).
+          if [[ $SITE_ADDRESS =~ ^[0-9.]+$ || $SITE_ADDRESS == *:* ]]; then args+=(-k); fi
+          for try in {1..12}; do
+            (( try == 1 )) || sleep 5
+            : > body
+            : > headers
+            code=$(curl "${args[@]}" -D headers -o body -w '%{http_code}' "https://$SITE_ADDRESS/api/readyz") || continue
+            if grep -qi '^cf-mitigated:' headers; then
+              echo "::warning::Cloudflare did not let this check through, so the public address was not checked"
+              exit 0
+            fi
+            # An image from before /api/readyz existed (a rollback).
+            if [[ $code == 404 ]] && curl "${args[@]}" -f -o /dev/null "https://$SITE_ADDRESS/api/healthz"; then
+              echo "The site answers; this image does not report its commit"
+              exit 0
+            fi
+            running=$(jq -r '.commit // empty' body 2>/dev/null) || running=
+            if [[ $code == 200 && $running == unknown ]]; then
+              echo "::warning::The site answers, but does not know which commit it runs"
+              exit 0
+            fi
+            if [[ $code == 200 && $running == "$COMMIT" ]]; then
+              echo "The site runs commit $COMMIT and reaches its database"
+              exit 0
+            fi
+          done
+          echo "::error::Commit ${COMMIT:0:7} is deployed, but the public address does not serve it: HTTP ${code:-none}, commit ${running:-none}, expected $COMMIT. The new image keeps running (docs/deploy.md)."
+          exit 1
+
+      - name: Summary
+        if: steps.decide.outputs.deploy == 'true'
+        env:
+          IMAGE: ${{ steps.ref.outputs.image }}
           HAS_ORIGIN_CERT: ${{ secrets.CLOUDFLARE_ORIGIN_CERT != '' }}
         run: |
           origin_tls="Let's Encrypt"

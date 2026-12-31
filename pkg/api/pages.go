@@ -10,7 +10,7 @@ import (
 
 // pageResources are the browsable resources of the web page. Each gets
 // history-friendly URLs, all served by the same index.html (the client-side
-// router in static/router.js picks the view from location.pathname):
+// router in pkg/web/src/router.ts picks the view from location.pathname):
 //
 //	/<res>              list (browse only)
 //	/<res>/new          add form

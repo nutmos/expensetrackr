@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/nutmos/expensetrackr/pkg/common_type"
 	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/transaction"
+	"github.com/nutmos/expensetrackr/pkg/user"
 	"github.com/nutmos/expensetrackr/pkg/validate"
 )
 
@@ -22,6 +25,8 @@ import (
 // referenced balances (see applyBalanceEffects), all in one database
 // transaction. A referenced balance that is missing, owned by another user, or
 // in another currency is a *validate.ValidationError and nothing is written.
+// An empty Status means posted; a planned transaction moves no balance (see
+// setStatus).
 func (s *Store) Create(ctx context.Context, userUID string, e *transaction.Transaction) error {
 	if e.Type.ServerRecorded() {
 		return ErrReadOnly
@@ -43,6 +48,9 @@ func (s *Store) Create(ctx context.Context, userUID string, e *transaction.Trans
 	}
 	var next transaction.Transaction
 	err := s.inTx(ctx, "insert transaction", func(tx *sql.Tx) error {
+		if _, err := lockBalances(ctx, tx, userUID, e); err != nil {
+			return err
+		}
 		var err error
 		next, err = insertTx(ctx, tx, userUID, *e, s.nowRFC3339())
 		return err
@@ -56,7 +64,9 @@ func (s *Store) Create(ctx context.Context, userUID string, e *transaction.Trans
 
 // insertTx inserts e (already validated, not a server-recorded type) inside
 // tx, applies its balance effects and moves the beginning balances of its
-// balances back to its date when it is earlier. A duplicate (balance_uid, import_ref) is a
+// balances back to its date when it is earlier. A planned e does none of that
+// until it is posted (see setStatus). The caller must hold the
+// locks on e's balances (lockBalances). A duplicate (balance_uid, import_ref) is a
 // *DuplicateImportRefError.
 func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) (transaction.Transaction, error) {
 	scale, ok := money.MinorUnits(e.Currency)
@@ -68,17 +78,22 @@ func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Tra
 		return e, err
 	}
 	next := e
-	next.UID, next.CreatedAt, next.UpdatedAt, next.Version, next.AdjustsBalances = uid, now, nil, 1, true
+	next.UID, next.CreatedAt, next.UpdatedAt, next.Version = uid, now, nil, 1
+	if err := setStatus(&next, nil); err != nil {
+		return e, err
+	}
+	next.Scale, next.ToScale = scale, toScale(next)
 	var id int64
 	err = writeChecked(ctx, tx, next, "insert transaction", func() error {
 		return tx.QueryRowContext(ctx,
-			`INSERT INTO transactions (uid, user_uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, spent_at_utc, note, created_at, version, balance_applied,
+			`INSERT INTO transactions (uid, user_uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, spent_at_utc, note, created_at, version, status, auto_post, balance_applied,
 			                           to_amount_minor, to_amount_scale, to_currency, exchange_rate, rate_source, rate_date, import_ref,
 			                           foreign_amount_minor, foreign_amount_scale, foreign_currency, interest_amount_minor, fee_amount_minor,
 			                           gain_loss_minor, entire_asset_sale, splits, close_account)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, true, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 1, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34)
 			 RETURNING id`,
-			append(append(append(append([]any{next.UID, userUID, string(next.Type), next.AmountMinor, scale, next.Currency, next.BalanceUID, next.Account, next.ToBalanceUID, next.ToAccount, next.CategoryUID, next.SpentAt, spentUTC(next), next.Note, next.CreatedAt},
+			append(append(append(append([]any{next.UID, userUID, string(next.Type), next.AmountMinor, scale, next.Currency, next.BalanceUID, next.Account, next.ToBalanceUID, next.ToAccount, next.CategoryUID, next.SpentAt, spentUTC(next), next.Note, next.CreatedAt,
+				string(next.Status), next.AutoPost, next.AdjustsBalances},
 				fxArgs(next)...), next.ImportRef), foreignArgs(next)...), next.InterestAmountMinor, next.FeeAmountMinor, next.GainLossMinor, next.EntireAssetSale, splitsArg(next), next.CloseAccount)...).Scan(&id)
 	})
 	if err != nil {
@@ -88,17 +103,81 @@ func insertTx(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Tra
 	if err := applyBalanceEffects(ctx, tx, userUID, nil, &next, now); err != nil {
 		return e, err
 	}
-	if err := hideClosedBalance(ctx, tx, userUID, next, now); err != nil {
-		return e, err
-	}
-	if err := pullBeginningBalances(ctx, tx, userUID, next, now); err != nil {
+	if err := applyPostedSideEffects(ctx, tx, userUID, next, now); err != nil {
 		return e, err
 	}
 	return next, nil
 }
 
-// ListFilter restricts List results. Zero values mean "no restriction".
+// setStatus fills in the status fields of next before it is written; cur is
+// the stored row, nil on create. An empty Status keeps cur's status and
+// AutoPost (posted on create). A planned transaction is never in its
+// balances: AdjustsBalances is false until it is posted, so
+// applyBalanceEffects applies its effect when it is posted and reverses it
+// when it is planned again. AutoPost is always false once posted.
+func setStatus(next, cur *transaction.Transaction) error {
+	if next.Status == "" {
+		next.Status, next.AutoPost = transaction.Posted, false
+		if cur != nil {
+			next.Status, next.AutoPost = cur.Status, cur.AutoPost
+		}
+	}
+	if !next.Status.Valid() {
+		return validate.Field("status", fmt.Sprintf("must be one of: %s, %s", transaction.Posted, transaction.Planned))
+	}
+	if next.Status == transaction.Planned {
+		if !next.Type.CanBePlanned() {
+			return validate.Field("status", fmt.Sprintf("a %s cannot be planned", next.Type))
+		}
+		next.AdjustsBalances = false
+		return nil
+	}
+	next.AutoPost = false
+	// A posted row that never moved its balances stays that way.
+	next.AdjustsBalances = cur == nil || cur.Status == transaction.Planned || cur.AdjustsBalances
+	return nil
+}
+
+// applyPostedSideEffects does what saving a posted transaction changes besides
+// the amounts: it hides the balance e closes and moves beginning balances back
+// to e's date. A planned e changes nothing yet.
+func applyPostedSideEffects(ctx context.Context, tx *sql.Tx, userUID string, e transaction.Transaction, now string) error {
+	if e.Status == transaction.Planned {
+		return nil
+	}
+	if err := hideClosedBalance(ctx, tx, userUID, e, now); err != nil {
+		return err
+	}
+	return pullBeginningBalances(ctx, tx, userUID, e, now)
+}
+
+// StatusFilter selects transactions by status. The zero value is PostedOnly,
+// so a query that does not choose never counts a planned transaction.
+type StatusFilter int
+
+const (
+	PostedOnly StatusFilter = iota
+	PlannedOnly
+	AnyStatus
+)
+
+// cond is the SQL condition of f, starting with AND ("" for AnyStatus). An
+// unknown filter means posted, like the zero value.
+func (f StatusFilter) cond() string {
+	switch f {
+	case AnyStatus:
+		return ""
+	case PlannedOnly:
+		return ` AND status = '` + string(transaction.Planned) + `'`
+	default:
+		return ` AND status = '` + string(transaction.Posted) + `'`
+	}
+}
+
+// ListFilter restricts List results. Zero values mean "no restriction",
+// except Status: planned transactions are listed only on request.
 type ListFilter struct {
+	Status      StatusFilter
 	From        *time.Time       // inclusive
 	To          *time.Time       // inclusive
 	Type        transaction.Type // "" = all
@@ -161,12 +240,12 @@ func cursorOf(e transaction.Transaction) ListCursor {
 const selectCols = `id, uid, type, amount_minor, amount_scale, currency, balance_uid, account, to_balance_uid, to_account, category_uid, spent_at, note, created_at, updated_at, version, balance_applied, adjustment_direction,
 	to_amount_minor, to_amount_scale, to_currency, exchange_rate, rate_source, rate_date, import_ref,
 	foreign_amount_minor, foreign_amount_scale, foreign_currency, interest_amount_minor, fee_amount_minor,
-	gain_loss_minor, entire_asset_sale, splits, close_account`
+	gain_loss_minor, entire_asset_sale, splits, close_account, status, auto_post`
 
 // List returns rows from transactions owned by userUID, newest first (by spend
-// time, then ID).
+// time, then ID). Only posted ones unless f.Status says otherwise.
 func (s *Store) List(ctx context.Context, userUID string, f ListFilter) ([]transaction.Transaction, error) {
-	query := `SELECT ` + selectCols + ` FROM transactions WHERE user_uid = $1`
+	query := `SELECT ` + selectCols + ` FROM transactions WHERE user_uid = $1` + f.Status.cond()
 	args := []any{userUID}
 	// arg appends v and returns its placeholder ($2, $3, ...).
 	arg := func(v any) string {
@@ -216,6 +295,57 @@ func (s *Store) List(ctx context.Context, userUID string, f ListFilter) ([]trans
 	return out, rows.Err()
 }
 
+// DueTransaction is a planned transaction the server has to post, with its
+// owner.
+type DueTransaction struct {
+	UserUID string
+	transaction.Transaction
+}
+
+// ListDueAutoPost returns at most limit planned transactions with auto_post
+// and spent_at at or before now, of all active users, oldest first. A disabled
+// user's stay planned until the account is active again. after continues from
+// the cursor returned before; next is nil after the last batch.
+func (s *Store) ListDueAutoPost(ctx context.Context, now time.Time, after *ListCursor, limit int) (due []DueTransaction, next *ListCursor, err error) {
+	// auto_post is set on planned rows only, and names the partial index.
+	query := `SELECT user_uid, ` + selectCols + ` FROM transactions
+		WHERE auto_post AND spent_at_utc <= $1
+		AND EXISTS (SELECT 1 FROM users u WHERE u.uid = transactions.user_uid AND u.status = $2)`
+	args := []any{now.UTC(), string(user.StatusActive)}
+	if after != nil {
+		query += ` AND (spent_at_utc, id) > ($3, $4)`
+		args = append(args, time.Unix(after.SpentAtUnix, 0).UTC(), after.ID)
+	}
+	query += ` ORDER BY spent_at_utc, id LIMIT ` + strconv.Itoa(limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list due transactions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d DueTransaction
+		if d.Transaction, err = scan(leadingScanner{rows, &d.UserUID}); err != nil {
+			return nil, nil, err
+		}
+		due = append(due, d)
+	}
+	if len(due) == limit {
+		c := cursorOf(due[limit-1].Transaction)
+		next = &c
+	}
+	return due, next, rows.Err()
+}
+
+// leadingScanner scans one column selected before those its caller knows.
+type leadingScanner struct {
+	r     scanner
+	first any
+}
+
+func (l leadingScanner) Scan(dest ...any) error {
+	return l.r.Scan(append([]any{l.first}, dest...)...)
+}
+
 // MaxSearchTerms is the most words a search may have.
 const MaxSearchTerms = 10
 
@@ -229,10 +359,14 @@ func SearchTerms(q string) []string {
 // so a search word matches literally.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// searchNumber reports whether term is a plain decimal number (commas as
-// thousands separators allowed, e.g. "1,250.50") and returns it without
-// the commas.
+var groupedSearchNumber = regexp.MustCompile(`^-?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]*)?$`)
+
+// searchNumber reports whether term is a plain decimal number and returns it
+// without any thousands separators. Commas must group the whole part in threes.
 func searchNumber(term string) (string, bool) {
+	if strings.Contains(term, ",") && !groupedSearchNumber.MatchString(term) {
+		return "", false
+	}
 	n := strings.ReplaceAll(term, ",", "")
 	if n == "" || len(n) > 30 {
 		return "", false
@@ -271,10 +405,14 @@ func searchCond(term string, arg func(any) string) string {
 		like(`currency`),
 		like(`to_currency`),
 		like(`foreign_currency`),
-		`EXISTS (SELECT 1 FROM balances b WHERE b.user_uid = $1 AND b.uid IN (transactions.balance_uid, transactions.to_balance_uid) AND ` + like(`b.name`) + `)`,
+		// Two uncorrelated subqueries, so each runs once per search and not
+		// once per transaction.
+		`balance_uid IN (SELECT b.uid FROM balances b WHERE b.user_uid = $1 AND ` + like(`b.name`) + `)`,
+		`to_balance_uid IN (SELECT b.uid FROM balances b WHERE b.user_uid = $1 AND ` + like(`b.name`) + `)`,
 		`category_uid::text IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `)`,
-		// Splits: their notes and the names of their categories.
-		`EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE ` + like(`sp->>'note'`) + `
+		// Splits: their notes and the names of their categories. The NULL
+		// check skips the subquery for the many rows that are not split.
+		`splits IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE ` + like(`sp->>'note'`) + `
 			OR sp->>'category_uid' IN (SELECT c->>'uid' FROM user_categories uc CROSS JOIN LATERAL jsonb_array_elements(uc.categories) c WHERE uc.user_uid = $1 AND ` + like(`c->>'name'`) + `))`,
 	}
 	if n, ok := searchNumber(term); ok {
@@ -283,7 +421,7 @@ func searchCond(term string, arg func(any) string) string {
 			`amount_minor::numeric / power(10::numeric, amount_scale) = `+v,
 			`to_amount_minor::numeric / power(10::numeric, to_amount_scale) = `+v,
 			`foreign_amount_minor::numeric / power(10::numeric, foreign_amount_scale) = `+v,
-			`EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE (sp->>'amount_minor')::numeric / power(10::numeric, amount_scale) = `+v+`)`,
+			`splits IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(transactions.splits) sp WHERE (sp->>'amount_minor')::numeric / power(10::numeric, amount_scale) = `+v+`)`,
 		)
 	}
 	return `(` + strings.Join(conds, ` OR `) + `)`
@@ -336,33 +474,24 @@ func (s *Store) GetByUID(ctx context.Context, userUID string, uid common_type.UI
 // transaction fn returns, all inside one database transaction (so a PUT's
 // read-modify-write is atomic). fn receives the current row and returns the
 // new, already validated values; an error from fn aborts the update and is
-// returned unchanged. ID, UID and CreatedAt are preserved, UpdatedAt is set
+// returned unchanged. fn may be called more than once (see inTx). ID, UID and
+// CreatedAt are preserved, UpdatedAt is set
 // to now (UTC) and Version is incremented.
 //
 // If opts.Version > 0 and differs from the stored version, ErrVersionConflict
 // is returned. The old balance effect is reversed and the new one applied in
-// the same database transaction (amount, type and account changes all work);
+// the same database transaction (amount, type and account changes all work),
+// so posting a planned transaction applies its effect and planning a posted
+// one takes it out (see setStatus; an empty Status keeps the stored one);
 // a new balance that is missing or in another currency is a
 // *validate.ValidationError. Returns ErrNotFound if the row does not exist.
 func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts WriteOptions, fn func(cur transaction.Transaction) (transaction.Transaction, error)) (transaction.Transaction, error) {
 	var saved transaction.Transaction
 	err := s.inTx(ctx, "update transaction", func(tx *sql.Tx) error {
-		// Other writes lock a balance before moving its beginning balance
-		// (pullBeginningBalances); an edit of the beginning balance itself
-		// takes the same order (its balance never changes), so the two
-		// cannot deadlock.
-		var typ, buid string
-		if err := tx.QueryRowContext(ctx, `SELECT type, balance_uid FROM transactions WHERE id = $1 AND user_uid = $2`, id, userUID).Scan(&typ, &buid); err == nil &&
-			typ == string(transaction.BeginningBalance) {
-			if _, err := lockBalanceUIDs(ctx, tx, userUID, []string{buid}); err != nil {
-				return err
-			}
-		}
-
-		cur, err := scan(tx.QueryRowContext(ctx, `SELECT `+selectCols+` FROM transactions WHERE id = $1 AND user_uid = $2 FOR UPDATE`, id, userUID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
+		// The balances are locked before the transaction row (see inTx), so
+		// read the row without a lock first to learn which balances these
+		// are, then lock it and check that it is still the same.
+		cur, err := transactionTx(ctx, tx, userUID, id, false)
 		if err != nil {
 			return err
 		}
@@ -372,6 +501,16 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		next, err := fn(cur)
 		if err != nil {
 			return err
+		}
+		if _, err := lockBalances(ctx, tx, userUID, &cur, &next); err != nil {
+			return err
+		}
+		locked, err := transactionTx(ctx, tx, userUID, id, true)
+		if err != nil {
+			return err
+		}
+		if locked.Version != cur.Version {
+			return errStaleRead
 		}
 		// A server-recorded transaction (balance adjustment, beginning
 		// balance) keeps its type, and nothing else becomes one.
@@ -407,13 +546,20 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if err := checkSplits(next); err != nil {
 			return err
 		}
+		if err := checkWriteScales(next); err != nil {
+			return err
+		}
 		scale, ok := money.MinorUnits(next.Currency)
 		if !ok {
 			return fmt.Errorf("unknown currency %q", next.Currency)
 		}
 		now := s.nowRFC3339()
 		next.ID, next.UID, next.CreatedAt, next.UpdatedAt = cur.ID, cur.UID, cur.CreatedAt, &now
-		next.Version, next.AdjustsBalances = cur.Version+1, cur.AdjustsBalances
+		next.Version = cur.Version + 1
+		if err := setStatus(&next, &cur); err != nil {
+			return err
+		}
+		next.Scale, next.ToScale = scale, toScale(next)
 
 		var n int64
 		err = writeChecked(ctx, tx, next, "update transaction", func() error {
@@ -423,11 +569,13 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 			        to_amount_minor = $15, to_amount_scale = $16, to_currency = $17, exchange_rate = $18, rate_source = $19, rate_date = $20, import_ref = $21,
 			        foreign_amount_minor = $22, foreign_amount_scale = $23, foreign_currency = $24,
 			        interest_amount_minor = $25, fee_amount_minor = $26, adjustment_direction = $27,
-			        gain_loss_minor = $28, entire_asset_sale = $29, splits = $30, close_account = $31
-			 WHERE id = $32 AND version = $33`,
+			        gain_loss_minor = $28, entire_asset_sale = $29, splits = $30, close_account = $31,
+			        status = $32, auto_post = $33, balance_applied = $34
+			 WHERE id = $35 AND version = $36`,
 				append(append(append(append([]any{string(next.Type), next.AmountMinor, scale, next.Currency, next.BalanceUID, next.Account, next.ToBalanceUID, next.ToAccount, next.CategoryUID,
 					next.SpentAt, spentUTC(next), next.Note, now, next.Version}, fxArgs(next)...), next.ImportRef), foreignArgs(next)...), next.InterestAmountMinor, next.FeeAmountMinor, directionArg(next),
-					next.GainLossMinor, next.EntireAssetSale, splitsArg(next), next.CloseAccount, id, cur.Version)...)
+					next.GainLossMinor, next.EntireAssetSale, splitsArg(next), next.CloseAccount,
+					string(next.Status), next.AutoPost, next.AdjustsBalances, id, cur.Version)...)
 			if err != nil {
 				return err
 			}
@@ -443,10 +591,7 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 		if err := applyBalanceEffects(ctx, tx, userUID, &cur, &next, now); err != nil {
 			return err
 		}
-		if err := hideClosedBalance(ctx, tx, userUID, next, now); err != nil {
-			return err
-		}
-		if err := pullBeginningBalances(ctx, tx, userUID, next, now); err != nil {
+		if err := applyPostedSideEffects(ctx, tx, userUID, next, now); err != nil {
 			return err
 		}
 		saved = next
@@ -465,16 +610,23 @@ func (s *Store) UpdateWith(ctx context.Context, userUID string, id int64, opts W
 // beginning balance.
 func (s *Store) DeleteWith(ctx context.Context, userUID string, id int64, opts WriteOptions) error {
 	return s.inTx(ctx, "delete transaction", func(tx *sql.Tx) error {
-
-		cur, err := scan(tx.QueryRowContext(ctx, `SELECT `+selectCols+` FROM transactions WHERE id = $1 AND user_uid = $2 FOR UPDATE`, id, userUID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
+		// Balances first, then the row, as in UpdateWith.
+		seen, err := transactionTx(ctx, tx, userUID, id, false)
+		if err != nil {
+			return err
 		}
+		if _, err := lockBalances(ctx, tx, userUID, &seen); err != nil {
+			return err
+		}
+		cur, err := transactionTx(ctx, tx, userUID, id, true)
 		if err != nil {
 			return err
 		}
 		if opts.Version > 0 && cur.Version != opts.Version {
 			return ErrVersionConflict
+		}
+		if !slices.Equal(balanceRefs(cur), balanceRefs(seen)) {
+			return errStaleRead
 		}
 		if cur.Type == transaction.BeginningBalance {
 			return ErrUndeletable
@@ -487,6 +639,21 @@ func (s *Store) DeleteWith(ctx context.Context, userUID string, id int64, opts W
 		}
 		return nil
 	})
+}
+
+// transactionTx returns userUID's transaction id inside tx, or ErrNotFound.
+// With lock the row is locked FOR UPDATE; take the locks on its balances
+// first (see inTx).
+func transactionTx(ctx context.Context, tx *sql.Tx, userUID string, id int64, lock bool) (transaction.Transaction, error) {
+	query := `SELECT ` + selectCols + ` FROM transactions WHERE id = $1 AND user_uid = $2`
+	if lock {
+		query += ` FOR UPDATE`
+	}
+	e, err := scan(tx.QueryRowContext(ctx, query, id, userUID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return transaction.Transaction{}, ErrNotFound
+	}
+	return e, err
 }
 
 // directionArg is the adjustment_direction column value (NULL unless next is
@@ -517,13 +684,22 @@ func checkFX(e transaction.Transaction) error {
 	return nil
 }
 
+// toScale is the scale to_amount_minor is written with: that of to_currency,
+// or 0 when there is none.
+func toScale(e transaction.Transaction) int {
+	if e.ToCurrency == nil {
+		return 0
+	}
+	scale, _ := money.MinorUnits(*e.ToCurrency)
+	return scale
+}
+
 // fxArgs are the values of the to_amount_minor ... rate_date columns.
 func fxArgs(e transaction.Transaction) []any {
 	if e.ToCurrency == nil {
 		return []any{nil, nil, nil, nil, nil, nil}
 	}
-	scale, _ := money.MinorUnits(*e.ToCurrency)
-	return []any{*e.ToAmountMinor, scale, *e.ToCurrency, *e.ExchangeRate, *e.RateSource, e.RateDate}
+	return []any{*e.ToAmountMinor, toScale(e), *e.ToCurrency, *e.ExchangeRate, *e.RateSource, e.RateDate}
 }
 
 // checkForeign enforces the foreign-amount invariants: the fields are set
@@ -633,12 +809,26 @@ func scan(r scanner) (transaction.Transaction, error) {
 	var splits []byte
 	if err := r.Scan(&e.ID, &e.UID, &typ, &e.AmountMinor, &scale, &e.Currency, &e.BalanceUID, &e.Account, &toUID, &toName, &catUID, &e.SpentAt, &e.Note, &created, &updated,
 		&e.Version, &e.AdjustsBalances, &dir, &toMinor, &toScale, &toCur, &rate, &rateSrc, &rateDate, &importRef,
-		&fMinor, &fScale, &fCur, &interest, &fee, &gainLoss, &e.EntireAssetSale, &splits, &e.CloseAccount); err != nil {
+		&fMinor, &fScale, &fCur, &interest, &fee, &gainLoss, &e.EntireAssetSale, &splits, &e.CloseAccount, &e.Status, &e.AutoPost); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return e, err
 		}
 		return e, fmt.Errorf("scan transaction: %w", err)
 	}
+	// Every amount in the transaction currency is at amount_scale: convert
+	// them together.
+	var stored []storedSplit
+	if splits != nil {
+		if err := json.Unmarshal(splits, &stored); err != nil {
+			return e, fmt.Errorf("scan transaction splits: %w", err)
+		}
+	}
+	amounts := []*int64{&e.AmountMinor, &interest.Int64, &fee.Int64, &gainLoss.Int64} // NULL is 0
+	for i := range stored {
+		amounts = append(amounts, &stored[i].AmountMinor)
+	}
+	scale = currentScale(e.Currency, scale, amounts...)
+	e.Scale = scale
 	e.Amount = money.FormatAmount(e.AmountMinor, scale)
 	e.CreatedAt, e.UpdatedAt = ts(created), nullTS(updated)
 	e.Type = transaction.Type(typ)
@@ -658,7 +848,9 @@ func scan(r scanner) (transaction.Transaction, error) {
 		e.AdjustmentDirection = &d
 	}
 	if toMinor.Valid && toCur.Valid {
-		m, a, c := toMinor.Int64, money.FormatAmount(toMinor.Int64, int(toScale.Int64)), toCur.String
+		m, c := toMinor.Int64, toCur.String
+		e.ToScale = currentScale(c, int(toScale.Int64), &m)
+		a := money.FormatAmount(m, e.ToScale)
 		e.ToAmountMinor, e.ToAmount, e.ToCurrency = &m, &a, &c
 		if rate.Valid {
 			e.ExchangeRate = &rate.String
@@ -675,7 +867,8 @@ func scan(r scanner) (transaction.Transaction, error) {
 		e.ImportRef = &importRef.String
 	}
 	if fMinor.Valid && fCur.Valid {
-		m, a, c := fMinor.Int64, money.FormatAmount(fMinor.Int64, int(fScale.Int64)), fCur.String
+		m, c := fMinor.Int64, fCur.String
+		a := money.FormatAmount(m, currentScale(c, int(fScale.Int64), &m))
 		e.ForeignAmountMinor, e.ForeignAmount, e.ForeignCurrency = &m, &a, &c
 	}
 	// Interest and fees are in the transaction currency, at amount_scale.
@@ -692,10 +885,6 @@ func scan(r scanner) (transaction.Transaction, error) {
 		e.GainLossMinor, e.GainLoss = &m, &a
 	}
 	if splits != nil {
-		var stored []storedSplit
-		if err := json.Unmarshal(splits, &stored); err != nil {
-			return e, fmt.Errorf("scan transaction splits: %w", err)
-		}
 		e.Splits = make([]transaction.Split, len(stored))
 		for i, sp := range stored {
 			e.Splits[i] = transaction.Split{

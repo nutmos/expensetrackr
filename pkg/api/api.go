@@ -2,6 +2,7 @@
 package api
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/nutmos/expensetrackr/pkg/apidoc"
 	"github.com/nutmos/expensetrackr/pkg/auth"
+	"github.com/nutmos/expensetrackr/pkg/clock"
 	"github.com/nutmos/expensetrackr/pkg/fx"
 	"github.com/nutmos/expensetrackr/pkg/money"
 	"github.com/nutmos/expensetrackr/pkg/store"
@@ -36,8 +38,9 @@ type Server struct {
 	FX *fx.Client
 	// Throttle overrides the failed-login throttle (tests); nil = default.
 	Throttle *auth.Throttle
-	// Now overrides the clock for session expiry (tests); nil = time.Now.
-	Now func() time.Time
+	// Clock overrides the clock for session and token expiry and the age of the
+	// readiness result (tests); nil = time.Now.
+	Clock clock.Func
 	// BulkFXTimeout overrides DefaultBulkFXTimeout (tests); 0 = default.
 	BulkFXTimeout time.Duration
 	// TrustedProxies are the reverse proxies (IPs/CIDR ranges) whose
@@ -45,8 +48,12 @@ type Server struct {
 	// (ParseTrustedProxies). Empty: the client is the TCP peer and only a
 	// direct TLS connection counts as HTTPS.
 	TrustedProxies []netip.Prefix
+	// Commit is the git commit this server was built from, reported by
+	// GET /api/readyz; empty means "unknown".
+	Commit string
 
-	auth authState
+	auth  authState
+	ready readyState
 }
 
 // errorBody is the JSON shape of every error response.
@@ -63,7 +70,7 @@ type errorBody struct {
 // Router builds the Gin engine with all routes.
 func (s *Server) Router() *gin.Engine {
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery(), securityHeaders)
+	r.Use(gin.Logger(), gin.Recovery(), requestID, s.securityHeaders)
 	s.configureProxies(r)
 	r.Use(csrfGuard)
 
@@ -82,6 +89,8 @@ func (s *Server) Router() *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{"currencies": cs, "count": len(cs)})
 	})
 	api.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
+	api.GET("/readyz", s.getReady)
+	api.HEAD("/readyz", s.getReady) // some uptime services only ask for the status
 	// API description (pkg/apidoc/openapi.yaml) and Swagger UI at /swagger/.
 	api.GET("/openapi.yaml", apidoc.ServeYAML)
 	api.GET("/openapi.json", apidoc.ServeJSON)
@@ -116,6 +125,17 @@ func (s *Server) index(c *gin.Context) {
 // writing a 400 response and returning false on failure.
 func decodeBody(c *gin.Context, dst any, disallowUnknown bool) bool {
 	return decodeBodyLimit(c, dst, disallowUnknown, maxBodyBytes)
+}
+
+// decodeOptionalBody is decodeBody, refusing unknown fields, for a body that
+// may be left out: dst is then untouched.
+func decodeOptionalBody(c *gin.Context, dst any) bool {
+	body := bufio.NewReader(c.Request.Body)
+	if _, err := body.Peek(1); errors.Is(err, io.EOF) {
+		return true
+	}
+	c.Request.Body = io.NopCloser(body)
+	return decodeBody(c, dst, true)
 }
 
 // decodeBodyLimit is decodeBody with a custom body size limit.

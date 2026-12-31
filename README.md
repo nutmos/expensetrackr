@@ -2,7 +2,7 @@
 
 A small personal-finance service: log expenses, income and transfers, and keep
 your account balances up to date. It is written in Go (Gin) with a plain
-HTML + vanilla JS web page and a JSON API, and stores data in **Postgres**
+HTML + TypeScript web page (no framework) and a JSON API, and stores data in **Postgres**
 (pure-Go `pgx` driver, no CGO).
 
 Status: prototype for local use. It listens on 127.0.0.1 by default and

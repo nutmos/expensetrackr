@@ -7,7 +7,8 @@ package store
 //
 // Conventions:
 //   - id: internal bigint identity, never exposed by the API.
-//   - uid: the public id, a uuid (server-assigned v4, immutable).
+//   - uid: the public id, a uuid (server-assigned v7, immutable; rows
+//     created before the switch to v7 keep their v4 uid).
 //   - Times are timestamptz, written and read in UTC at second precision
 //     (the API formats them as RFC 3339 "...Z").
 //   - JSON documents are jsonb. Case-insensitive uniqueness uses lower(...)
@@ -57,7 +58,7 @@ package store
 //   - balance_applied: whether the row's effect is reflected in its
 //     balances. Until v4 it was false for balance_adjustment rows (recorded by
 //     manual balance edits); since v5 (migrate_v5.go) it is true for every
-//     row, so editing or deleting an adjustment moves the balance.
+//     posted row, so editing or deleting an adjustment moves the balance.
 //   - to_amount_minor ... rate_date: cross-currency transfers
 //     (docs/exchange-rates.md); NULL otherwise. Rates are decimal text as
 //     received or computed (exact, never floats).
@@ -77,6 +78,9 @@ package store
 //     category_uid is NULL. NULL when the transaction is not split.
 //   - close_account (added in v13, migrate_v13.go): a repay_debt was the
 //     last repayment of its debt, so the repaid balance was hidden.
+//   - status / auto_post (added in v16, migrate_v16.go): 'posted' (it
+//     happened) or 'planned' (not yet: balance_applied is false), and
+//     whether the server posts a planned row on its date.
 //   - import_ref: optional client reference for bulk-import idempotency,
 //     unique per balance (docs/bulk-import.md).
 //

@@ -122,15 +122,8 @@ func (b *Balance) inputTypeField(in string) string {
 }
 
 func (b *Balance) inputCurrencyField(in string) (scale int, known bool, out string) {
-	b.Currency = strings.ToUpper(strings.TrimSpace(in))
-	scale, known = money.MinorUnits(b.Currency)
-	if b.Currency == "" {
-		return scale, known, "is required"
-	}
-	if !known {
-		return scale, known, fmt.Sprintf("%q is not a recognised ISO 4217 currency code", in)
-	}
-	return scale, known, ""
+	b.Currency, scale, out = money.ParseCurrency(in)
+	return scale, out == "", out
 }
 
 // ErrTypeChanged is the field message for an update that tries to change type.

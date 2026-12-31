@@ -73,13 +73,12 @@ func (c *Category) inputBudgetFields(amount money.DecimalInput, currency string,
 		fields["budget"] = "only expense categories can have a budget"
 		return
 	}
-	cur := strings.ToUpper(strings.TrimSpace(currency))
-	exp, ok := money.MinorUnits(cur)
+	cur, exp, msg := money.ParseCurrency(currency)
 	if cur == "" {
 		fields["budget_currency"] = "is required with budget"
 		return
-	} else if !ok {
-		fields["budget_currency"] = "must be a supported ISO 4217 currency code (see /api/currencies)"
+	} else if msg != "" {
+		fields["budget_currency"] = msg
 		return
 	}
 	minor, err := money.ParseAmount(raw, exp)
