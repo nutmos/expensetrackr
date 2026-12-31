@@ -192,8 +192,7 @@ jobs:
         run: |
           bash -n deploy/lightsail/deploy.sh
           bash -n deploy/lightsail/backup.sh
-          shellcheck --severity=error deploy/lightsail/deploy.sh
-          shellcheck --severity=warning deploy/lightsail/backup.sh
+          shellcheck --severity=warning deploy/lightsail/deploy.sh deploy/lightsail/backup.sh
       - run: make caddy-check
 
   # The one check the `main` ruleset requires (.github/rulesets/main.json,

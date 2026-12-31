@@ -38,17 +38,25 @@ script stops the app and dumps the database before it starts the new image.
 If the dump fails, nothing is deployed and the previous image starts again.
 
 Dumps are kept in `~/expensetrackr/backups/` on the instance, readable only by
-the deploy user, as `expense-<UTC time>-v<schema version>.dump`. A successful
-deploy keeps the newest five, and those of the last seven days up to 40 in all.
+the deploy user, as `expense-<UTC time>-v<schema version>-<image tag>.dump`.
+A successful deploy keeps the newest five, and those of the last seven days up to 40 in all.
 They are on the same disk as the database, so they do not protect against
 losing the instance: see [Backups and restore](backups.md) for the nightly
 dumps and the copy off the instance.
+
+The tag in the name is that of the image that was running when the dump was
+made: the one to deploy with it. Dumps made by older versions of the script have
+none.
 
 When the new container does not become healthy, or the script is stopped
 before that, it starts the last healthy image again and fails. That image is
 kept on the instance under the local tag `expensetrackr:last-good`, which moves
 when a new app container is healthy, even if Caddy or the HTTPS check fails
 afterwards: the new app then keeps running.
+
+After a successful deploy only that image and the healthy one before it
+(`expensetrackr:previous`) are kept; older app images are removed from the
+instance. They can still be pulled again by their `sha-` tag.
 
 - If the new image did not migrate the database, the database is left alone.
 - If it did, the dump is restored first. The migrated database, with anything
@@ -74,6 +82,50 @@ Each configuration is kept in `~/expensetrackr/caddy/<hash>/`, including the
 origin certificate's private key, readable only by the deploy user.
 `caddy/last-good` links to the last working one. Old directories are not
 removed; you can delete those that `last-good` does not link to.
+
+### Logs
+
+The workflow log is public, so a failed deploy does not print container logs:
+they hold visitor addresses and request URLs, and database errors can quote
+data. The script saves them, and the errors of a failed dump or restore, to
+`~/expensetrackr/logs/failed-<UTC time>-<id>-<name>.log` on the instance,
+readable only by the deploy user (the last thirty are kept), and prints the path.
+Of the server's own startup error it shows only the kind, the migration number
+and the Postgres error code (`SQLSTATE`); the message is in the file.
+
+```sh
+cd ~/expensetrackr
+ls -t logs/failed-*.log
+sudo docker logs --tail 100 expensetrackr-app   # or -db, -caddy
+```
+
+Docker keeps at most three files of 10 MB for each container. The limit is set
+when a container is created: the app gets it on every deploy, the database
+(see below) and Caddy are replaced once for it.
+
+### Postgres versions
+
+The script creates the database container again, on the same data, when
+`PG_IMAGE` in `deploy.sh` or the log limit differs from what the container was
+created with. It does so after the app is stopped and the dump is made. The old
+container is set aside as `expensetrackr-db-previous` until the new one answers
+with the same schema version; if it does not, or the deploy is interrupted, the
+old one is started again. If the script is killed or the instance restarts in
+between, run the workflow again: it starts by putting the old container back.
+After a replacement that worked, the old container is renamed to
+`expensetrackr-db-replaced` and removed; if one is left over, the next deploy
+removes it.
+
+A container created before the log limit existed is therefore replaced once, by
+the first deploy that has this script.
+
+Keep the same kind of image (`-alpine`): another C library can sort text
+differently, which damages indexes.
+
+**A new major version is refused** before anything is changed: it cannot read
+the old data. It needs a planned dump and restore into an empty data volume,
+with the app stopped, and the same change to `compose.yaml` (and local
+databases) and CI. There is no automated procedure for it.
 
 ### If a deploy is interrupted
 
@@ -113,7 +165,8 @@ sudo docker exec expensetrackr-db psql -U expense -d postgres \
   -c "ALTER DATABASE expense_new RENAME TO expense"
 ```
 
-Then run the deploy workflow with the tag of the image that matches the dump.
+Then run the deploy workflow with the tag of the image that matches the dump
+(the `sha-` part at the end of its name).
 
 ## Behind the Cloudflare proxy
 
