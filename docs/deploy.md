@@ -43,6 +43,11 @@ commit:
 3. **Deploy** (`deploy.yml`): that image, by digest, with `deploy/lightsail`
    from the same commit.
 
+Last, the workflow asks `https://<your address>/api/readyz` from outside
+whether the site answers, reaches its database and runs that commit. If not,
+the job fails but **the new version keeps running**: look at DNS, the
+instance's firewall, Cloudflare and the certificate first.
+
 **Run workflow** on `Release` does the same for the current `main`; on another
 branch it publishes nothing.
 

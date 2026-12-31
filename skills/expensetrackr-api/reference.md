@@ -17,6 +17,8 @@ Contents: [Server](#server) · [Auth](#auth) · [Conventions](#conventions) ·
 - Default base URL `http://127.0.0.1:8080` (server flag `-addr` /
   `EXPENSE_ADDR`). Point agents elsewhere with `EXPENSETRACKR_URL`.
 - `GET /api/healthz` → `{"status":"ok"}` (no login) to check it is up.
+- `GET /api/readyz` → `{"status":"ok","commit":"…"}` (no login), 503 when the
+  database doesn't answer; `commit` is the build's git hash or `unknown`.
 - Data (transactions, balances, categories) is **per user**: each account
   only sees and edits its own rows.
 
@@ -34,8 +36,8 @@ Contents: [Server](#server) · [Auth](#auth) · [Conventions](#conventions) ·
 curl -sS -b "$JAR" -c "$JAR" "$BASE/api/auth/me" | jq '{username, display_name}'
 ```
 
-Public without a session: login, register, logout, healthz, the OpenAPI
-documents. Everything else is 401 without a valid cookie.
+Public without a session: login, register, logout, healthz, readyz, the
+OpenAPI documents. Everything else is 401 without a valid cookie.
 
 CSRF guard (POST/PUT/DELETE/PATCH on `/api/*`), in this order:
 

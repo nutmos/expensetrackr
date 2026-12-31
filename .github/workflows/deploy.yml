@@ -304,6 +304,45 @@ jobs:
             -f state="$STATE" -F auto_inactive=false \
             -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
 
+      # From outside, through DNS, the firewall, Cloudflare and the certificate:
+      # deploy.sh only asked on the instance itself. After the result is
+      # recorded, because the new image does run whatever this finds.
+      - name: Check the public address
+        if: steps.decide.outputs.deploy == 'true'
+        env:
+          COMMIT: ${{ steps.image.outputs.commit }}
+        run: |
+          set -uo pipefail
+          args=(-sS --max-time 10)
+          # A bare IP has a certificate from Caddy's own CA (deploy.sh).
+          if [[ $SITE_ADDRESS =~ ^[0-9.]+$ || $SITE_ADDRESS == *:* ]]; then args+=(-k); fi
+          for try in {1..12}; do
+            (( try == 1 )) || sleep 5
+            : > body
+            : > headers
+            code=$(curl "${args[@]}" -D headers -o body -w '%{http_code}' "https://$SITE_ADDRESS/api/readyz") || continue
+            if grep -qi '^cf-mitigated:' headers; then
+              echo "::warning::Cloudflare did not let this check through, so the public address was not checked"
+              exit 0
+            fi
+            # An image from before /api/readyz existed (a rollback).
+            if [[ $code == 404 ]] && curl "${args[@]}" -f -o /dev/null "https://$SITE_ADDRESS/api/healthz"; then
+              echo "The site answers; this image does not report its commit"
+              exit 0
+            fi
+            running=$(jq -r '.commit // empty' body 2>/dev/null)
+            if [[ $code == 200 && $running == unknown ]]; then
+              echo "::warning::The site answers, but does not know which commit it runs"
+              exit 0
+            fi
+            if [[ $code == 200 && $running == "$COMMIT" ]]; then
+              echo "The site runs commit $COMMIT and reaches its database"
+              exit 0
+            fi
+          done
+          echo "::error::The deploy finished, but the public address does not serve it: HTTP ${code:-none}, commit ${running:-none}, expected $COMMIT. The new image keeps running (docs/deploy.md)."
+          exit 1
+
       - name: Summary
         if: steps.decide.outputs.deploy == 'true'
         env:

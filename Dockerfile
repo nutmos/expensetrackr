@@ -26,7 +26,11 @@ COPY cmd ./cmd
 COPY pkg ./pkg
 # The web page's scripts (TypeScript), bundled with esbuild (a Go tool).
 RUN apk add --no-cache make && make web
-RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/expense-server ./cmd/server \
+# The commit being built, reported by GET /api/readyz. .git is not in the build
+# context, so it has to be passed in: --build-arg REVISION=$(git rev-parse HEAD).
+# Declared this late so that a new commit doesn't rebuild the layers above.
+ARG REVISION=""
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.revision=$REVISION" -o /out/expense-server ./cmd/server \
  && GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/expense-mcp ./cmd/mcp
 
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f

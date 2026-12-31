@@ -85,6 +85,7 @@ jobs:
           platforms: ${{ steps.platforms.outputs.platforms }}
           outputs: type=oci,dest=${{ runner.temp }}/image.tar
           labels: ${{ env.LABELS }}
+          build-args: REVISION=${{ github.sha }} # reported by GET /api/readyz
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -98,6 +99,7 @@ jobs:
           load: true
           tags: expensetrackr:ci
           labels: ${{ env.LABELS }}
+          build-args: REVISION=${{ github.sha }} # reported by GET /api/readyz
       - run: docker run --rm --entrypoint /usr/local/bin/expense-server expensetrackr:ci -h 2>&1 | grep -q database-url
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

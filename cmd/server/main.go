@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -75,10 +76,11 @@ func main() {
 	}
 	defer st.Close()
 
-	srv := newHTTPServer(*addr, (&api.Server{Store: st, Static: web.Static(), FX: &fx.Client{BaseURL: *fxURL, FallbackURL: *fxFallbackURL, Cache: st}, TrustedProxies: proxies}).Router())
+	commit := buildCommit(revision, debug.ReadBuildInfo)
+	srv := newHTTPServer(*addr, (&api.Server{Store: st, Static: web.Static(), FX: &fx.Client{BaseURL: *fxURL, FallbackURL: *fxFallbackURL, Cache: st}, TrustedProxies: proxies, Commit: commit}).Router())
 
 	go func() {
-		log.Printf("expense-service listening on http://%s", *addr)
+		log.Printf("expense-service (commit %s) listening on http://%s", commit, *addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %v", err)
 		}
