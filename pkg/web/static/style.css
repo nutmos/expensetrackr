@@ -231,7 +231,7 @@ a.button:hover, button:hover:not(:disabled) { filter: brightness(1.05); }
 .list-header .bd-actions .add-btn { margin-left: 0; }
 /* The balance page's actions share one size so they line up: the primary
    "+ Add transaction" keeps its fill and weight but not a bigger box. */
-.bd-actions > .button, .bd-actions > button { padding: 5px 12px; font-size: 0.9rem; line-height: 1.4; text-align: center; box-sizing: border-box; }
+.bd-actions > a.button, .bd-actions > button { padding: 5px 12px; font-size: 0.9rem; line-height: 1.4; text-align: center; box-sizing: border-box; }
 .list-header h2 { margin: 0; }
 .list-header { margin-bottom: 8px; }
 .flash { margin: 8px 0; padding: 8px 12px; border-radius: 6px; background: var(--ok-tint); color: var(--ok); border: 1px solid var(--ok-line); }

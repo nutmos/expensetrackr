@@ -435,7 +435,7 @@ async function loadBalances(highlightUID?: string | null) {
       ? (showHidden.checked
         ? "No balances yet. Add one with “+ Add balance”."
         : "No balances to show. Add one with “+ Add balance” (hidden balances are listed with “Show hidden”).")
-      : `${body.count} balance(s)` + (hiddenN ? `, ${hiddenN} hidden.` : ".");
+      : `${body.count} balance${body.count === 1 ? "" : "s"}` + (hiddenN ? `, ${hiddenN} hidden.` : ".");
   } catch (err) {
     if (my === gen) listStatus.textContent = "Failed to load balances: " + errText(err);
   }
