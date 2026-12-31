@@ -33,6 +33,15 @@ every folder in it as a project skill, and a new one needs no extra step. On
 Windows, turn on Git's `core.symlinks` before cloning, or the link is checked out
 as a plain text file.
 
+`ui-reviewer` works only in Claude Code: it starts the agent in
+`.claude/agents/ui-reviewer.md`, so don't copy it to other tools.
+
+A skill's `allowed-tools` run without a prompt while it is active, and the Go
+skills allow all `git` commands and, in a few, `gh` or `curl`.
+[`.claude/settings.json`](../.claude/settings.json) overrides that: it blocks
+`git push --force` and `gh pr merge`, and asks before `curl`. Check
+`allowed-tools` before adding a skill to `skills/`.
+
 `skills/golang-*/` are general Go-development skills vendored from
 [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang)
 (commit `545e9d9`, MIT, see
@@ -40,6 +49,10 @@ as a plain text file.
 error handling, concurrency, testing, security, performance, database,
 observability and more. To update them, copy that repo's `skills/` folders
 over these.
+
+They are general advice, not this project's rules. Tests here use the standard
+`testing` package, not testify, and a skill recommending a library (samber,
+cobra, wire, gRPC and so on) is not a reason to add it.
 
 [`skills/typescript-expert/`](../skills/typescript-expert/SKILL.md) is a general
 TypeScript skill (compiler errors, strict mode, tooling) copied from
