@@ -316,6 +316,8 @@ func buildInvestmentAsset(b balance.Balance, rows []InvestmentRow, rates DayRate
 	}
 
 	current := minorRat(currentValue(b), b.Scale)
+	// At the same time, the purchase counts as the earlier one: the sale is
+	// what hid the asset.
 	sold := b.Hidden && !soldAt.IsZero() && !boughtAt.After(soldAt)
 	if sold {
 		// What is left on the balance of a sold asset is written off.

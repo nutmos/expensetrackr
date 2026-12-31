@@ -198,7 +198,7 @@ func TestBuildInvestmentSummaryAsset(t *testing.T) {
 			asset: hidden(asset("a", "THB", 2, 20000)),
 			rows: []InvestmentRow{
 				lastOn(9, flow("a", transaction.AssetPurchase, "THB", 2, 50000)),
-				lastOn(11, flow("a", transaction.Transfer, "THB", 2, 20000)),
+				lastOn(11, moved("cash", "a", "THB", 20000, "THB", 20000)[1]),
 				sale("a", "THB", 2, 50000, 0, true),
 			},
 			want: [8]string{"700.00", "200.00", "500.00", "0.00", "0.00", "0.00", "0.00", "0.00"},
@@ -213,6 +213,28 @@ func TestBuildInvestmentSummaryAsset(t *testing.T) {
 			},
 			sold: true,
 			want: [8]string{"500.00", "0.00", "500.00", "10.00", "0.00", "0.00", "10.00", "2.00"},
+		},
+		{
+			name:  "bought at the very time of the sale",
+			asset: hidden(asset("a", "THB", 2, 1000)),
+			rows: []InvestmentRow{
+				lastOn(10, flow("a", transaction.AssetPurchase, "THB", 2, 50000)),
+				sale("a", "THB", 2, 49000, 0, true),
+			},
+			sold: true,
+			want: [8]string{"500.00", "0.00", "490.00", "0.00", "0.00", "-10.00", "-10.00", "-2.00"},
+		},
+		{
+			name:  "sold, then what was left moved out and edited",
+			asset: hidden(asset("a", "THB", 2, 1000)),
+			rows: []InvestmentRow{
+				lastOn(9, flow("a", transaction.AssetPurchase, "THB", 2, 50000)),
+				lastOn(11, moved("a", "cash", "THB", 2000, "THB", 2000)[0]),
+				lastOn(12, flow("a", transaction.BalanceAdjustment, "THB", 2, 1000)),
+				sale("a", "THB", 2, 48000, 0, true),
+			},
+			sold: true,
+			want: [8]string{"500.00", "0.00", "500.00", "0.00", "0.00", "0.00", "0.00", "0.00"},
 		},
 		{
 			name:  "hidden without an entire sale is not sold",
