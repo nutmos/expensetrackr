@@ -625,19 +625,17 @@ const (
 	errDestGeneric       = "must refer to an existing balance"
 )
 
+var destinationRuleMap = map[Type]string{
+	AssetPurchase:      errDestAssetPurchase,
+	ReturnOnInvestment: errDestROI,
+	AssetSale:          errDestAssetSale,
+	RepayDebt:          errDestRepayDebt,
+}
+
 // destinationRule is the to_balance_uid message when DestinationAllowed fails.
 func destinationRule(tt Type) string {
-	if tt == AssetPurchase {
-		return errDestAssetPurchase
-	}
-	if tt == ReturnOnInvestment {
-		return errDestROI
-	}
-	if tt == AssetSale {
-		return errDestAssetSale
-	}
-	if tt == RepayDebt {
-		return errDestRepayDebt
+	if ruleErr, ok := destinationRuleMap[tt]; ok {
+		return ruleErr
 	}
 	return errDestGeneric
 }
