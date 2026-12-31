@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/nutmos/expensetrackr/pkg/api"
 	"github.com/nutmos/expensetrackr/pkg/auth"
+	"github.com/nutmos/expensetrackr/pkg/fx"
 	"github.com/nutmos/expensetrackr/pkg/store"
 	"github.com/nutmos/expensetrackr/pkg/store/storetest"
 	"github.com/nutmos/expensetrackr/pkg/user"
@@ -21,7 +22,7 @@ func init() { auth.BcryptCost = 4 }
 
 // liveAPI starts the real API on a fresh test database with one user and
 // returns its URL and a token of each scope. Skipped without Postgres.
-func liveAPI(t *testing.T) (baseURL, writeTok, readTok string) {
+func liveAPI(t *testing.T, opts ...func(*api.Server)) (baseURL, writeTok, readTok string) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	st := storetest.Open(t)
@@ -46,7 +47,11 @@ func liveAPI(t *testing.T) (baseURL, writeTok, readTok string) {
 		return plain
 	}
 	static := fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}}
-	srv := httptest.NewServer((&api.Server{Store: st, Static: static}).Router())
+	server := &api.Server{Store: st, Static: static}
+	for _, o := range opts {
+		o(server)
+	}
+	srv := httptest.NewServer(server.Router())
 	t.Cleanup(srv.Close)
 	return srv.URL, newTok("read", "write"), newTok("read")
 }
@@ -191,6 +196,106 @@ func TestEndToEnd(t *testing.T) {
 	bad := &Server{Tools: Tools(&Client{BaseURL: base, Token: "ext_nope"}, false)}
 	if text, isErr := callTool(t, bad, "list_transactions", map[string]any{}); !isErr || !strings.Contains(text, "HTTP 401") {
 		t.Fatalf("bad token: %s", text)
+	}
+}
+
+// TestEndToEndPlanned: plan a transaction, list it, edit it without status
+// or auto_post, confirm it and see the balance change.
+func TestEndToEndPlanned(t *testing.T) {
+	base, writeTok, readTok := liveAPI(t)
+	wallet, _, food := setupRecords(t, base, writeTok)
+	s := &Server{Tools: Tools(&Client{BaseURL: base, Token: writeTok}, false)}
+
+	tx := mustCall(t, s, "create_transaction", map[string]any{
+		"type": "expense", "amount": "300", "currency": "THB", "balance_uid": wallet, "category_uid": food,
+		"spent_at": "2099-02-01T09:00:00+07:00", "status": "planned", "auto_post": false,
+	})
+	uid := tx["uid"].(string)
+	if tx["status"] != "planned" || tx["auto_post"] != false || balanceOf(t, s, wallet) != "1000.00" {
+		t.Fatalf("created: %v", tx)
+	}
+	if list := mustCall(t, s, "list_transactions", map[string]any{"balance_uid": wallet, "type": "expense"}); list["count"].(float64) != 0 {
+		t.Fatalf("default list shows planned: %v", list)
+	}
+	list := mustCall(t, s, "list_transactions", map[string]any{"status": "planned"})
+	if rows := list["transactions"].([]any); len(rows) != 1 || rows[0].(map[string]any)["status"] != "planned" {
+		t.Fatalf("planned list: %v", list)
+	}
+
+	// Neither field sent: both are kept (auto_post false, not the default).
+	upd := mustCall(t, s, "update_transaction", map[string]any{"uid": uid, "amount": "320", "note": "Rent"})
+	if upd["status"] != "planned" || upd["auto_post"] != false || upd["amount"] != "320.00" || balanceOf(t, s, wallet) != "1000.00" {
+		t.Fatalf("update: %v", upd)
+	}
+	for _, auto := range []bool{true, false} {
+		upd = mustCall(t, s, "update_transaction", map[string]any{"uid": uid, "auto_post": auto})
+		if upd["status"] != "planned" || upd["auto_post"] != auto {
+			t.Fatalf("auto_post %v: %v", auto, upd)
+		}
+	}
+
+	// read-only mode does not offer the tool; a read token cannot use it
+	ro := &Server{Tools: Tools(&Client{BaseURL: base, Token: writeTok}, true)}
+	resps := rpc(t, ro, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"confirm_transaction","arguments":{"uid":"`+uid+`"}}}`)
+	if resps[0]["error"] == nil {
+		t.Fatalf("confirm offered in read-only mode: %v", resps[0])
+	}
+	reader := &Server{Tools: Tools(&Client{BaseURL: base, Token: readTok}, false)}
+	if text, isErr := callTool(t, reader, "confirm_transaction", map[string]any{"uid": uid}); !isErr || !strings.Contains(text, "insufficient_scope") {
+		t.Fatalf("read token confirm: %v %s", isErr, text)
+	}
+	if text, isErr := callTool(t, s, "confirm_transaction", map[string]any{"uid": uid, "version": 1}); !isErr || !strings.Contains(text, "version_conflict") {
+		t.Fatalf("stale confirm: %v %s", isErr, text)
+	}
+	if got := balanceOf(t, s, wallet); got != "1000.00" {
+		t.Fatalf("wallet before confirm: %s", got)
+	}
+
+	done := mustCall(t, s, "confirm_transaction", map[string]any{"uid": uid, "version": upd["version"], "spent_at": "2026-10-06T12:00:00+07:00"})
+	if done["status"] != "posted" || done["auto_post"] != false || done["spent_at"] != "2026-10-06T12:00:00+07:00" || balanceOf(t, s, wallet) != "680.00" {
+		t.Fatalf("confirmed: %v", done)
+	}
+	// Repeating, even with the old version, changes nothing.
+	again := mustCall(t, s, "confirm_transaction", map[string]any{"uid": uid, "version": 1})
+	if again["version"] != done["version"] || balanceOf(t, s, wallet) != "680.00" {
+		t.Fatalf("repeat: %v", again)
+	}
+}
+
+// TestEndToEndPlannedTransfer: editing a planned cross-currency transfer
+// leaves its estimated to_amount an estimate, and posting a manual one keeps
+// the amount.
+func TestEndToEndPlannedTransfer(t *testing.T) {
+	rates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"amount":1.0,"base":"USD","date":"2026-10-12","rates":{"THB":33}}`))
+	}))
+	t.Cleanup(rates.Close)
+	base, writeTok, _ := liveAPI(t, func(s *api.Server) { s.FX = &fx.Client{BaseURL: rates.URL} })
+	wallet, _, _ := setupRecords(t, base, writeTok)
+	usd := postRecord(t, base, writeTok, "/api/balances", `{"name":"USD","type":"payment_account","currency":"USD","balance":"500"}`)
+	s := &Server{Tools: Tools(&Client{BaseURL: base, Token: writeTok}, false)}
+	plan := map[string]any{
+		"type": "transfer", "amount": "10", "currency": "USD", "balance_uid": usd, "to_balance_uid": wallet,
+		"spent_at": "2099-02-01T09:00:00+07:00", "status": "planned",
+	}
+
+	tx := mustCall(t, s, "create_transaction", plan)
+	if tx["to_amount"] != "330.00" || tx["rate_source"] != "frankfurter" || tx["auto_post"] != true {
+		t.Fatalf("created: %v", tx)
+	}
+	for _, change := range []map[string]any{{"note": "x"}, {"amount": "20"}, {"spent_at": "2099-03-01T09:00:00+07:00"}} {
+		change["uid"] = tx["uid"]
+		upd := mustCall(t, s, "update_transaction", change)
+		if upd["rate_source"] != "frankfurter" || upd["status"] != "planned" || upd["auto_post"] != true {
+			t.Fatalf("update %v: %v", change, upd)
+		}
+	}
+
+	plan["to_amount"] = "340"
+	tx = mustCall(t, s, "create_transaction", plan)
+	upd := mustCall(t, s, "update_transaction", map[string]any{"uid": tx["uid"], "status": "posted", "spent_at": "2026-10-06T12:00:00+07:00"})
+	if upd["status"] != "posted" || upd["to_amount"] != "340.00" || upd["rate_source"] != "manual" || balanceOf(t, s, wallet) != "1340.00" {
+		t.Fatalf("posted manual: %v", upd)
 	}
 }
 

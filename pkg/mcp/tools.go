@@ -60,6 +60,7 @@ func Tools(c *Client, readOnly bool) []Tool {
 		getTransactionTool(c),
 		createTransactionTool(c),
 		updateTransactionTool(c),
+		confirmTransactionTool(c),
 		deleteTransactionTool(c),
 	}
 	if !readOnly {
@@ -124,6 +125,17 @@ func pathUID(name, uid string) (string, error) {
 	return u.String(), nil
 }
 
+// versionETag is the If-Match value for an optional version argument.
+func versionETag(v *int64) (string, error) {
+	if v == nil {
+		return "", nil
+	}
+	if *v < 1 {
+		return "", errors.New("version must be a positive integer")
+	}
+	return common_type.FormatETag(*v), nil
+}
+
 func setIf(q url.Values, key, val string) {
 	if v := strings.TrimSpace(val); v != "" {
 		q.Set(key, v)
@@ -158,7 +170,7 @@ const (
 	descBalance    = "uid of the source balance: the paying balance (expense, asset_purchase), receiving balance (income, return_on_investment; asset_sale: where the sale proceeds arrive) or the balance money leaves (transfer; repay_debt: a payment_account). From list_balances."
 	descToBalance  = "uid of the destination balance. Required for transfer (any other balance), asset_purchase (an other_asset) return_on_investment (the other_asset the return came from; its value is not changed), asset_sale (the other_asset sold; it goes down by amount) and repay_debt (the credit_card or other_liability being paid down). Not allowed otherwise."
 	descCategory   = "uid of the category, from list_categories. Required for every type except transfer (not allowed), repay_debt and asset_sale: an expense category for expense and asset_purchase, an income category for income and return_on_investment. For repay_debt it is optional and only allowed with interest_amount or fee_amount: the expense category of those charges. For asset_sale it is optional and only allowed with a gain_loss: an income category for a gain, an expense category for a loss."
-	descSpentAt    = "When it happened: RFC 3339 with a UTC offset, e.g. 2026-10-06T12:30:00+08:00. Use the user's offset; ask if unknown."
+	descSpentAt    = "When it happened, or for a planned one when it is due: RFC 3339 with a UTC offset, e.g. 2026-10-06T12:30:00+08:00. Use the user's offset; ask if unknown."
 	descNote       = "Optional free text, at most 1000 characters."
 	descSplits     = "Optional, expense and income only: split one transaction (e.g. a receipt) into 2 to 50 parts, each with its own amount and category. Then omit amount (it is the sum of the splits; if sent it must equal it) and omit category_uid. Only when the user gives the parts."
 	descToAmount   = "Transfer only: the amount received by the destination, in its currency. Same currency: omit (or equal amount). Cross-currency: the amount the user says was received (manual rate); omit to convert at the ECB rate of the spent_at date. Never invent it."
@@ -171,6 +183,8 @@ const (
 	descEntireSale = "Optional, asset_sale only: true when the user sold the whole asset. Saving the transaction then hides the asset balance (it stays in the ledger and can be shown again)."
 	descCloseAcct  = "Optional, repay_debt only: true when this is the last repayment and the user is closing the card or loan. Saving the transaction then hides the repaid balance (it stays in the ledger and can be shown again)."
 	descImportRef  = "Optional idempotency key (at most 200 characters, unique per balance), e.g. a bank statement line id. Usually omit."
+	descStatus     = "posted: it has happened and moves the balances. planned: it has not happened yet; no balance moves until it is posted. Use planned for something that has not happened."
+	descAutoPost   = "Planned only: true = the server posts it on its spent_at date, false = it waits for confirm_transaction."
 	descType       = "Transaction type. expense (spending), income (money in), transfer (between the user's own balances, incl. paying a credit card), asset_purchase (buying a tracked asset), return_on_investment (dividend/interest from a tracked asset), asset_sale (selling all or part of a tracked asset, with an optional gain or loss), repay_debt (paying down a credit card or loan from a payment account)."
 )
 
@@ -287,14 +301,15 @@ func listTransactionsTool(c *Client) Tool {
 	return Tool{
 		Name:  "list_transactions",
 		Title: "List transactions",
-		Description: "List the user's transactions, newest first by spent_at, with optional filters. " +
-			"Each row has uid, type, amount, currency, balance_uid/account (name), to_balance_uid/to_account, category_uid, spent_at, note and version. " +
+		Description: "List the user's transactions, newest first by spent_at, with optional filters. Lists posted ones only, unless status says otherwise. " +
+			"Each row has uid, type, status, auto_post, amount, currency, balance_uid/account (name), to_balance_uid/to_account, category_uid, spent_at, note and version. " +
 			"Category names are not included: map category_uid with list_categories. " +
 			"Paged: while next_cursor is not null, call again with cursor=next_cursor and the same filters to get more.",
 		InputSchema: obj(map[string]any{
 			"from":         str("Only transactions on or after this date (YYYY-MM-DD, from the start of that day), e.g. 2026-10-01. An RFC 3339 date-time with offset (2026-10-01T09:00:00+08:00) is also accepted for an exact time."),
 			"to":           str("Only transactions on or before this date (YYYY-MM-DD, through the end of that day), e.g. 2026-10-31. An RFC 3339 date-time with offset is also accepted for an exact time."),
 			"tz":           str("Time zone of date-only from/to: an IANA name (Asia/Bangkok) or a UTC offset (+07:00). Usually omit it: dates are then read in the time zone of the user's device."),
+			"status":       enum("posted (default), planned (not happened yet) or all.", "posted", "planned", "all"),
 			"type":         enum("Only this type.", append(append([]string{}, writableTypes...), "balance_adjustment", "beginning_balance")...),
 			"category_uid": str("Only transactions in this category (uid from list_categories)."),
 			"balance_uid":  str("Only transactions from or to this balance (uid from list_balances)."),
@@ -309,6 +324,7 @@ func listTransactionsTool(c *Client) Tool {
 				From        string `json:"from"`
 				To          string `json:"to"`
 				TZ          string `json:"tz"`
+				Status      string `json:"status"`
 				Type        string `json:"type"`
 				CategoryUID string `json:"category_uid"`
 				BalanceUID  string `json:"balance_uid"`
@@ -334,6 +350,7 @@ func listTransactionsTool(c *Client) Tool {
 			setIf(q, "from", a.From)
 			setIf(q, "to", a.To)
 			setIf(q, "tz", a.TZ)
+			setIf(q, "status", a.Status)
 			setIf(q, "type", a.Type)
 			setIf(q, "category_uid", a.CategoryUID)
 			setIf(q, "balance_uid", a.BalanceUID)
@@ -401,6 +418,9 @@ type txFields struct {
 	// Optional splits of an expense or income (nil = not given; an empty
 	// list on update removes them).
 	Splits *[]splitArg `json:"splits"`
+	// posted or planned, and how a planned one gets posted.
+	Status   *string `json:"status"`
+	AutoPost *bool   `json:"auto_post"`
 }
 
 // splitArg is one split of a split expense or income.
@@ -444,6 +464,8 @@ func (f txFields) given() map[string]string {
 	putDec(m, "gain_loss", f.GainLoss)
 	putBool(m, "entire_asset_sale", f.EntireAssetSale)
 	putBool(m, "close_account", f.CloseAccount)
+	putStr(m, "status", f.Status)
+	putBool(m, "auto_post", f.AutoPost)
 	return m
 }
 
@@ -468,12 +490,14 @@ func txProperties() map[string]any {
 		"entire_asset_sale": map[string]any{"type": "boolean", "description": descEntireSale},
 		"close_account":     map[string]any{"type": "boolean", "description": descCloseAcct},
 		"splits":            splitsSchema(descSplits),
+		"status":            enum(descStatus, "posted", "planned"),
+		"auto_post":         map[string]any{"type": "boolean", "description": descAutoPost},
 	}
 }
 
 // apiBody is the JSON body for a transaction write: the string fields as
 // they are, entire_asset_sale and close_account as booleans (omitted unless
-// "true").
+// "true"), auto_post as a boolean either way (omitted does not mean false).
 func apiBody(m map[string]string) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {
@@ -481,6 +505,10 @@ func apiBody(m map[string]string) map[string]any {
 			if b, _ := strconv.ParseBool(strings.TrimSpace(v)); b {
 				out[k] = true
 			}
+			continue
+		}
+		if k == "auto_post" {
+			out[k], _ = strconv.ParseBool(v)
 			continue
 		}
 		out[k] = v
@@ -492,7 +520,9 @@ func createTransactionTool(c *Client) Tool {
 	return Tool{
 		Name:  "create_transaction",
 		Title: "Create a transaction",
-		Description: "Record one transaction; the affected balances move at once. " +
+		Description: "Record one transaction; the affected balances move at once, unless status is planned (for something that has not happened yet). " +
+			"status defaults to posted, even for a future date; auto_post to true. " +
+			"Before recording a payment, check list_transactions (status planned, then posted near the date) for it: confirm a planned one instead of adding a duplicate. " +
 			"Only use values the user gave: never invent the amount, account, category or date. " +
 			"Resolve balance and category names to uids first (list_balances, list_categories). " +
 			"amount is required unless splits are given. " +
@@ -541,7 +571,7 @@ func updateTransactionTool(c *Client) Tool {
 		Name:  "update_transaction",
 		Title: "Update a transaction",
 		Description: "Change some fields of a transaction; fields you leave out keep their current values. " +
-			"Balances are corrected automatically (the old effect is reversed, the new one applied). " +
+			"Balances are corrected automatically (the old effect is reversed, the new one applied); a planned transaction moves none. " +
 			"When the type changes, send the fields the new type needs (e.g. category_uid when changing a transfer to an expense, to_balance_uid when changing to a transfer); " +
 			"to_balance_uid is dropped automatically for types without a destination, category_uid for a transfer (and for a repay_debt left without interest or fees, or an asset_sale left without gain_loss), foreign_amount/foreign_currency, interest_amount/fee_amount/close_account and gain_loss/entire_asset_sale for types that do not allow them. " +
 			"A balance_adjustment can be edited too (amount, adjustment_direction, balance_uid — any balance type —, spent_at, note) but stays a balance adjustment; its balance moves by the difference. " +
@@ -693,6 +723,9 @@ func mergeUpdate(cur map[string]any, changes map[string]string) (map[string]stri
 		delete(body, "foreign_currency")
 	}
 
+	// Posting a planned transfer keeps its manual to_amount on any date.
+	posting := curStr("status") == "planned" && helper.Normalize(changes["status"]) == "posted"
+
 	// A cross-currency transfer with a manual rate: the server keeps the
 	// stored conversion only while nothing it depends on changes; otherwise
 	// it would silently switch to the ECB rate. Make the caller decide.
@@ -709,7 +742,7 @@ func mergeUpdate(cur map[string]any, changes map[string]string) (map[string]stri
 				changed = append(changed, k)
 			}
 		}
-		if v, ok := changes["spent_at"]; ok && dateOf(strings.TrimSpace(v)) != dateOf(curStr("spent_at")) {
+		if v, ok := changes["spent_at"]; ok && !posting && dateOf(strings.TrimSpace(v)) != dateOf(curStr("spent_at")) {
 			changed = append(changed, "spent_at (date)")
 		}
 		if len(changed) > 0 {
@@ -724,6 +757,51 @@ func mergeUpdate(cur map[string]any, changes map[string]string) (map[string]stri
 		}
 	}
 	return body, nil
+}
+
+// ---- confirm_transaction ----------------------------------------------------
+
+func confirmTransactionTool(c *Client) Tool {
+	return Tool{
+		Name:  "confirm_transaction",
+		Title: "Confirm a planned transaction",
+		Description: "Post a planned transaction that has now happened: its balances move. " +
+			"If the real amount or anything else differs, update_transaction it first. " +
+			"One that is already posted is returned unchanged, so repeating is safe.",
+		InputSchema: obj(map[string]any{
+			"uid":      str("uid of the planned transaction."),
+			"spent_at": str("Optional: when it really happened, RFC 3339 with offset. Default: the planned time if it has passed, else now."),
+			"version":  map[string]any{"type": "integer", "minimum": 1, "description": "Optional: the version you showed the user; if the transaction changed since and is still planned, nothing is written."},
+		}, "uid"),
+		Idempotent: true,
+		Handler: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var a struct {
+				UID     string  `json:"uid"`
+				SpentAt *string `json:"spent_at"`
+				Version *int64  `json:"version"`
+			}
+			if err := decodeArgs(raw, &a); err != nil {
+				return nil, err
+			}
+			uid, err := pathUID("uid", a.UID)
+			if err != nil {
+				return nil, err
+			}
+			ifMatch, err := versionETag(a.Version)
+			if err != nil {
+				return nil, err
+			}
+			var body any // no body: the server picks the time
+			if a.SpentAt != nil && strings.TrimSpace(*a.SpentAt) != "" {
+				body = map[string]string{"spent_at": *a.SpentAt}
+			}
+			res, err := c.do(ctx, http.MethodPost, "/api/transactions/"+uid+"/confirm", nil, body, ifMatch)
+			if err != nil {
+				return nil, err
+			}
+			return decode(res.Body)
+		},
+	}
 }
 
 // ---- delete_transaction -----------------------------------------------------
@@ -752,12 +830,9 @@ func deleteTransactionTool(c *Client) Tool {
 			if err != nil {
 				return nil, err
 			}
-			ifMatch := ""
-			if a.Version != nil {
-				if *a.Version < 1 {
-					return nil, errors.New("version must be a positive integer")
-				}
-				ifMatch = common_type.FormatETag(*a.Version)
+			ifMatch, err := versionETag(a.Version)
+			if err != nil {
+				return nil, err
 			}
 			if _, err := c.do(ctx, http.MethodDelete, "/api/transactions/"+uid, nil, nil, ifMatch); err != nil {
 				return nil, err

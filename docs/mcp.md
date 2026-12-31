@@ -76,10 +76,11 @@ Logs and startup errors go to stderr; stdout carries only the protocol.
 | `update_balance` | write | **Partial** update: `uid`, optional `version`, and only the fields to change (`name`, `currency`, `description`, `balance`, `debt`, `limit`, `hidden`). The type cannot change. Setting `balance` / `debt` overrides the amount and the server records a `balance_adjustment` transaction ([balances.md §2](balances.md#2-manual-adjustment-put-on-a-balance)); `hidden` calls `/hide` or `/unhide`. |
 | `list_categories` | read | Categories with uid, name, type (`type` filter) and the monthly budget of an expense category that has one. Used to turn a category name into a `category_uid`. |
 | `get_budgets` | read | Spending against each budgeted expense category's monthly budget in one month (`month` YYYY-MM, default this month), with the month's planned expenses apart, from `GET /api/reports/budgets`. |
-| `list_transactions` | read | `GET /api/transactions`, newest first: `from`, `to` (dates `YYYY-MM-DD` = whole days, or exact RFC 3339 date-times), `tz` (IANA name or offset; usually omitted: dates are then days in the local time zone of the machine running `expense-mcp`, i.e. the user's device, and are sent to the API as exact instants; in Docker the container's zone is UTC unless you pass `-e TZ=Asia/Bangkok` (or your zone)), `type`, `category_uid`, `balance_uid`, `q` (search words: note, balance and category names, `import_ref`, type, currency, or an exact amount), `limit` (default 50, max 500), `cursor` (the previous page's `next_cursor`). |
+| `list_transactions` | read | `GET /api/transactions`, newest first, posted ones unless `status` is `planned` or `all`: `from`, `to` (dates `YYYY-MM-DD` = whole days, or exact RFC 3339 date-times), `tz` (IANA name or offset; usually omitted: dates are then days in the local time zone of the machine running `expense-mcp`, i.e. the user's device, and are sent to the API as exact instants; in Docker the container's zone is UTC unless you pass `-e TZ=Asia/Bangkok` (or your zone)), `type`, `category_uid`, `balance_uid`, `q` (search words: note, balance and category names, `import_ref`, type, currency, or an exact amount), `limit` (default 50, max 500), `cursor` (the previous page's `next_cursor`). |
 | `get_transaction` | read | One transaction by `uid`, with its `version`. |
-| `create_transaction` | write | `POST /api/transactions` with the same fields (`type`, `amount`, `currency`, `balance_uid`, `to_balance_uid`, `category_uid`, `spent_at`, `note`, `to_amount`, `to_currency`, `import_ref`, `foreign_amount`, `foreign_currency`, `interest_amount`, `fee_amount`). |
+| `create_transaction` | write | `POST /api/transactions` with the same fields (`type`, `amount`, `currency`, `balance_uid`, `to_balance_uid`, `category_uid`, `spent_at`, `note`, `to_amount`, `to_currency`, `import_ref`, `foreign_amount`, `foreign_currency`, `interest_amount`, `fee_amount`, `status`, `auto_post`). `status: planned` is for something that has not happened yet ([planned transactions](planned-transactions.md)). |
 | `update_transaction` | write | **Partial** update: `uid`, optional `version`, and only the fields to change. |
+| `confirm_transaction` | write | `POST /api/transactions/:uid/confirm`: post a planned transaction now; `uid`, optional `spent_at` (when it really happened) and `version` (sent as `If-Match`). One already posted is returned unchanged. |
 | `delete_transaction` | write (destructive) | `DELETE /api/transactions/:uid`, optional `version`. |
 
 Amounts may be sent as strings (`"120.50"`, preferred) or JSON numbers; they
@@ -97,6 +98,7 @@ The API's `PUT` is a full replace, which is easy for a model to get wrong
    `version_conflict` error carrying `current`, writing nothing. Pass the
    version you showed the user so a change made meanwhile (web page, another
    agent) is not overwritten unnoticed.
+   `status` and `auto_post` are not copied: left out, the server keeps them.
 3. Copy the editable fields (`type`, `amount`, `currency`, `balance_uid`,
    `to_balance_uid`, `category_uid`, `spent_at`, `note`, `foreign_amount`,
    `foreign_currency`, `interest_amount`, `fee_amount`, `close_account`,
@@ -119,6 +121,9 @@ The API's `PUT` is a full replace, which is easy for a model to get wrong
    conversion depends on changes. If `amount`, `currency`, either balance or
    the date changes, the tool asks for `to_amount` again (or `""` to switch to
    the ECB rate) rather than letting the server silently refetch a rate.
+   Posting a planned transfer keeps its manual `to_amount` on a new date, so
+   that is not asked about. A planned transfer's estimated `to_amount` is not
+   sent back, so it stays an estimate.
 6. `PUT` with `If-Match` from step 1. A concurrent change between 1 and 6 is a
    409 from the API, returned as is.
 
@@ -170,7 +175,9 @@ context: never invent amounts, accounts, categories or dates; resolve names
 with the list tools and talk in names; RFC 3339 with offset; which category
 type each transaction type needs; how to split an expense or income into
 parts with their own categories; balance adjustments are created by the server only (but may be edited or deleted);
-check for an existing balance before creating one, and prefer recording the
+use `planned` for something that has not happened yet, and before recording a
+payment look for a planned or already posted match instead of adding a
+duplicate; check for an existing balance before creating one, and prefer recording the
 missing transaction over overriding a balance's amount (confirm an override);
 confirm before deleting. They mirror the safety rules of the
 [log-transaction skill](../skills/expensetrackr-log-transaction/SKILL.md).
