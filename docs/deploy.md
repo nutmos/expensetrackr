@@ -167,9 +167,10 @@ Caddy version is checked with `caddy validate` before the app is stopped. If
 it is not valid, the deploy fails and nothing is changed. CI runs the same
 check on the Caddyfile (`make caddy-check`).
 
-If the site does not answer through a new configuration that passed the check,
-the last working one is started again and the deploy fails. **The new app keeps
-running**: only Caddy goes back.
+Once the new app is healthy, the deploy fails if Caddy cannot start or the final
+HTTPS check of `/api/healthz` fails. **The new app keeps running** in either
+case. If the deploy replaced Caddy, the script tries to restore the last working
+Caddy configuration when one is available.
 
 Each configuration is kept in `~/expensetrackr/caddy/<hash>/`, including the
 origin certificate's private key, readable only by the deploy user.

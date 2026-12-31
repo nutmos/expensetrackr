@@ -232,7 +232,7 @@ Two rulesets protect the default branch:
 | File | Ruleset | What it does |
 |---|---|---|
 | [`.github/rulesets/main.json`](../.github/rulesets/main.json) | `main: require CI` | makes **CI passed** a required status check, so GitHub refuses to merge a pull request until it is green |
-| [`.github/rulesets/main-nopush.json`](../.github/rulesets/main-nopush.json) | `main-nopush` | requires a pull request (no approvals needed), and blocks force pushes and deleting the branch |
+| [`.github/rulesets/main-nopush.json`](../.github/rulesets/main-nopush.json) | `main-nopush` | requires a pull request, blocks force pushes and branch deletion, and sets the approval count to zero with extra approval enabled for unattributed changes |
 
 Rulesets are repository settings, not files GitHub reads from the repo: the
 files are copies, so change both together. To apply one to a repository:
@@ -258,11 +258,15 @@ runs the result. A release
 
 | Trigger | What happens |
 |---|---|
-| Push to `main` | CI, then `sha-<commit>` and `latest` are pushed for `linux/amd64` and `linux/arm64`, then deployed |
+| Push to `main` | After CI passes, publishes `sha-<commit>` for `linux/amd64` and `linux/arm64`. The newest release updates `latest` and [checks whether to deploy](deploy.md#releases) |
 | CI fails on `main` | Nothing is published |
 | A pull request changes `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum`, `ci.yml` or `release.yml` | CI builds both platforms, **pushes nothing** |
 | Any other pull request | CI builds `linux/amd64`, **pushes nothing** |
-| **Run workflow** on `Release` | The same as a push, for the current `main`; nothing is published from another branch |
+| **Run workflow** on `Release` | Runs CI on the selected ref. Only `main` can publish and deploy after CI passes |
+
+To deploy an existing image without running CI again, run **Deploy (Lightsail)**
+on `main` with its published `sha-<commit>` tag. This also works during a
+[deployment hold](deploy.md#rolling-back-and-holding-deploys).
 
 An existing `sha-` tag is never overwritten, and `latest` does not move back to
 an older commit. It logs in with the built-in `GITHUB_TOKEN`
