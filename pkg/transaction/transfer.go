@@ -44,70 +44,105 @@ func (e *Transaction) ConvertTransfer(in CreateInput, src, dst balance.Balance, 
 	if e.Type != Transfer || dst.UID == "" {
 		return nil
 	}
-	rawTo := strings.TrimSpace(string(in.ToAmount))
 	if tc := money.NormalizeCode(in.ToCurrency); tc != "" && tc != dst.Currency {
-		return validate.Field("to_currency", fmt.Sprintf("must be %s, the currency of the destination balance %q", dst.Currency, dst.Name))
+		return validate.NewFieldError(FieldToCurrency, fmt.Sprintf("must be %s, the currency of the destination balance %q", dst.Currency, dst.Name))
 	}
 	if src.Currency != e.Currency {
 		// Same message the store gives; checked first so no rate is fetched.
-		return validate.Field("balance_uid", fmt.Sprintf(
+		return validate.NewFieldError(FieldBalanceUID, fmt.Sprintf(
 			"balance %q is in %s but the transaction is in %s; the currencies must match", src.Name, src.Currency, e.Currency))
 	}
-	toScale, _ := money.MinorUnits(dst.Currency)
-	fromScale, _ := money.MinorUnits(e.Currency)
+	rawTo := strings.TrimSpace(string(in.ToAmount))
 	if dst.Currency == e.Currency {
-		if rawTo != "" {
-			m, err := money.ParseAmount(rawTo, toScale)
-			if err != nil {
-				return validate.Field("to_amount", err.Error())
-			}
-			if m != e.AmountMinor {
-				return validate.Field("to_amount", "must equal amount (or be omitted) when both balances use the same currency")
-			}
-		}
-		return nil
+		return e.checkSameCurrencyAmount(rawTo)
 	}
+
 	cur := dst.Currency
 	e.ToCurrency = &cur
-	// The stored conversion can be reused only for the same money, and only
-	// if it is at to_currency's current number of decimals (the store
-	// converts it on read when it can).
-	reusable := e.sameConversion(prev) && prev.ToAmount != nil && *prev.ToAmount == money.FormatAmount(*prev.ToAmountMinor, toScale)
-	wasPlanned := prev != nil && prev.Status == Planned
-	estimate := wasPlanned && reusable && prev.RateSource != nil && *prev.RateSource != RateSourceManual
+	toScale, _ := money.MinorUnits(cur)
+	reusable := e.canReuseConversion(prev, toScale)
+	estimate := reusable && prev.isRateEstimate()
 	if estimate && rawTo != "" {
 		if m, err := money.ParseAmount(rawTo, toScale); err == nil && m == *prev.ToAmountMinor {
-			rawTo = ""
+			rawTo = "" // the estimate sent back, not a manual amount
 		}
 	}
 	if rawTo != "" {
-		m, err := money.ParseAmount(rawTo, toScale)
-		if err != nil {
-			return validate.Field("to_amount", err.Error())
-		}
-		amt, r, source := money.FormatAmount(m, toScale), fx.ManualRate(e.AmountMinor, fromScale, m, toScale), RateSourceManual
-		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource = &m, &amt, &r, &source
-		return nil
+		return e.convertManually(rawTo, toScale)
 	}
-	keep := reusable && LocalDate(prev.SpentAt) == LocalDate(e.SpentAt)
-	if wasPlanned && e.Status == Posted {
-		keep = reusable && !estimate
-	}
-	if keep {
+	if reusable && e.keepsConversion(prev, estimate) {
 		e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource, e.RateDate = prev.ToAmountMinor, prev.ToAmount, prev.ExchangeRate, prev.RateSource, prev.RateDate
 		return nil
 	}
-	q, err := rate(e.Currency, cur, LocalDate(e.SpentAt), e.SpentTime.Location())
+	return e.convertAtMarketRate(rate, toScale)
+}
+
+// checkSameCurrencyAmount checks the to_amount of a transfer between
+// balances in the same currency: if sent, it must equal amount.
+func (e *Transaction) checkSameCurrencyAmount(rawTo string) error {
+	if rawTo == "" {
+		return nil
+	}
+	scale, _ := money.MinorUnits(e.Currency)
+	m, err := money.ParseAmount(rawTo, scale)
+	if err != nil {
+		return validate.NewFieldError(FieldToAmount, err.Error())
+	}
+	if m != e.AmountMinor {
+		return validate.NewFieldError(FieldToAmount, "must equal amount (or be omitted) when both balances use the same currency")
+	}
+	return nil
+}
+
+// convertManually sets the conversion from rawTo, the client's to_amount.
+func (e *Transaction) convertManually(rawTo string, toScale int) error {
+	m, err := money.ParseAmount(rawTo, toScale)
+	if err != nil {
+		return validate.NewFieldError(FieldToAmount, err.Error())
+	}
+	fromScale, _ := money.MinorUnits(e.Currency)
+	amt, r, source := money.FormatAmount(m, toScale), fx.ManualRate(e.AmountMinor, fromScale, m, toScale), RateSourceManual
+	e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource = &m, &amt, &r, &source
+	return nil
+}
+
+// convertAtMarketRate sets the conversion from the rate of the spent_at date.
+func (e *Transaction) convertAtMarketRate(rate RateFunc, toScale int) error {
+	q, err := rate(e.Currency, *e.ToCurrency, LocalDate(e.SpentAt), e.SpentTime.Location())
 	if err != nil {
 		return err
 	}
+	fromScale, _ := money.MinorUnits(e.Currency)
 	m, err := fx.Convert(e.AmountMinor, fromScale, q.Rate, toScale)
 	if err != nil {
-		return validate.Field("amount", err.Error())
+		return validate.NewFieldError(FieldAmount, err.Error())
 	}
 	amt, r, source, date := money.FormatAmount(m, toScale), q.Rate, q.Source, q.Date
 	e.ToAmountMinor, e.ToAmount, e.ExchangeRate, e.RateSource, e.RateDate = &m, &amt, &r, &source, &date
 	return nil
+}
+
+// canReuseConversion reports whether prev's stored conversion fits e: only
+// for the same money, and only if it is at to_currency's current number of
+// decimals, toScale (the store converts it on read when it can).
+func (e *Transaction) canReuseConversion(prev *Transaction, toScale int) bool {
+	return e.sameConversion(prev) && prev.ToAmount != nil && *prev.ToAmount == money.FormatAmount(*prev.ToAmountMinor, toScale)
+}
+
+// isRateEstimate reports whether e's conversion is only an estimate: a
+// planned transfer at a market rate.
+func (e *Transaction) isRateEstimate() bool {
+	return e.Status == Planned && e.RateSource != nil && *e.RateSource != RateSourceManual
+}
+
+// keepsConversion reports whether e keeps prev's reusable conversion:
+// posting a planned transfer keeps all but an estimate, any other edit keeps
+// it while the date is the same.
+func (e *Transaction) keepsConversion(prev *Transaction, estimate bool) bool {
+	if prev.Status == Planned && e.Status == Posted {
+		return !estimate
+	}
+	return LocalDate(prev.SpentAt) == LocalDate(e.SpentAt)
 }
 
 // sameConversion reports whether prev (the stored transaction on PUT) has a
@@ -117,6 +152,21 @@ func (e *Transaction) sameConversion(prev *Transaction) bool {
 	return prev != nil && prev.ToCurrency != nil && prev.ToAmountMinor != nil && *prev.ToCurrency == *e.ToCurrency &&
 		prev.Type == e.Type && prev.Currency == e.Currency && prev.AmountMinor == e.AmountMinor &&
 		prev.BalanceUID == e.BalanceUID && prev.ToBalanceUID != nil && e.ToBalanceUID != nil && *prev.ToBalanceUID == *e.ToBalanceUID
+}
+
+// checkTransferInput rejects to_amount and to_currency on anything but a
+// transfer. Their values are checked by ConvertTransfer, which knows the
+// balances.
+func (v *inputValidator) checkTransferInput() {
+	if v.txn.Type == Transfer {
+		return
+	}
+	if strings.TrimSpace(string(v.in.ToAmount)) != "" {
+		v.fieldsErr.Add(FieldToAmount, "is only allowed when type is transfer")
+	}
+	if strings.TrimSpace(v.in.ToCurrency) != "" {
+		v.fieldsErr.Add(FieldToCurrency, "is only allowed when type is transfer")
+	}
 }
 
 // LocalDate is the YYYY-MM-DD part of an RFC 3339 spent_at, i.e. the date in

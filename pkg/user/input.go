@@ -92,7 +92,7 @@ func (in *Input) ApplyPatch(patch map[string]json.RawMessage) error {
 
 	if raw, ok := patch["display_name"]; ok {
 		if isNull(raw) {
-			return validate.Field("display_name", "cannot be null")
+			return validate.NewFieldError("display_name", "cannot be null")
 		}
 		if err := json.Unmarshal(raw, &in.DisplayName); err != nil {
 			return &validate.RequestError{Msg: `field "display_name" must be a string`}
