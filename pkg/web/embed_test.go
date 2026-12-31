@@ -2,22 +2,31 @@ package web
 
 import (
 	"io/fs"
+	"maps"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
 
-// source reads one of the page's TypeScript modules (src/), so checks on the
-// code don't depend on how the bundler prints it.
-func source(t *testing.T, name string) string {
+// sources reads the page's TypeScript modules by their path in src/, so checks
+// on the code don't depend on how the bundler prints it.
+func sources(t *testing.T) map[string]string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("src", name))
+	modules := map[string]string{}
+	src := os.DirFS("src")
+	err := fs.WalkDir(src, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(src, name)
+		modules[name] = string(b)
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	return modules
 }
 
 // The embedded page must reference only assets that exist, and contain one
@@ -53,23 +62,13 @@ func TestEmbeddedAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	modules := sources(t)
 	texts := map[string]string{"style.css": string(css)}
-	modules, err := filepath.Glob("src/*.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(modules) < 9 {
-		t.Fatalf("expected the page's modules in src/, got %v", modules)
-	}
-	for _, m := range modules {
-		name := filepath.Base(m)
-		texts[name] = source(t, name)
-	}
+	maps.Copy(texts, modules)
+	rendersUID := regexp.MustCompile(`"uid muted"|\.uid \{|uid\.slice\(|textContent = [\w.]*\buid;`)
 	for name, text := range texts {
-		for _, bad := range []string{`"uid muted"`, ".uid {", "uid.slice(", "textContent = e.uid", "textContent = b.uid", "textContent = c.uid"} {
-			if strings.Contains(text, bad) {
-				t.Errorf("%s still renders uids (%q)", name, bad)
-			}
+		if bad := rendersUID.FindString(text); bad != "" {
+			t.Errorf("%s still renders uids (%q)", name, bad)
 		}
 	}
 	// Cross-currency transfers: both conversion rates are shown on the form
@@ -77,10 +76,14 @@ func TestEmbeddedAssets(t *testing.T) {
 	if !strings.Contains(html, `id="fx-conv"`) {
 		t.Error("index.html has no #fx-conv (conversion rates on the transaction form)")
 	}
-	tx := source(t, "transactions.ts")
-	for _, bad := range []string{"payload.conversion_rates", "conversion_rates:"} {
-		if strings.Contains(tx, bad) {
-			t.Errorf("transactions.ts sends conversion_rates (%q); it is response-only", bad)
+	for name, text := range modules {
+		if !strings.HasPrefix(name, "pages/transactions/") {
+			continue
+		}
+		for _, bad := range []string{"payload.conversion_rates", "conversion_rates:"} {
+			if strings.Contains(text, bad) {
+				t.Errorf("%s sends conversion_rates (%q); it is response-only", name, bad)
+			}
 		}
 	}
 	// Calculator amount fields (issue #206): the amount has a keypad.
@@ -93,12 +96,10 @@ func TestEmbeddedAssets(t *testing.T) {
 	if !strings.Contains(html, `id="bd-share"`) {
 		t.Error("index.html has no #bd-share (Share on a balance's page)")
 	}
-	// balances.ts has two menus with Share: on balance rows and on a
-	// balance's transaction rows.
-	shareMenu := regexp.MustCompile(`App\.rowMenu\(\{\s*editHref:[^\n]*\n\s*shareInfo:`)
-	for name, want := range map[string]int{"balances.ts": 2, "transactions.ts": 1} {
-		if got := len(shareMenu.FindAllString(source(t, name), -1)); got < want {
-			t.Errorf("%s has %d row actions menu(s) with Share, want %d", name, got, want)
+	shareMenu := regexp.MustCompile(`rowMenu\(\{\s*editHref:[^\n]*\n\s*shareInfo:`)
+	for _, name := range []string{"pages/transactions/list/row.ts", "pages/balances/list.ts", "pages/balances/detail.ts"} {
+		if !shareMenu.MatchString(modules[name]) {
+			t.Errorf("%s has no row actions menu with Share", name)
 		}
 	}
 	// Absolute asset paths, so nested page URLs (/x/<uid>/edit) load them.

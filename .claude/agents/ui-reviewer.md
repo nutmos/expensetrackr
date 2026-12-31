@@ -34,8 +34,8 @@ separate problems the change introduces from ones that were already there.
 - `pkg/web/static/index.html`: the markup of all views.
 - `pkg/web/static/style.css`: the palette is the variables in `:root`; the
   phone layout starts at `max-width: 640px`.
-- `pkg/web/src/*.ts`: behaviour (`router.ts` for navigation and shared
-  helpers, then one file per section or control). There is no framework.
+- `pkg/web/src/`: behaviour (`lib/` for navigation and shared helpers,
+  `widgets/` for the controls, `pages/` per section). There is no framework.
 - `e2e/tests/`: what is already checked; `fixtures.ts` shows how to log in and
   seed data through the API.
 - Open issues and pull requests, if `gh` works, so you can mark known problems.

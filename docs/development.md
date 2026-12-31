@@ -84,8 +84,21 @@ message; in CI (`CI=true`) a missing URL is a failure instead.
 
 ## Web page code
 
-The page's code is TypeScript in `pkg/web/src/`: ES modules, no framework and
-no runtime dependencies. Two tools work on it:
+The page's code is TypeScript in `pkg/web/src/`: ES modules without a
+framework:
+
+- `lib/` has what the pages share: requests, the router, dates, exact decimal
+  amounts, tables, form errors.
+- `widgets/` has the form fields and menus built on native elements: searchable
+  dropdowns, calculator fields, the row menu.
+- `pages/` has a module or folder per page. A page imports from `lib/` and
+  `widgets/`, never the other way round.
+
+The only runtime dependency is [fraction.js](https://github.com/rawify/Fraction.js),
+which does the exact arithmetic behind `lib/decimal.ts`. A copy is in
+`pkg/web/vendor/` (see `VENDOR.md` there), so that building needs no `npm`.
+
+Two tools work on the code:
 
 - **`make web`** bundles `src/main.ts` and everything it imports into
   `pkg/web/static/app.js` with [esbuild](https://esbuild.github.io), which is
@@ -100,7 +113,7 @@ The built `.js` files are not committed. Run `make web` before a plain
 built without `app.js` stops at startup and says so.
 
 `src/api.ts` holds the types of the API's responses. It is written by hand to
-match `pkg/apidoc/openapi.yaml`, so change both together. `src/dom.ts` has the
+match `pkg/apidoc/openapi.yaml`, so change both together. `src/lib/dom.ts` has the
 typed element lookups (`$input("#amount").value`).
 `src/swagger-initializer.ts` is the odd one out: it is built on its own, into
 `pkg/apidoc/swagger-ui/`.
@@ -352,9 +365,12 @@ pkg/mcp/                           MCP server over stdio, a client of the HTTP A
 pkg/web/embed.go                   embeds web/static into the binary
 pkg/web/static/                    index.html (all views), style.css; app.js is built here by `make web`
 pkg/web/src/                       the page's TypeScript (see "Web page code"): main.ts (entry point),
-                                   router.ts (history router + shared helpers), dom.ts, api.ts (API types),
-                                   transactions.ts, balances.ts, categories.ts (list + form page each), settings.ts,
-                                   reports.ts (report views and charts), calc.ts, combobox.ts, multiselect.ts
+                                   api.ts (API types)
+  lib/                             shared by the pages: router.ts, request.ts, dom.ts, forms.ts, dates.ts, decimal.ts, ...
+  widgets/                         combobox.ts, multiselect.ts, calculator.ts, row-menu.ts, ...
+  pages/                           auth.ts, transactions/ (list/ and form/), balances/, categories.ts, settings.ts,
+                                   reports/ (one module per report, plus the charts)
+pkg/web/vendor/fraction.js/        vendored fraction.js 5.3.4 (MIT; see VENDOR.md)
 pkg/apidoc/                        the API description, embedded into the binary
   openapi.yaml                     hand-written OpenAPI 3.0 spec (the source of truth for the docs)
   apidoc.go                        serves GET /api/openapi.yaml, /api/openapi.json and /swagger/
