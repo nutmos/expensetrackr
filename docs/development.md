@@ -218,9 +218,9 @@ The **CI** workflow ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
 runs on every pull request, and as the first step of a release. It ends with a
 **CI passed** job that depends on every other job (build, Docker image with its
 upgrade test, format check, vet, web type check, tests, race tests, end-to-end
-tests, lint, govulncheck, deploy script tests). The jobs run side by side. **CI passed** runs even when one of
-them fails and fails itself unless all of them succeeded (a failed, cancelled
-or skipped job counts as a failure).
+tests, lint, govulncheck, deploy script tests). The jobs run side by side. **CI
+passed** runs even when one of them fails and fails itself unless all of them
+succeeded (a failed, cancelled or skipped job counts as a failure).
 
 Because `govulncheck` is one of them, a newly published vulnerability blocks
 merges and releases, also unrelated ones, until it is fixed. A second workflow,
