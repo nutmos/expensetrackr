@@ -78,7 +78,9 @@ Deploys run one at a time and never cancel a running one. When several are
 waiting, GitHub keeps only the last one that arrived and shows the others as
 cancelled, a deploy that you started by hand included: set `DEPLOY_HOLD` before
 a rollback, and check that it ran. Every commit that passes CI still gets its
-`sha-` image, also when its deploy was cancelled.
+`sha-` image, also when its deploy was cancelled. The last to arrive is not always
+the newest commit: when CI finishes out of order, the newest merge can be left
+undeployed. If its run shows a cancelled job, run `Release` on `main`.
 
 ### Rolling back, and holding deploys
 
