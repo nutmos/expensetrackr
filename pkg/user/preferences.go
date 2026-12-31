@@ -117,7 +117,7 @@ func DecodePreferences(raw json.RawMessage) (UserPreferences, error) {
 	if err := dec.Decode(&p); err != nil {
 		var te *json.UnmarshalTypeError
 		if errors.As(err, &te) && te.Field != "" {
-			return UserPreferences{}, validate.Field(te.Field, "has the wrong type")
+			return UserPreferences{}, validate.NewFieldError(te.Field, "has the wrong type")
 		}
 		return UserPreferences{}, shapeErr("must be a JSON object with only known keys (" + strings.TrimPrefix(err.Error(), "json: ") + ")")
 	}
@@ -125,7 +125,7 @@ func DecodePreferences(raw json.RawMessage) (UserPreferences, error) {
 }
 
 func shapeErr(msg string) error {
-	return validate.Field("preferences", msg)
+	return validate.NewFieldError("preferences", msg)
 }
 
 // storedPreferences has Preferences' fields without its MarshalJSON, so the
