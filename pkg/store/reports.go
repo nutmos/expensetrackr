@@ -89,7 +89,76 @@ func (s *Store) SumFlows(ctx context.Context, userUID string, status StatusFilte
 
 // SumInvestmentFlows aggregates userUID's posted transactions on assets (uids
 // of other_asset balances; others give no rows) for the investment summary:
-// see report.InvestmentRow for what each group holds.
+// see report.InvestmentRow for what each group holds. The rows are ordered by
+// their group keys. Sums are computed by Postgres as numeric, so they never
+// overflow.
 func (s *Store) SumInvestmentFlows(ctx context.Context, userUID string, assets []common_type.UID) ([]report.InvestmentRow, error) {
-	return nil, fmt.Errorf("not implemented")
+	out := []report.InvestmentRow{}
+	if len(assets) == 0 {
+		return out, nil
+	}
+	uids := make([]string, len(assets))
+	for i, a := range assets {
+		uids[i] = string(a)
+	}
+	rows, err := s.db.QueryContext(ctx, sumInvestmentFlowsQuery, userUID, uids)
+	if err != nil {
+		return nil, fmt.Errorf("sum investment flows: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			r                    report.InvestmentRow
+			asset, typ, sum, win string
+			other                sql.NullString
+		)
+		if err := rows.Scan(&asset, &typ, &r.Out, &other, &r.Currency, &r.Day, &r.Scale,
+			&sum, &win, &r.EntireSale, &r.Count); err != nil {
+			return nil, fmt.Errorf("scan investment flow: %w", err)
+		}
+		r.AssetUID, r.Type, r.OtherUID = common_type.UID(asset), transaction.Type(typ), common_type.UID(other.String)
+		var ok bool
+		if r.SumMinor, ok = new(big.Int).SetString(sum, 10); !ok {
+			return nil, fmt.Errorf("scan investment flow: bad sum %q", sum)
+		}
+		if r.Type == transaction.AssetSale {
+			if r.GainMinor, ok = new(big.Int).SetString(win, 10); !ok {
+				return nil, fmt.Errorf("scan investment flow: bad gain %q", win)
+			}
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
+
+// sumInvestmentFlowsQuery takes the user's uid and the asset uids. An asset
+// is the balance_uid of some types and the to_balance_uid of others (a
+// transfer can be either), so each side is read by its own index; a transfer
+// between two of the assets is in both. An asset's part in any other type is
+// not counted.
+const sumInvestmentFlowsQuery = `SELECT asset, type, is_out, other, currency, day, scale,
+		SUM(amount)::text, SUM(gain)::text, bool_or(entire), COUNT(*)
+	FROM (
+		SELECT balance_uid AS asset, type, type = 'transfer' AS is_out,
+			CASE WHEN type = 'transfer' THEN to_balance_uid END AS other,
+			currency, '' AS day, amount_scale AS scale,
+			CASE WHEN adjustment_direction = 'decrease' THEN -amount_minor ELSE amount_minor END AS amount,
+			0::bigint AS gain, false AS entire
+		FROM transactions
+		WHERE user_uid = $1 AND status = 'posted' AND balance_uid = ANY($2::uuid[])
+			AND type IN ('beginning_balance', 'balance_adjustment', 'transfer')
+		UNION ALL
+		SELECT to_balance_uid, type, false,
+			CASE WHEN type = 'transfer' THEN balance_uid END,
+			CASE WHEN type = 'transfer' THEN coalesce(to_currency, currency) ELSE currency END,
+			CASE WHEN type = 'return_on_investment' THEN left(spent_at, 10) ELSE '' END,
+			CASE WHEN type = 'transfer' THEN coalesce(to_amount_scale, amount_scale) ELSE amount_scale END,
+			CASE WHEN type = 'transfer' THEN coalesce(to_amount_minor, amount_minor) ELSE amount_minor END,
+			coalesce(gain_loss_minor, 0), entire_asset_sale
+		FROM transactions
+		WHERE user_uid = $1 AND status = 'posted' AND to_balance_uid = ANY($2::uuid[])
+			AND type IN ('asset_purchase', 'asset_sale', 'return_on_investment', 'transfer')
+	) f
+	WHERE asset IN (SELECT uid FROM balances WHERE user_uid = $1 AND type = 'other_asset' AND uid = ANY($2::uuid[]))
+	GROUP BY asset, type, is_out, other, currency, day, scale
+	ORDER BY asset, type, is_out, other, currency, day, scale`
