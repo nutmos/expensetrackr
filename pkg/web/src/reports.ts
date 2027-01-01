@@ -515,6 +515,7 @@ const rbSel = $select("#rb-balance");
 const rbExport = $button("#rb-export");
 let rbReports: BalanceTransactionsReport[] | null = null; // last loaded reports, for the PDF file name
 let rbRange: DateRange = { from: "", to: "" }; // of rbReports
+const rbOpen = new Set<string>(); // balances whose transactions were opened; kept while the filters change
 
 Multiselect.enhance(rbSel, { noun: "balance", nouns: "balances" });
 
@@ -599,6 +600,7 @@ async function enterBalanceReport(id: "rb" | "rm", query: URLSearchParams) {
 }
 
 async function enterBalanceTransactions(query: URLSearchParams) {
+  rbOpen.clear();
   let from = dateParam(query, "from");
   let to = dateParam(query, "to");
   if (!from && !to && query.get("all") !== "1") ({ from, to } = presetRange("this-month"));
@@ -705,7 +707,8 @@ async function loadBalanceTransactions() {
   bodyEl.append(el("p", "muted small report-printed", `Generated ${shownDate(new Date())}`));
 }
 
-// One balance's statement: heading, summary and table of transactions.
+// One balance's statement: heading, summary and table of transactions, which
+// is closed until asked for (issue #508).
 function statement(body: BalanceTransactionsReport, from: string, to: string) {
   const sec = el("section", "report-statement");
   const b = body.balance;
@@ -736,8 +739,12 @@ function statement(body: BalanceTransactionsReport, from: string, to: string) {
     sec.append(el("p", "group-empty", "No transactions in this period."));
     return sec;
   }
-  const wrap = el("div", "table-wrap");
-  const table = el("table", "statement stack-table");
+  const { det: view, table } = tableView("Show transactions", "statement-transactions");
+  view.open = rbOpen.has(b.uid);
+  view.addEventListener("toggle", () => {
+    if (view.open) rbOpen.add(b.uid);
+    else rbOpen.delete(b.uid);
+  });
   const thead = el("thead");
   const hr = el("tr");
   for (const [t, cls] of [["Date", ""], ["Type", ""], ["Details", ""], ["In", "num"], ["Out", "num"], [what, "num"]]) {
@@ -769,8 +776,7 @@ function statement(body: BalanceTransactionsReport, from: string, to: string) {
   tfoot.append(fr);
   table.append(thead, tbody, tfoot);
   App.labelCells(table);
-  wrap.append(table);
-  sec.append(wrap);
+  sec.append(view);
   return sec;
 }
 
@@ -817,6 +823,19 @@ rbExport.addEventListener("click", () => {
   };
   window.addEventListener("afterprint", restore);
   window.print();
+});
+
+// A printed statement always lists its transactions: open the closed tables
+// for the print (Export PDF or the browser's own command), then close them.
+let openedForPrint: HTMLDetailsElement[] = [];
+window.addEventListener("beforeprint", () => {
+  const closed = bodyEl.querySelectorAll<HTMLDetailsElement>("details.statement-transactions:not([open])");
+  openedForPrint.push(...closed);
+  for (const d of closed) d.open = true;
+});
+window.addEventListener("afterprint", () => {
+  for (const d of openedForPrint) d.open = false;
+  openedForPrint = [];
 });
 
 // ---- Balance movement (issue #246) -------------------------------------------
@@ -1117,10 +1136,10 @@ function projectedLabel(name: string, projected: (ReportProjectedPoint | null)[]
 
 const intervalTitle = (interval: Interval) => (interval === "day" ? "Day" : interval === "week" ? "Week" : "Month");
 
-// A "Show as a table" <details> holding an empty statement table.
-function tableView() {
-  const det = el("details", "movement-table");
-  det.append(el("summary", "", "Show as a table"));
+// A closed <details> holding an empty statement table.
+function tableView(label = "Show as a table", cls = "movement-table") {
+  const det = el("details", cls);
+  det.append(el("summary", "", label));
   const wrap = el("div", "table-wrap");
   const table = el("table", "statement stack-table");
   wrap.append(table);

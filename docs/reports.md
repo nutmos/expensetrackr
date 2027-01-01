@@ -229,7 +229,10 @@ curl -s -b jar 'http://127.0.0.1:8080/api/reports/balance-transactions?balance_u
 ```
 
 On the web page, pick the balance and the range (same buttons as income &
-expenses). **Export PDF** opens the browser's print dialog; choose "Save as
+expenses). Each statement shows its opening and closing amounts and totals;
+its table of transactions is closed until you press **Show transactions**
+(issue #508), and stays open while you change the filters. A printed or
+exported statement always has the table. **Export PDF** opens the browser's print dialog; choose "Save as
 PDF". The print stylesheet keeps only the statement (no navigation or
 filters) and the suggested file name is "<balance> transactions <from> to
 <to>". Dates on the page read "06 Oct 2026", in the filters too, whatever the

@@ -355,8 +355,9 @@ to the user; it is still never rendered on the page.
   To include a hidden balance, open **Balances**, tick **Show hidden**,
   then choose **Show** beside the balance and return to the report.
   - **Balance transactions** lists money in, money out and the running
-    balance (debt for a liability). **Export PDF** opens the browser's
-    print dialog. Choose **Save as PDF** to save the statement.
+    balance (debt for a liability). Each table is closed until you press
+    **Show transactions**. **Export PDF** opens the browser's print dialog.
+    Choose **Save as PDF** to save the statement.
   - **Balance movement** plots the balance or debt at the end of each
     day, week or month.
 
