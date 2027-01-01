@@ -352,7 +352,8 @@ to the user; it is still never rendered on the page.
   "overdrawn" / "in credit".
 - **Balance transactions**: pick a balance (hidden ones included) and a
   range like Income & expenses; a table of its transactions with In / Out
-  and the running balance (debt for a liability). **Export PDF** opens the
+  and the running balance (debt for a liability), closed until **Show
+  transactions** is pressed. **Export PDF** opens the
   browser's print dialog ("Save as PDF"); the print stylesheet keeps only
   the statement. Balance and range are kept in the URL.
 
