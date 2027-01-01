@@ -206,8 +206,11 @@ test.describe("transactions", () => {
 
   test("the list is grouped by day with each day's spent total", async ({ page, api }) => {
     const { wallet, food, salary } = await setup(api);
-    // Noon UTC (the tests' time zone) on two days of the current year.
-    const year = new Date().getUTCFullYear();
+    // Noon UTC (the tests' time zone) on two days of what the page takes for
+    // the current year. In the past, so that the balances' opening rows, dated
+    // today, never fall in the range.
+    const year = 2025;
+    await page.clock.setFixedTime(new Date(Date.UTC(year, 5, 15, 12)));
     const day = (m: number, d: number, h = 12) => new Date(Date.UTC(year, m - 1, d, h)).toISOString();
     await api.createTransaction({ type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "5.00", currency: "USD", spent_at: day(1, 3), note: "Bagel" });
     await api.createTransaction({ type: "expense", balance_uid: wallet.uid, category_uid: food.uid, amount: "7.25", currency: "USD", spent_at: day(1, 3, 13), note: "Soup" });

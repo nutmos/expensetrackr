@@ -188,6 +188,15 @@ visible ones. `balance_uid` is required (400
 when missing or not a UUID, 404 when it is not one of yours); `from` / `to`
 work like the income & expense report.
 
+Both **Balance transactions** and **Balance movement** refresh their pickers
+when you open the report. **Select all** includes only visible balances.
+If a saved link names a hidden or deleted balance, the page explains the
+omission, even if the report then fails to load, and removes it from the
+URL. It keeps any remaining selections or
+selects the first visible balance. If none are visible, the page waits until
+you add a balance or unhide one under **Balances** and reopen the report.
+If the list fails to load, reload the page to retry the original link.
+
 All amounts are in the **balance's** currency (a cross-currency transfer into
 it counts its `to_amount`). For each transaction:
 
