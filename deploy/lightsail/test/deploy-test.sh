@@ -67,18 +67,23 @@ cp "$DEPLOY_SH" "$SB/app/deploy.sh"
 chmod +x "$SB/app/deploy.sh"
 cp "$SB/app/Caddyfile" "$SB/Caddyfile.orig"
 
-# The waits are minutes long. Shortened in the copy; if deploy.sh words them
-# differently, stop here rather than run for an hour or test nothing.
-shorten() { # text to find, replacement
-  grep -qF "$1" "$SB/app/deploy.sh" || die "deploy.sh no longer contains '$1'; update the shorten lines in deploy-test.sh"
+# Changes the copy; if deploy.sh words it differently, stop here rather than
+# run for an hour or test nothing.
+adapt() { # text to find, replacement
+  grep -qF -- "$1" "$SB/app/deploy.sh" || die "deploy.sh no longer contains '$1'; update the adapt lines in deploy-test.sh"
   local script
   script=$(<"$SB/app/deploy.sh")
   printf '%s\n' "${script//"$1"/"$2"}" >"$SB/app/deploy.sh"
 }
-shorten 'wait_healthy "$APP" 120' 'wait_healthy "$APP" 10'
-shorten 'wait_site "$SITE_ADDRESS" 180' 'wait_site "$SITE_ADDRESS" 10'
-shorten 'wait_site "$address" 60' 'wait_site "$address" 20'
-shorten 'create_db && wait_healthy "$DB" 90' 'create_db && wait_healthy "$DB" 15'
+# The waits are minutes long.
+adapt 'wait_healthy "$APP" 120' 'wait_healthy "$APP" 10'
+adapt 'wait_site "$SITE_ADDRESS" 180' 'wait_site "$SITE_ADDRESS" 10'
+adapt 'wait_site "$address" 60' 'wait_site "$address" 20'
+adapt 'create_db && wait_healthy "$DB" 90' 'create_db && wait_healthy "$DB" 15'
+# Only on 127.0.0.1, where site() asks. Some GitHub runners have a proxy of
+# their own on 127.0.0.2:443, and then Docker cannot publish 443 on every address
+# (https://github.com/actions/runner-images/issues/15496).
+adapt '-p 80:80 -p 443:443 -p 443:443/udp' '-p 127.0.0.1:80:80 -p 127.0.0.1:443:443 -p 127.0.0.1:443:443/udp'
 cp "$SB/app/deploy.sh" "$SB/deploy.sh.short"
 
 # sudo runs the command as this user. Paths in /etc (systemd units) are moved
