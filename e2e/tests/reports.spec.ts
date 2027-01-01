@@ -475,10 +475,15 @@ test.describe("reports", () => {
       spent_at: new Date().toISOString(),
     });
 
-    await page.goto(`/reports/balance-movement?balance=${wallet.uid}&interval=day`);
-    await page.getByRole("button", { name: "This month" }).click();
+    // Several days: on the 1st, "This month" is one day, a dot without a line.
+    const day = (ago: number) => new Date(Date.now() - ago * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    await page.goto(`/reports/balance-movement?balance=${wallet.uid}&interval=day&from=${day(5)}&to=${day(0)}`);
     const body = page.locator("#report-body");
     await expect(body.locator(".line-chart svg path.lc-line")).toBeVisible();
+    const thisMonth = page.locator("#rm-filter-form").getByRole("button", { name: "This month" });
+    await thisMonth.click();
+    await expect(thisMonth).toHaveAttribute("aria-pressed", "true");
+    await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(1);
     await expect(body).toContainText("Closing balance");
     await expect(body).toContainText("42.00");
     await expect(page).toHaveURL(/interval=day/);
