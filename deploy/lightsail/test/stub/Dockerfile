@@ -4,7 +4,7 @@
 ARG PG_IMAGE
 FROM ${PG_IMAGE} AS pg
 # Dependabot tracks this tag. Keep CADDY_IMAGE in deploy.sh in sync.
-FROM caddy:2.10.2-alpine AS caddy
+FROM caddy:2.11.9-alpine AS caddy
 FROM scratch
 COPY --from=pg / /
 COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
