@@ -165,6 +165,38 @@ test.describe("phone layout @mobile", () => {
     expect((await option.locator("input").boundingBox())!.height).toBeLessThan(20);
   });
 
+  test("a just-saved row is highlighted without gaps", async ({ page, api, isMobile }) => {
+    test.skip(!isMobile, "narrow screens only");
+    const wallet = await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
+    const snacks = await api.createCategory({ name: "Snacks" });
+    for (const note of ["Ice cream", "Crisps"]) {
+      await api.createTransaction({
+        type: "expense", balance_uid: wallet.uid, category_uid: snacks.uid, amount: "3.00", currency: "USD",
+        spent_at: new Date().toISOString(), note,
+      });
+    }
+    // The row's own background also fills the gaps between its cells.
+    const none = "rgba(0, 0, 0, 0)";
+
+    await page.goto("/transactions");
+    const row = (note: string) => rowWith(page.locator("#transaction-table"), note);
+    await row("Ice cream").getByRole("button").click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(row("Ice cream")).toHaveClass(/just-saved/);
+    await expect(row("Ice cream")).not.toHaveCSS("background-color", none);
+    await expect(row("Crisps")).toHaveCSS("background-color", none);
+
+    await page.goto("/balances");
+    const balance = rowWith(page.locator(".balance-table"), "Pocket money");
+    await expect(balance).toHaveCSS("background-color", none);
+    await balance.getByRole("button").click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(balance).toHaveClass(/just-saved/);
+    await expect(balance).not.toHaveCSS("background-color", none);
+  });
+
   test("add an expense on a phone", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Pocket money", currency: "USD", balance: "20.00" });
     await api.createCategory({ name: "Snacks" });

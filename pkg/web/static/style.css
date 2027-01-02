@@ -235,7 +235,7 @@ a.button:hover, button:hover:not(:disabled) { filter: brightness(1.05); }
 .list-header { margin-bottom: 8px; }
 .flash { margin: 8px 0; padding: 8px 12px; border-radius: 6px; background: var(--ok-tint); color: var(--ok); border: 1px solid var(--ok-line); }
 .flash.bad { background: var(--err-tint); color: var(--err); border-color: var(--err-line); }
-tr.just-saved td { background: var(--ok-tint); transition: background 2s; }
+tr.just-saved { background: var(--ok-tint); transition: background 2s; }
 .back { margin: 0 0 6px; font-size: 0.9rem; }
 .back a { color: var(--accent); text-decoration: none; }
 .form-card { max-width: 760px; }
