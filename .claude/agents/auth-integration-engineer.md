@@ -45,7 +45,7 @@ Code and docs win over this file if they disagree; say so if they do.
 | `pkg/api/proxy.go`, `headers.go` | Trusted proxies, HTTPS detection, CSP and HSTS |
 | `pkg/store/sessions.go`, `api_tokens.go`, `users.go` | Storage, and the locks that order concurrent changes |
 | `cmd/server/resetpw.go` | Offline `reset-password` command |
-| `pkg/web/src/router.ts` | Login and register views, `safeNext` for `?next=` |
+| `pkg/web/src/pages/auth.ts` | Login and register views, `safeNext` for `?next=` |
 
 If `gh` works, check open issues too, with read-only commands; several cover login throttling and token
 revocation. Confirm an issue against the current code before acting on it: some

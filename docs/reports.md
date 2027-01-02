@@ -479,6 +479,6 @@ curl -s -b jar 'http://127.0.0.1:8080/api/reports/investment-summary?tz=Asia/Ban
 3. `pkg/api/reports.go`: register `GET /api/reports/<id>`.
 4. `pkg/apidoc/openapi.yaml`: document the path and response schema, and add
    the schema to `TestOpenAPIResponseShapes`.
-5. `pkg/web/src/reports.ts`: add it to `REPORTS`, and its
-   `#report-<id>` block to `index.html`. The page route `/reports/<id>` is
-   served for every id in `Catalog`.
+5. `pkg/web/src/pages/reports/`: add a module for it, list it in `REPORTS`
+   (`index.ts`), and add its `#report-<id>` block to `index.html`. The page
+   route `/reports/<id>` is served for every id in `Catalog`.

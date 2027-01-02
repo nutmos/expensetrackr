@@ -90,7 +90,7 @@ td.note { color: var(--muted); min-width: 10em; max-width: 280px; overflow-wrap:
 .picker-field.has-value input::-webkit-datetime-edit { color: transparent; }
 .picker-field .picker-text { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; white-space: nowrap; overflow: hidden; right: 30px; }
 /* Desktop (main pointer is a mouse or trackpad): the value is typed, so there
-   is no picker icon; transactions.ts keeps the picker closed. While editing,
+   is no picker icon; spent-at.ts keeps the picker closed. While editing,
    show the native text instead of the label: the browser highlights the
    focused part (day, month, hour…) in its own colours, which would show
    through the label. Touch devices open a picker and keep the label. */
@@ -102,7 +102,7 @@ td.note { color: var(--muted); min-width: 10em; max-width: 280px; overflow-wrap:
   .picker-field.has-value input:focus::-webkit-datetime-edit { color: inherit; }
   .picker-field input:focus + .picker-text { visibility: hidden; }
 }
-/* Filters (datefield.ts): the calendar stays one click away with a mouse too. */
+/* Filters (widgets/date-field.ts): the calendar stays one click away with a mouse too. */
 .date-filter input { min-width: 9.5em; }
 .date-filter .picker-text { left: 9px; right: 30px; font-weight: 400; font-size: 0.8rem; }
 @media (pointer: fine) {
@@ -155,10 +155,9 @@ td.note { color: var(--muted); min-width: 10em; max-width: 280px; overflow-wrap:
 td.actions-cell { white-space: nowrap; }
 td.actions-cell > * + * { margin-left: 6px; }
 button.edit, a.button.edit { padding: 4px 10px; font-size: 0.85rem; background: var(--surface); color: var(--accent); }
-/* Share (issue #247): the text button is wide enough for "Copied ✓" and the
-   row icon button for its check mark, so nothing shifts when they change. */
+/* Share (issue #247): the text button is wide enough for "Copied ✓", so
+   nothing shifts when it changes. */
 button.share-btn { min-width: 5.6em; text-align: center; }
-button.share-icon-btn { min-width: 2.4em; padding: 4px 8px; line-height: 1; vertical-align: middle; }
 /* Row actions (issue #276): one quiet "⋯" button per row opens a menu with
    Edit and Share, so the actions column is a single icon wide and Account
    and Note get the room. The menu floats in <body> (position: fixed). */
@@ -270,7 +269,7 @@ tr.just-saved td { background: var(--ok-tint); transition: background 2s; }
 .combo-empty { padding: 6px 10px; color: var(--muted); font-style: italic; }
 .combo-group { padding: 8px 10px 2px; font-weight: 600; color: var(--muted); cursor: default; }
 .combo-option.combo-grouped { padding-left: 20px; }
-/* Searchable multi-select (multiselect.ts). */
+/* Searchable multi-select (widgets/multiselect.ts). */
 .msel { position: relative; }
 .msel-button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 180px; max-width: 320px; background: var(--surface); color: var(--fg); border: 1px solid var(--border); font-weight: 400; padding: 8px 10px; text-align: left; }
 .msel-button:hover:not(:disabled) { filter: none; border-color: var(--accent); }
@@ -651,7 +650,7 @@ button, a.button { white-space: nowrap; }
   #tx-add-btn { position: fixed; z-index: 15; right: 16px; bottom: calc(var(--nav-h) + 14px); padding: 12px 18px; border-radius: 999px; box-shadow: 0 4px 14px var(--shadow); }
   body:has(#view-transactions:not([hidden])):has(#app-nav:not([hidden])) main { padding-bottom: calc(var(--nav-h) + 80px); }
   /* Tables that become one card per row: "Label  value" lines, the first
-     cell as the card's heading. Labels come from App.labelCells (router.ts). */
+     cell as the card's heading. Labels come from labelCells (lib/dom.ts). */
   .stack-table, .stack-table tbody, .stack-table tfoot, .stack-table tr { display: block; }
   .stack-table thead { display: none; }
   .stack-table tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
@@ -703,7 +702,7 @@ button, a.button { white-space: nowrap; }
   #view-reports tr { break-inside: avoid; }
   #view-reports .report-statement { break-before: page; }
   #view-reports .report-statement:first-child { break-before: auto; }
-  #view-reports .statement-transactions > summary { display: none; } /* reports.ts opens it */
+  #view-reports .statement-transactions > summary { display: none; } /* balance-transactions.ts opens it */
   #view-reports .pos-text, #view-reports .neg-text { color: inherit; }
   /* Bars are backgrounds, which browsers leave out of print by default. */
   #view-reports .bar-track, #view-reports .bar-fill { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
