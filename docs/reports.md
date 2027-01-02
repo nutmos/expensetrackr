@@ -188,6 +188,15 @@ visible ones. `balance_uid` is required (400
 when missing or not a UUID, 404 when it is not one of yours); `from` / `to`
 work like the income & expense report.
 
+Both **Balance transactions** and **Balance movement** refresh their pickers
+when you open the report. **Select all** includes only visible balances.
+If a saved link names a hidden or deleted balance, the page explains the
+omission, even if the report then fails to load, and removes it from the
+URL. It keeps any remaining selections or
+selects the first visible balance. If none are visible, the page waits until
+you add a balance or unhide one under **Balances** and reopen the report.
+If the list fails to load, reload the page to retry the original link.
+
 All amounts are in the **balance's** currency (a cross-currency transfer into
 it counts its `to_amount`). For each transaction:
 
@@ -220,7 +229,10 @@ curl -s -b jar 'http://127.0.0.1:8080/api/reports/balance-transactions?balance_u
 ```
 
 On the web page, pick the balance and the range (same buttons as income &
-expenses). **Export PDF** opens the browser's print dialog; choose "Save as
+expenses). Each statement shows its opening and closing amounts and totals;
+its table of transactions is closed until you press **Show transactions**
+(issue #508), and stays open while you change the filters. A printed or
+exported statement always has the table. **Export PDF** opens the browser's print dialog; choose "Save as
 PDF". The print stylesheet keeps only the statement (no navigation or
 filters) and the suggested file name is "<balance> transactions <from> to
 <to>". Dates on the page read "06 Oct 2026", in the filters too, whatever the

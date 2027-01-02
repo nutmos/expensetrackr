@@ -20,7 +20,7 @@ import { FETCH_AT_ONCE } from "./balance-transactions";
 import { BASE_CURRENCY_HINT, netClass, ratesText } from "./currencies";
 import { addChart, forgetCharts, periodText, swatch } from "./line-chart";
 import type { ChartSeries, Interval, Period } from "./line-chart";
-import { getReport, loadReport, reportBody, section, showStatus, smallNote, statementHead, visits } from "./page";
+import { closedTable, getReport, loadReport, reportBody, section, showStatus, smallNote, statementHead, visits } from "./page";
 import type { Loaded } from "./page";
 import { rangeForm, rangeText, submitOnChange } from "./range-form";
 
@@ -37,6 +37,7 @@ const intervalSelect = $select("#rm-interval");
 const picker = balancePicker("#rm-balance");
 const form = rangeForm("rm", {
   load,
+  isReady: picker.isReady,
   query: () => ({ ...picker.query(), ...(intervalSelect.value === "auto" ? {} : { interval: intervalSelect.value }) }),
 });
 submitOnChange(intervalSelect);
@@ -45,9 +46,7 @@ export async function enter(query: URLSearchParams) {
   form.setFromURL(query);
   const interval = query.get("interval") ?? "";
   intervalSelect.value = INTERVALS.includes(interval) ? interval : "auto";
-  await picker.setFromURL(query);
-  await form.applyIfValid();
-  picker.noteDropped();
+  await picker.enter(query, form);
 }
 
 // ---- Loading ---------------------------------------------------------------
@@ -212,9 +211,7 @@ function legendOf(series: ChartSeries[]) {
 function pointsTable(columns: Column[], rows: HTMLTableRowElement[]) {
   const table = el("table", "statement stack-table");
   fillTable(table, columns, rows);
-  const details = el("details", "movement-table");
-  details.append(el("summary", "", "Show as a table"), scrollable(table));
-  return details;
+  return closedTable("Show as a table", "movement-table", table);
 }
 
 const amountCell = (point: { amount: string } | null | undefined) => cell(point ? fmtSigned(point.amount) : "", "num");

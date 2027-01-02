@@ -62,7 +62,11 @@ export async function enter(query: URLSearchParams) {
   // No choice in the link, or nothing left of it: all of them.
   if (droppedCount === wanted.size && (wanted.size || !query.has("balance"))) offerAssets(() => true);
   saveQuery();
-  await load();
+  const loaded = load();
+  const isShown = visits.join();
+  await loaded;
+  // With no asset chosen, only above the advice to add one.
+  if (!isShown() || !(chosenUIDs(assetSelect).length || reportBody.childElementCount)) return;
   showDropped(droppedCount, "An asset", "assets",
     hiddenCheckbox.checked ? "" : "Tick “Include sold and hidden assets” to report on hidden ones.");
 }

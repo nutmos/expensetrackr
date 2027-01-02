@@ -3,9 +3,10 @@ import type { Balance, BalanceList } from "../../api";
 import { $select, el, option } from "../../lib/dom";
 import { BALANCE_TYPES } from "../../lib/labels";
 import { getJSON } from "../../lib/request";
-import { addMultiselect, syncMultiselect } from "../../widgets/multiselect";
-import { reportBody, showStatus, smallNote } from "./page";
+import { addMultiselect, closeMultiselect, syncMultiselect } from "../../widgets/multiselect";
+import { reportBody, showStatus, smallNote, visits } from "./page";
 import { submitOnChange } from "./range-form";
+import type { rangeForm } from "./range-form";
 
 function balanceOption(balance: Balance) {
   const element = option(balance.uid, `${balance.name} (${balance.currency})${balance.hidden ? " · hidden" : ""}`);
@@ -38,7 +39,7 @@ export const uidsInURL = (query: URLSearchParams): Set<string> =>
  * report that they were left out, instead of silently showing others.
  */
 export function showDropped(count: number, one: string, many: string, advice: string): void {
-  if (!count || !reportBody.childElementCount) return;
+  if (!count) return;
   const text = count === 1
     ? `${one} in the link is hidden or no longer exists, so it is not shown.`
     : `${count} ${many} in the link are hidden or no longer exist, so they are not shown.`;
@@ -48,18 +49,14 @@ export function showDropped(count: number, one: string, many: string, advice: st
 export function balancePicker(selector: string) {
   const select = $select(selector);
   let balances: Balance[] = []; // the ones offered
-  let droppedCount = 0; // how many asked-for ones are not
 
   addMultiselect(select, "balances");
   submitOnChange(select);
 
-  async function loadOptions() {
-    balances = [];
-    try {
-      const { res, body } = await getJSON<BalanceList>("/api/balances"); // hidden balances are not offered
-      if (res.ok) balances = (body.balances || []).filter((balance) => !balance.hidden);
-    } catch (_) { /* empty list */ }
-    offerBalances(select, balances, "No balances yet");
+  function offer(offered: Balance[], emptyText: string) {
+    balances = offered;
+    offerBalances(select, balances, emptyText);
+    syncMultiselect(select);
   }
 
   const uids = () => chosenUIDs(select);
@@ -68,29 +65,63 @@ export function balancePicker(selector: string) {
     uids,
     /** The query that keeps the choice in the URL. */
     query: (): Record<string, string> => (uids().length ? { balance: uids().join(",") } : {}),
+    /** Whether any balance is offered: not while they load, or when that failed. */
+    isReady: () => balances.length > 0,
     nameOf: (uid: string) => balances.find((balance) => balance.uid === uid)?.name ?? uid,
     /** A balance's place among all of them; 0 if it is not offered. */
     placeOf: (uid: string) => Math.max(0, balances.findIndex((balance) => balance.uid === uid)),
 
-    /** Offers the balances and selects the URL's; none (left) = the first one. */
-    async setFromURL(query: URLSearchParams) {
+    /**
+     * Offers the balances, selects the URL's (none left = the first one) and
+     * shows the report of the form, which has the URL's range already.
+     */
+    async enter(query: URLSearchParams, form: Pick<ReturnType<typeof rangeForm>, "saveQuery" | "applyIfValid">) {
+      // The form still has the choice of the last visit: remove it at once,
+      // even if the new list takes a while or never arrives.
+      const isCurrent = visits.begin();
+      offer([], "Loading balances…");
+      closeMultiselect(select);
+      showStatus("Loading balances…");
+      const visible = await visibleBalances();
+      if (!isCurrent()) return;
+      if (!visible) {
+        offer([], "Balances unavailable");
+        showStatus("Could not load balances. Reload the page to try again.");
+        return; // the URL keeps the link's balances, for the reload
+      }
+
+      offer(visible, "No visible balances");
       const wanted = uidsInURL(query);
-      await loadOptions();
-      if (!balances.length) return;
       for (const offered of select.options) offered.selected = wanted.has(offered.value);
-      droppedCount = wanted.size - select.selectedOptions.length;
-      if (!select.selectedOptions.length) select.options[0].selected = true;
+      const droppedCount = wanted.size - uids().length;
+      if (visible.length && !uids().length) select.options[0].selected = true;
       syncMultiselect(select);
+      form.saveQuery();
+
+      const them = droppedCount === 1 ? "it" : "them";
+      const noteDropped = () => showDropped(droppedCount, "A balance", "balances", `Unhide ${them} under Balances to report on ${them}.`);
+      if (!visible.length) {
+        showStatus("No visible balances. Add a balance or unhide one under Balances.");
+        noteDropped();
+        return;
+      }
+      const applied = form.applyIfValid();
+      const isShown = visits.join();
+      await applied;
+      // Also when the report failed to load: the URL no longer names them.
+      if (isShown()) noteDropped();
     },
 
-    showNothingChosen: () => showStatus(balances.length ? "Choose at least one balance." : "Add a balance first."),
-
-    /** Says once that balances of the link were left out. */
-    noteDropped() {
-      const count = droppedCount;
-      droppedCount = 0;
-      const them = count === 1 ? "it" : "them";
-      showDropped(count, "A balance", "balances", `Unhide ${them} under Balances to report on ${them}.`);
-    },
+    showNothingChosen: () => showStatus("Choose at least one balance."),
   };
+}
+
+/** The balances that are not hidden; null if they could not be loaded. */
+async function visibleBalances(): Promise<Balance[] | null> {
+  try {
+    const { res, body } = await getJSON<BalanceList>("/api/balances");
+    return res.ok && body.balances ? body.balances.filter((balance) => !balance.hidden) : null;
+  } catch (_) {
+    return null;
+  }
 }

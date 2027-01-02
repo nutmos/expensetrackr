@@ -57,10 +57,12 @@ export interface RangeFormOptions {
   load: () => Promise<void>;
   /** The rest of the query, e.g. the chosen balances. */
   query?: () => Record<string, string>;
+  /** Whether there is anything to report on; until then the form does nothing. */
+  isReady?: () => boolean;
 }
 
 /** Sets up #<id>-filter-form with #<id>-from and #<id>-to. */
-export function rangeForm(id: "r" | "rb" | "rm", { load, query = () => ({}) }: RangeFormOptions) {
+export function rangeForm(id: "r" | "rb" | "rm", { load, query = () => ({}), isReady = () => true }: RangeFormOptions) {
   const form = $form(`#${id}-filter-form`), fromInput = $input(`#${id}-from`), toInput = $input(`#${id}-to`);
   const presetBtns = [...form.querySelectorAll<HTMLElement>("[data-preset]")];
 
@@ -102,9 +104,13 @@ export function rangeForm(id: "r" | "rb" | "rm", { load, query = () => ({}) }: R
     return apply();
   }
 
-  form.addEventListener("submit", (ev) => { ev.preventDefault(); applyIfValid(); });
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); if (isReady()) applyIfValid(); });
   for (const presetBtn of presetBtns) {
-    presetBtn.addEventListener("click", () => { setRange(presetRange(presetBtn.dataset.preset)); apply(); });
+    presetBtn.addEventListener("click", () => {
+      if (!isReady()) return;
+      setRange(presetRange(presetBtn.dataset.preset));
+      apply();
+    });
   }
   submitOnChange(fromInput);
   submitOnChange(toInput);
@@ -116,6 +122,8 @@ export function rangeForm(id: "r" | "rb" | "rm", { load, query = () => ({}) }: R
       const { from, to } = queryRange(urlQuery);
       setRange(from || to || urlQuery.get("all") === "1" ? { from, to } : presetRange("this-month"));
     },
+    /** Keeps the form in the URL, whether or not the range is valid. */
+    saveQuery,
     /** Shows the report, or that the range is invalid; keeps the URL in step. */
     applyIfValid,
   };

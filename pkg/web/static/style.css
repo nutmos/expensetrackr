@@ -182,7 +182,7 @@ tr.menu-open, tr.menu-open > td { background: var(--accent-tint); }
   #view-reports .report-tab { display: inline-flex; align-items: center; min-height: 44px; }
   #view-reports .report-filters :is(input:not([type="checkbox"]), select, button) { min-height: 44px; }
   #view-reports .msel-option label { min-height: 44px; } /* the row is the target, not its checkbox */
-  #view-reports :is(.report-help, .movement-table) summary { padding: 13px 0; }
+  #view-reports :is(.report-help, .movement-table, .statement-transactions) summary { padding: 13px 0; }
 }
 /* Day groups (issue #282): a heading row with the date over Time and Type
    and the day's spent total over Amount and Currency. */
@@ -540,8 +540,8 @@ table.statement tfoot th { border-bottom: none; border-top: 2px solid var(--bord
 .lc-hit { fill: transparent; cursor: crosshair; }
 .lc-tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 0.8rem; line-height: 1.35; box-shadow: 0 2px 8px var(--shadow); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .lc-tip-when { font-weight: 600; }
-.movement-table { margin-top: 8px; }
-.movement-table summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
+:is(.movement-table, .statement-transactions) { margin-top: 8px; }
+:is(.movement-table, .statement-transactions) summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
 .bar-chart { display: grid; grid-template-columns: minmax(6em, 11em) minmax(60px, 1fr) auto; gap: 6px 10px; }
 .bar-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
 .bar-label { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
@@ -702,6 +702,7 @@ button, a.button { white-space: nowrap; }
   #view-reports tr { break-inside: avoid; }
   #view-reports .report-statement { break-before: page; }
   #view-reports .report-statement:first-child { break-before: auto; }
+  #view-reports .statement-transactions > summary { display: none; } /* balance-transactions.ts opens it */
   #view-reports .pos-text, #view-reports .neg-text { color: inherit; }
   /* Bars are backgrounds, which browsers leave out of print by default. */
   #view-reports .bar-track, #view-reports .bar-fill { -webkit-print-color-adjust: exact; print-color-adjust: exact; }

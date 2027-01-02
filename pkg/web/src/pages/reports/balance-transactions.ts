@@ -12,20 +12,26 @@ import { BALANCE_TYPE_LABEL, transactionTypeText } from "../../lib/labels";
 import { mapLimit } from "../../lib/request";
 import { amountName, detailsCell, summaryList } from "../statement";
 import { balancePicker } from "./balance-picker";
-import { exportBtn, getReport, loadReport, reportBody, showStatus, smallNote, statementHead, visits } from "./page";
+import { closedTable, exportBtn, getReport, loadReport, reportBody, showStatus, smallNote, statementHead, visits } from "./page";
 import { rangeForm, rangeText } from "./range-form";
 
 export const FETCH_AT_ONCE = 6;
 
 const picker = balancePicker("#rb-balance");
-const form = rangeForm("rb", { load, query: picker.query });
+const form = rangeForm("rb", { load, query: picker.query, isReady: picker.isReady });
 let printable: { name: string; range: DateRange } | null = null; // what is on the page, for the PDF's file name
+const openedUIDs = new Set<string>(); // balances whose transactions were opened; kept while the filters change
 
 export async function enter(query: URLSearchParams) {
+  clearPrintable();
+  openedUIDs.clear();
   form.setFromURL(query);
-  await picker.setFromURL(query);
-  await form.applyIfValid();
-  picker.noteDropped();
+  await picker.enter(query, form);
+}
+
+function clearPrintable() {
+  printable = null;
+  exportBtn.disabled = true;
 }
 
 function statementURL(uid: string, { from, to }: DateRange) {
@@ -35,8 +41,7 @@ function statementURL(uid: string, { from, to }: DateRange) {
 }
 
 async function load() {
-  printable = null;
-  exportBtn.disabled = true;
+  clearPrintable();
   const uids = picker.uids(), range = form.range();
   if (!uids.length) {
     visits.cancel();
@@ -91,7 +96,8 @@ function overview(reports: BalanceTransactionsReport[], period: string) {
   return [statementHead(`${reports.length} balances`, el("p", "report-range muted print-only", `Period: ${period}`)), scrollable(table)];
 }
 
-// One balance's statement: heading, summary and table of transactions.
+// One balance's statement: heading, summary and table of transactions, which
+// is closed until asked for (issue #508).
 function statement(report: BalanceTransactionsReport, period: string) {
   const { balance } = report;
   const isDebt = balance.kind === "liability";
@@ -120,7 +126,13 @@ function statement(report: BalanceTransactionsReport, period: string) {
     [["Date"], ["Type"], ["Details"], ["In", "num"], ["Out", "num"], [name, "num"]],
     entries.map((entry) => entryRow(entry, balance)),
     totalsRow(report));
-  parent.append(scrollable(table));
+  const details = closedTable("Show transactions", "statement-transactions", table);
+  details.open = openedUIDs.has(balance.uid);
+  details.addEventListener("toggle", () => {
+    if (details.open) openedUIDs.add(balance.uid);
+    else openedUIDs.delete(balance.uid);
+  });
+  parent.append(details);
   return parent;
 }
 
@@ -155,4 +167,17 @@ exportBtn.addEventListener("click", () => {
   document.title = `${name} transactions ${from || "start"} to ${to || toDay(new Date())}`.replace(/[\\/:*?"<>|]+/g, "-");
   window.addEventListener("afterprint", () => { document.title = pageTitle; }, { once: true });
   window.print();
+});
+
+// A printed statement always lists its transactions: open the closed tables
+// for the print (Export PDF or the browser's own command), then close them.
+let openedForPrint: HTMLDetailsElement[] = [];
+window.addEventListener("beforeprint", () => {
+  const closed = reportBody.querySelectorAll<HTMLDetailsElement>("details.statement-transactions:not([open])");
+  openedForPrint.push(...closed);
+  for (const details of closed) details.open = true;
+});
+window.addEventListener("afterprint", () => {
+  for (const details of openedForPrint) details.open = false;
+  openedForPrint = [];
 });

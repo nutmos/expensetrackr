@@ -155,9 +155,12 @@ export function addMultiselect(select: HTMLSelectElement, nouns: string): void {
   // the page (syncMultiselect).
   watchOptions(select, ["disabled"], sync);
   select.addEventListener(SYNC_EVENT, sync);
+  select.addEventListener(CLOSE_EVENT, () => close(false));
   syncSummary();
 }
 
-const SYNC_EVENT = "msel-sync";
+const SYNC_EVENT = "msel-sync", CLOSE_EVENT = "msel-close";
 /** Shows a choice that a script made by setting option.selected, which fires no event. */
 export const syncMultiselect = (select: HTMLSelectElement): boolean => select.dispatchEvent(new Event(SYNC_EVENT));
+/** Closes the panel if it is open. */
+export const closeMultiselect = (select: HTMLSelectElement): boolean => select.dispatchEvent(new Event(CLOSE_EVENT));

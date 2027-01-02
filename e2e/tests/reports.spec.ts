@@ -35,6 +35,7 @@ test.describe("reports", () => {
     // A statement's Total row is as large as the rows it adds up.
     await page.goto(`/reports/balance-transactions?balance=${bills.uid}`);
     const size = (cell: string) => page.locator(`table.statement ${cell}`).first().evaluate((e) => getComputedStyle(e).fontSize);
+    await page.getByText("Show transactions", { exact: true }).click();
     await expect(page.locator("table.statement tfoot")).toBeVisible();
     expect(await size("tfoot th.num")).toBe(await size("tbody td.num"));
   });
@@ -242,6 +243,40 @@ test.describe("reports", () => {
     await expect(label("#bd-to")).toHaveText("28 Feb 2026");
   });
 
+  test("balance transactions: the table is closed until opened, and always printed (issue #508)", async ({ page, api }) => {
+    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
+    const bank = await api.createBalance({ name: "Bank", currency: "USD", balance: "200.00" });
+    await page.goto(`/reports/balance-transactions?balance=${wallet.uid},${bank.uid}`);
+    const tables = page.locator("#report-body .report-statement table.statement");
+    const toggles = page.getByText("Show transactions", { exact: true });
+    await expect(tables).toHaveCount(2);
+    await expect(tables.nth(0)).toBeHidden();
+    await expect(tables.nth(1)).toBeHidden();
+    await expect(page.locator("#report-body .report-summary").first()).toBeVisible();
+
+    await toggles.first().click();
+    await expect(tables.nth(0)).toBeVisible();
+    await expect(tables.nth(1)).toBeHidden();
+
+    // Printing opens the others, then closes them again.
+    await page.emulateMedia({ media: "print" });
+    await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+    await expect(tables.nth(0)).toBeVisible();
+    await expect(tables.nth(1)).toBeVisible();
+    await expect(toggles.first()).toBeHidden();
+    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+    await page.emulateMedia({ media: "screen" });
+    await expect(tables.nth(0)).toBeVisible();
+    await expect(tables.nth(1)).toBeHidden();
+
+    // An opened table stays open when the range changes.
+    await page.locator("#rb-filter-form").getByRole("button", { name: "All time" }).click();
+    await expect(page).toHaveURL(/all=1/);
+    await expect(tables).toHaveCount(2);
+    await expect(tables.nth(0)).toBeVisible();
+    await expect(tables.nth(1)).toBeHidden();
+  });
+
   test("balance transactions names asset sales (issue #321)", async ({ page, api }) => {
     const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
     const gold = await api.createBalance({ name: "Gold", type: "other_asset", currency: "USD", balance: "500.00" });
@@ -254,38 +289,139 @@ test.describe("reports", () => {
     await expect(rowWith(page.locator("#report-body"), "Gold").locator("td.type")).toHaveText("Asset sale");
   });
 
-  test("balance transactions: several balances, select all, no hidden ones", async ({ page, api }) => {
-    const wallet = await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
-    const bank = await api.createBalance({ name: "Bank", currency: "USD", balance: "200.00" });
-    const old = await api.createBalance({ name: "Old account", currency: "USD", balance: "5.00" });
-    expect((await page.request.post(`/api/balances/${old.uid}/hide`)).ok()).toBeTruthy();
+  for (const [report, prefix, result] of [
+    ["balance-transactions", "rb", ".report-statement"],
+    ["balance-movement", "rm", ".line-chart svg path.lc-line"],
+  ]) {
+    test(`${report}: default, select all and saved links omit hidden balances (issue #478)`, async ({ page, api }) => {
+      // The hidden account would sort first if it were offered.
+      const old = await api.createBalance({ name: "Archived", balance: "5.00" });
+      const wallet = await api.createBalance({ name: "Wallet", balance: "50.00" });
+      const bank = await api.createBalance({ name: "Bank", balance: "200.00" });
+      expect((await page.request.post(`/api/balances/${old.uid}/hide`)).ok()).toBeTruthy();
 
-    await page.goto(`/reports/balance-transactions?balance=${wallet.uid}`);
-    const body = page.locator("#report-body");
-    const picker = page.locator("#rb-filter-form .msel");
-    await expect(picker.locator(".msel-summary")).toHaveText("Wallet");
-    await expect(body.locator(".report-statement")).toHaveCount(1);
+      const body = page.locator("#report-body");
+      const picker = page.locator(`#${prefix}-filter-form .msel`);
+      const selection = () => new URL(page.url()).searchParams.get("balance");
+      const requested: string[] = [];
+      page.on("request", (req) => {
+        const url = new URL(req.url());
+        if (url.pathname === `/api/reports/${report}`) requested.push(url.searchParams.get("balance_uid")!);
+      });
+      await page.goto(`/reports/${report}`);
+      await expect(body.locator(result)).toHaveCount(1);
+      await expect(picker.locator(".msel-summary")).toHaveText("Bank");
+      expect(selection()).toBe(bank.uid);
 
-    await picker.locator(".msel-button").click();
-    // The hidden balance is not offered.
-    await expect(picker.locator(".msel-option")).toHaveCount(2);
-    await picker.getByRole("searchbox").fill("old");
-    await expect(picker.locator(".msel-option")).toHaveCount(0);
-    await picker.getByRole("searchbox").fill("");
-    await picker.getByRole("button", { name: "Select all" }).click();
-    await page.keyboard.press("Escape");
-    await expect(picker.locator(".msel-summary")).toHaveText("All balances (2)");
-    await expect(body.locator(".report-statement")).toHaveCount(2);
-    await expect(rowWith(body, "Bank")).toContainText("200.00");
-    await expect(body).not.toContainText("Old account");
-    await expect(page).toHaveURL(new RegExp(`balance=[^&]*${bank.uid}`));
-    await expect(page.locator("#rb-export")).toBeEnabled();
+      await picker.locator(".msel-button").click();
+      await expect(picker.locator(".msel-option")).toHaveCount(2);
+      await picker.getByRole("searchbox").fill("archived");
+      await expect(picker.locator(".msel-option")).toHaveCount(0);
+      await picker.getByRole("searchbox").fill("");
+      await picker.getByRole("button", { name: "Select all" }).click();
+      await page.keyboard.press("Escape");
+      await expect(picker.locator(".msel-summary")).toHaveText("All balances (2)");
+      await expect(body.locator(result)).toHaveCount(2);
+      await expect(rowWith(body, "Bank")).toContainText("200.00");
+      await expect(body).not.toContainText("Archived");
+      expect(selection()).toBe(`${bank.uid},${wallet.uid}`);
+      if (prefix === "rb") await expect(page.locator("#rb-export")).toBeEnabled();
 
-    // A link naming the hidden balance says it was left out.
-    await page.goto(`/reports/balance-transactions?balance=${old.uid},${wallet.uid}`);
-    await expect(body.locator(".report-statement")).toHaveCount(1);
-    await expect(body).toContainText("A balance in the link is hidden or no longer exists");
-  });
+      await page.goto(`/reports/${report}?balance=${old.uid},${wallet.uid}`);
+      await expect(body.locator(result)).toHaveCount(1);
+      await expect(body).toContainText("A balance in the link is hidden or no longer exists");
+      await expect(picker.locator(".msel-summary")).toHaveText("Wallet");
+      expect(selection()).toBe(wallet.uid);
+      expect(new Set(requested)).toEqual(new Set([bank.uid, wallet.uid]));
+    });
+
+    test(`${report}: refreshing never reuses a hidden or stale balance (issue #478)`, async ({ page, api }) => {
+      const wallet = await api.createBalance({ name: "Wallet", balance: "50.00" });
+      const body = page.locator("#report-body");
+      const status = page.locator("#report-status");
+      const picker = page.locator(`#${prefix}-filter-form .msel-button`);
+      const tab = page.locator(`#report-tabs a[href="/reports/${report}"]`);
+      await page.goto(`/reports/${report}?balance=${wallet.uid}`);
+      await expect(body.locator(result)).toHaveCount(1);
+      await page.locator('#report-tabs a[href="/reports/income-expense"]').click();
+      expect((await page.request.post(`/api/balances/${wallet.uid}/hide`)).ok()).toBeTruthy();
+
+      // Back keeps the old picker in the DOM and restores the now-hidden UID.
+      const requests: string[] = [];
+      page.on("request", (req) => {
+        if (new URL(req.url()).pathname === `/api/reports/${report}`) requests.push(req.url());
+      });
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
+      await page.route("**/api/balances", async (route) => {
+        await pending;
+        await route.continue();
+      }, { times: 1 });
+      await page.goBack();
+      try {
+        await expect(status).toContainText("Loading balances");
+        await expect(picker).toBeDisabled();
+        await expect(picker).not.toContainText("Wallet");
+        if (prefix === "rb") await expect(page.locator("#rb-export")).toBeDisabled();
+      } finally {
+        release();
+      }
+      await expect(status).toContainText(/add a balance or unhide/i);
+      await expect(body).toContainText("A balance in the link is hidden or no longer exists");
+      await expect(body.locator(result)).toHaveCount(0);
+      await expect(picker).toBeDisabled();
+      expect(new URL(page.url()).searchParams.has("balance")).toBe(false);
+      expect(requests).toEqual([]);
+
+      expect((await page.request.post(`/api/balances/${wallet.uid}/unhide`)).ok()).toBeTruthy();
+      await tab.click();
+      await expect(picker).toBeEnabled();
+      await expect(picker).toContainText("Wallet");
+      await expect(body.locator(result)).toHaveCount(1);
+
+      requests.length = 0;
+      await page.route("**/api/balances", (route) => route.fulfill({ status: 500, json: {} }), { times: 1 });
+      await tab.click();
+      await expect(status).toContainText(/could not load balances/i);
+      await expect(picker).toBeDisabled();
+      await expect(picker).not.toContainText("Wallet");
+      await expect(body.locator(result)).toHaveCount(0);
+      expect(requests).toEqual([]);
+    });
+
+    test(`${report}: failed requests keep the link or explain what was left out (issue #478)`, async ({ page, api }) => {
+      const old = await api.createBalance({ name: "Archived", balance: "5.00" });
+      const wallet = await api.createBalance({ name: "Wallet", balance: "50.00" });
+      expect((await page.request.post(`/api/balances/${old.uid}/hide`)).ok()).toBeTruthy();
+      const body = page.locator("#report-body");
+      const status = page.locator("#report-status");
+      const selection = () => new URL(page.url()).searchParams.get("balance");
+      const omitted = "A balance in the link is hidden or no longer exists";
+
+      // The list fails: the link is untouched, so a reload retries it.
+      await page.route("**/api/balances", (route) => route.fulfill({ status: 500, json: {} }), { times: 1 });
+      await page.goto(`/reports/${report}?balance=${old.uid},${wallet.uid}`);
+      await expect(status).toContainText(/could not load balances/i);
+      expect(selection()).toBe(`${old.uid},${wallet.uid}`);
+      await page.reload();
+      await expect(body.locator(result)).toHaveCount(1);
+      await expect(body).toContainText(omitted);
+      expect(selection()).toBe(wallet.uid);
+
+      // The report fails: the hidden balance has left the URL, so say so.
+      await page.route(`**/api/reports/${report}?*`, (route) => route.fulfill({ status: 500, json: { error: "Report failed" } }), { times: 1 });
+      await page.goto(`/reports/${report}?balance=${old.uid},${wallet.uid}`);
+      await expect(status).toContainText("Report failed");
+      await expect(body).toContainText(omitted);
+      await expect(body.locator(result)).toHaveCount(0);
+      expect(selection()).toBe(wallet.uid);
+
+      // So does a range the page refuses to load.
+      await page.goto(`/reports/${report}?balance=${old.uid},${wallet.uid}&from=2026-02-01&to=2026-01-01`);
+      await expect(page.locator(`#${prefix}-to`)).toHaveAttribute("aria-invalid", "true");
+      await expect(body).toContainText(omitted);
+    });
+  }
 
   test("report filters apply at once and mark the preset in use (issue #328)", async ({ page, api }) => {
     await api.createBalance({ name: "Wallet", currency: "USD", balance: "50.00" });
@@ -339,10 +475,15 @@ test.describe("reports", () => {
       spent_at: new Date().toISOString(),
     });
 
-    await page.goto(`/reports/balance-movement?balance=${wallet.uid}&interval=day`);
-    await page.getByRole("button", { name: "This month" }).click();
+    // Several days: on the 1st, "This month" is one day, a dot without a line.
+    const day = (ago: number) => new Date(Date.now() - ago * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    await page.goto(`/reports/balance-movement?balance=${wallet.uid}&interval=day&from=${day(5)}&to=${day(0)}`);
     const body = page.locator("#report-body");
     await expect(body.locator(".line-chart svg path.lc-line")).toBeVisible();
+    const thisMonth = page.locator("#rm-filter-form").getByRole("button", { name: "This month" });
+    await thisMonth.click();
+    await expect(thisMonth).toHaveAttribute("aria-pressed", "true");
+    await expect(body.locator(".line-chart svg path.lc-line")).toHaveCount(1);
     await expect(body).toContainText("Closing balance");
     await expect(body).toContainText("42.00");
     await expect(page).toHaveURL(/interval=day/);
